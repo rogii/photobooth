@@ -130,14 +130,14 @@ The default target is the local kiosk on port 8080. From a development computer,
 2. On the booth screen, unlock local admin with the admin PIN. Put the remote in pairing mode, then use **Bluetooth remote → Scan for remotes**. The same controls are available on the network admin page on port 8081.
 3. Choose the remote by name or Bluetooth address and select **Pair or reconnect**. Wait for **Bluetooth remote connected**, then test it with a photo session active.
 
-A selfie shutter that sends volume-up or volume-down triggers a single photo. A dedicated HID keyboard remote such as the [nRF52840 remote](../remote/README.md) can send `A` for one photo or `B` for a four-shot sequence. Photobooth handles these events in the backend, so capture works regardless of browser focus. It takes exclusive access to the selected remote's keyboard input to keep its keystrokes out of desktop applications. Pair a regular typing keyboard through Raspberry Pi OS instead.
+A selfie shutter that sends volume-up or volume-down triggers a single photo. A HID keyboard such as the [nRF52840 remote](../remote/README.md) can send `A` for one photo or `B` for a four-shot sequence. Photobooth listens for these keys on all connected Bluetooth HID devices, including those paired through Raspberry Pi OS. Capture works regardless of browser focus, and monitoring resumes automatically when a device reconnects with a different input ID. Photobooth takes exclusive keyboard access only for the remote saved in Admin. Other Bluetooth keyboards continue to send their keystrokes to desktop applications as well.
 
 On Raspberry Pi OS desktops using `wf-panel-pi`, the installer removes the Bluetooth widget from the kiosk user's panel so it cannot open a connection dialog over the kiosk. Pairing is available in Photobooth Admin. Restart the desktop session if it was already running during installation.
 
 Either volume key starts one photo with the configured single-photo countdown. Holding the button and pressing it during a capture are ignored after the initial press. The button works while the kiosk browser is unfocused. The selected remote is saved across restarts. Wake the remote to reconnect or use **Pair or reconnect** from admin.
 
-The Photo Wall footer shows **Connected** or **Disconnected** after the remote has connected during the active photo session. The indicator stays hidden until that first connection.
+The Photo Wall footer shows **Connected** while any Bluetooth HID device with supported capture keys is connected. After the first connection of the active photo session, it shows **Disconnected** when all such devices disconnect.
 
-When a saved remote is disconnected, the idle kiosk prompts guests to press the button once to wake it. The prompt clears when the remote reconnects, and the next press takes a photo.
+When a remote is saved in Admin and all Bluetooth capture devices are disconnected, the idle kiosk prompts guests to press the button once to wake it. The prompt clears when a capture device reconnects, and the next press takes a photo.
 
 Select **Forget button** in the admin panel to remove the pairing from the Pi and clear Photobooth's saved selection. Scan and pair again to use the remote.
