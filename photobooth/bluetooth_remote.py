@@ -1,4 +1,4 @@
-"""Pair a Bluetooth capture remote and handle its Linux input events."""
+"""Pair Bluetooth capture remotes and monitor Bluetooth HID input events."""
 
 import re
 import shutil
@@ -145,7 +145,7 @@ class BluetoothRemote:
                     next_search = 0.0
                     last_press = float("-inf")
 
-                if address and now >= next_search:
+                if now >= next_search:
                     next_search = now + 1
                     for path in evdev.list_devices():
                         if path in devices:
@@ -155,13 +155,14 @@ class BluetoothRemote:
                         except OSError:
                             continue
                         try:
-                            if device.info.bustype != BLUETOOTH_BUS or (device.uniq or "").upper() != address:
+                            if device.info.bustype != BLUETOOTH_BUS:
                                 continue
                             keys = set(device.capabilities().get(evdev.ecodes.EV_KEY, []))
                             if captures.keys().isdisjoint(keys):
                                 continue
-                            if keyboard_keys.intersection(keys):
-                                # Keep the selected remote's keystrokes out of desktop applications.
+                            if (address and (device.uniq or "").upper() == address
+                                    and keyboard_keys.intersection(keys)):
+                                # Only take exclusive access to the keyboard selected in Admin.
                                 device.grab()
                             devices[path] = device
                         except OSError:
@@ -175,8 +176,7 @@ class BluetoothRemote:
                         for event in device.read():
                             # Linux reports releases as 0 and auto-repeat as 2.
                             if (event.type == evdev.ecodes.EV_KEY and event.code in captures
-                                    and event.value == 1 and now - last_press >= 0.3
-                                    and address == self.address):
+                                    and event.value == 1 and now - last_press >= 0.3):
                                 last_press = now
                                 self.on_press(captures[event.code])
                     except BlockingIOError:

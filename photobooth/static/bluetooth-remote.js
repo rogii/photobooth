@@ -51,7 +51,7 @@ function setupBluetoothRemote(api) {
       if (currentRevision !== revision || !dialog.open) return;
       configured = state.configured;
       showConnection(state.connected ? "Bluetooth remote connected"
-        : configured ? "Bluetooth remote disconnected" : "No Bluetooth remote selected");
+        : "No Bluetooth capture device connected");
       if (scanning) {
         updateOptions(state.devices);
         if (Date.now() >= scanDeadline) {

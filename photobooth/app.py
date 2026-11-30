@@ -674,7 +674,7 @@ class PhotoboothService:
             photo_wall_columns = max(1, min(12, int(self.config.get("idle_photo_wall_columns", 3))))
             photo_wall_version = f"{session['id'] if session else 'none'}:{self.photo_wall_revision}:{photo_wall_columns}"
             selfie_configured = bool(self.bluetooth_remote.address)
-            selfie_connected = selfie_configured and self.selfie_connected
+            selfie_connected = self.selfie_connected
             return {
                 "session": session,
                 "last_session": dict(self.last_session) if self.last_session else None,
@@ -1841,7 +1841,7 @@ def create_app(service, admin_port=ADMIN_PORT):
                     result["devices"] = remote.devices()
                 with service.state_lock:
                     result["configured"] = bool(remote.address)
-                    result["connected"] = result["configured"] and service.selfie_connected
+                    result["connected"] = service.selfie_connected
                 return jsonify(result)
             payload = request.get_json()
             if isinstance(payload, dict) and payload.get("forget") is True:
