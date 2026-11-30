@@ -7,7 +7,7 @@ namespace {
 
 constexpr uint8_t SingleLed = D3;
 constexpr uint8_t SequenceLed = D4;
-constexpr uint8_t StatusLed = D5;
+constexpr uint8_t StatusLed = LED_RED;
 constexpr uint32_t DebounceMs = 25;
 constexpr uint32_t BlinkHalfPeriodMs = 500;
 constexpr uint32_t RetryMs = 20;
@@ -112,11 +112,12 @@ TickType_t ticksForMs(uint32_t waitMs) {
 
 void setup() {
   loopTask = xTaskGetCurrentTaskHandle();
-  const uint8_t outputs[] = {SingleLed, SequenceLed, StatusLed};
-  for (uint8_t pin : outputs) {
-    digitalWrite(pin, LOW);
-    pinMode(pin, OUTPUT);
-  }
+  setButtonLeds(0);
+  pinMode(SingleLed, OUTPUT_S0H1);
+  pinMode(SequenceLed, OUTPUT_S0H1);
+  // The onboard red LED is active-low.
+  digitalWrite(StatusLed, HIGH);
+  pinMode(StatusLed, OUTPUT);
   for (const Button& button : buttons) {
     pinMode(button.pin, INPUT_PULLUP);
   }
@@ -191,10 +192,10 @@ void loop() {
   }
 
   if (secured) {
-    digitalWrite(StatusLed, LOW);
+    digitalWrite(StatusLed, HIGH);
   } else {
     const uint32_t blinkMs = (now - blinkStarted) % (2 * BlinkHalfPeriodMs);
-    digitalWrite(StatusLed, blinkMs < BlinkHalfPeriodMs);
+    digitalWrite(StatusLed, blinkMs < BlinkHalfPeriodMs ? LOW : HIGH);
     waitTicks = min(waitTicks, ticksForMs(BlinkHalfPeriodMs - blinkMs % BlinkHalfPeriodMs));
   }
   events = 0;
