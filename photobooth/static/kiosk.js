@@ -113,7 +113,7 @@ function render(current) {
   $("#empty").classList.toggle("hidden", !!current.session);
   $("#photo-wall").classList.toggle("hidden", !current.session);
   renderPhotoWall();
-  const lead = $(".lead-photo");
+  const lead = $(".lead-photo img");
   const loadingResult = current.phase === "result" &&
     (photoWallVersion !== current.photo_wall_version || (lead && !lead.complete));
   $("#overlay").classList.toggle("hidden", !capturing && !loadingResult);
@@ -252,17 +252,15 @@ function setConnectionStatus(isConnected) {
 }
 
 
-function contactSheetRows(wall) {
-  const latest = photoWallPhotos[0];
-  const image = latest && wall.querySelector(`img[data-url="${CSS.escape(latest.url)}"]`);
-  if (!image?.naturalWidth || !wall.clientHeight) return 2;
+function contactSheetRows(wall, aspectRatio) {
+  if (!wall.clientHeight) return 2;
 
   const style = getComputedStyle(wall);
   const gap = parseFloat(style.gap);
   const width = wall.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
   const height = wall.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
   // Each history column gets one quarter of the grid width after both column gaps.
-  const thumbnailHeight = (width - 2 * gap) / 4 * image.naturalHeight / image.naturalWidth;
+  const thumbnailHeight = (width - 2 * gap) / 4 / aspectRatio;
   return Math.max(1, Math.min(Math.floor(maxHistoryPhotos / 2), Math.floor(
     (height + gap) / (thumbnailHeight + gap)
   )));
@@ -271,6 +269,9 @@ function contactSheetRows(wall) {
 function renderPhotoWall() {
   const wall = $("#photo-wall");
   const name = state.capture_layout || "side-gallery";
+  const [ratioWidth, ratioHeight] = (state.capture_aspect_ratio || "16:9").split(":").map(Number);
+  const aspectRatio = ratioWidth / ratioHeight;
+  wall.style.setProperty("--capture-ratio", aspectRatio);
   const screen = $("#screen");
   if (screen.dataset.layout !== name) screen.dataset.layout = name;
   if (screen.dataset.font !== state.event_font) screen.dataset.font = state.event_font || "system";
@@ -279,54 +280,59 @@ function renderPhotoWall() {
   if (name === "event-sidebar") {
     const gap = parseFloat(getComputedStyle(wall).columnGap);
     // The history row has one quarter of the grid height after the gap.
-    const thumbnailWidth = (wall.clientHeight - gap) / 4 * 1.5;
+    const thumbnailWidth = (wall.clientHeight - gap) / 4 * aspectRatio;
     slots = Math.max(1, Math.min(maxHistoryPhotos, Math.round(
       (wall.clientWidth + gap) / (thumbnailWidth + gap)
     )));
   }
-  if (name === "contact-sheet") slots = 2 * contactSheetRows(wall);
+  if (name === "contact-sheet") slots = 2 * contactSheetRows(wall, aspectRatio);
   const capturing = state.phase === "countdown" || state.phase === "capturing";
   // Keep the old lead in the rail until the saved result arrives.
   const awaitingResult = state.phase === "result" && photoWallVersion !== state.photo_wall_version;
   const reserveLead = capturing || awaitingResult;
-  const photos = photoWallPhotos.slice(0, slots + (reserveLead ? 0 : 1));
+  const historyStack = name === "side-gallery" ? $("#side-gallery-history") : wall;
+  const overflowSlots = name === "side-gallery" ? 1 : 0;
+  const photos = photoWallPhotos.slice(0, slots + overflowSlots + (reserveLead ? 0 : 1));
   const layout = JSON.stringify([name, slots, reserveLead, photos.map(photo => photo.url)]);
   $("#first-capture").classList.toggle("hidden", reserveLead || photos.length > 0 || !photoWallVersion);
   if (layout === galleryLayout) return;
   galleryLayout = layout;
 
-  const existing = new Map(Array.from(wall.querySelectorAll("img"), img => [img.dataset.url, img]));
-  const oldLead = wall.querySelector(".lead-photo");
+  const existing = new Map(Array.from(wall.querySelectorAll(".photo-frame"), frame => [frame.dataset.url, frame]));
+  const oldLead = wall.querySelector(".lead-photo img");
   const before = oldLead?.getBoundingClientRect();
   wall.style.setProperty("--history-slots", slots);
   if (name === "contact-sheet") wall.style.setProperty("--contact-sheet-rows", slots / 2);
   photos.forEach((photo, index) => {
     const lead = !reserveLead && index === 0;
-    const image = existing.get(photo.url) || new Image();
+    const frame = existing.get(photo.url) || document.createElement("div");
+    const image = frame.firstElementChild || new Image();
     if (!image.parentNode) {
-      image.dataset.url = photo.url;
+      frame.dataset.url = photo.url;
       image.src = photo.url;
-      wall.append(image);
+      frame.append(image);
     }
+    const parent = lead ? wall : historyStack;
+    if (frame.parentNode !== parent) parent.append(frame);
     existing.delete(photo.url);
     if (lead) image.getAnimations().forEach(animation => animation.cancel());
-    image.className = lead ? "lead-photo" : "history-photo";
+    frame.className = lead ? "photo-frame lead-photo" : "photo-frame history-photo";
     const position = reserveLead ? index + 1 : index;
-    image.style.setProperty("--position", position);
-    image.dataset.position = position;
+    frame.style.setProperty("--position", position);
+    frame.dataset.position = position;
     if (name === "contact-sheet" && !lead) {
-      image.style.setProperty("--contact-sheet-row", Math.ceil(position / 2));
-      image.style.setProperty("--contact-sheet-column", position % 2 ? 2 : 3);
+      frame.style.setProperty("--contact-sheet-row", Math.ceil(position / 2));
+      frame.style.setProperty("--contact-sheet-column", position % 2 ? 2 : 3);
     }
     image.alt = lead ? "Latest capture" : `Previous capture ${position}`;
   });
-  for (const image of existing.values()) image.remove();
+  for (const frame of existing.values()) frame.remove();
   if (capturing && oldLead?.isConnected && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
     const after = oldLead.getBoundingClientRect();
     if (after.width && after.height) {
       oldLead.animate([
-        { transform: `translate(${before.x - after.x}px, ${before.y - after.y}px) scale(${before.width / after.width}, ${before.height / after.height})` },
-        { transform: getComputedStyle(oldLead).transform },
+        { transform: `translate(${before.x - after.x}px, ${before.y - after.y}px) scale(${before.width / after.width})` },
+        { transform: "none" },
       ], { duration: 300, easing: "ease-out" });
     }
   }
@@ -392,11 +398,6 @@ document.addEventListener("keydown", (event) => {
 
 refresh();
 renderKeyboard();
-$("#photo-wall").addEventListener("load", (event) => {
-  if (state?.capture_layout === "contact-sheet" && event.target.dataset.url === photoWallPhotos[0]?.url) {
-    renderPhotoWall();
-  }
-}, true);
 $("#session-input").addEventListener("input", syncPickerName);
 $("#start-new-session").addEventListener("click", openNewSessionForm);
 $("#back-to-sessions").addEventListener("click", returnToSessionOptions);

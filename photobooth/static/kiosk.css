@@ -67,18 +67,29 @@
   grid-column: 1;
   grid-row: 1 / -1;
 }
-.photo-wall img {
-  width: 100%;
-  height: 100%;
-  display: block;
+.photo-frame {
+  container-type: size;
+  display: grid;
+  place-items: center;
+  min-width: 0;
   min-height: 0;
-  background: var(--matte);
 }
-.lead-photo { object-fit: contain; }
-.history-photo {
-  grid-column: 2;
+.photo-frame img {
+  --frame-border: 0px;
+  --frame-bottom: var(--frame-border);
+  --available-width: calc(100cqw - 2 * var(--frame-border));
+  --available-height: calc(100cqh - var(--frame-border) - var(--frame-bottom));
+  box-sizing: content-box;
+  width: min(var(--available-width), calc(var(--available-height) * var(--capture-ratio)));
+  height: auto;
+  aspect-ratio: var(--capture-ratio);
   object-fit: cover;
   transform-origin: top left;
+  display: block;
+  background: var(--matte);
+}
+.history-photo {
+  grid-column: 2;
   z-index: 3;
 }
 .overlay, .first-capture {
