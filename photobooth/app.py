@@ -63,6 +63,8 @@ CAPTURE_LAYOUTS = {
     "contact-sheet": "Contact sheet",
     "print-table": "Print table",
 }
+CAPTURE_ASPECT_RATIOS = ("16:9", "3:2", "4:3", "1:1", "9:16")
+DEFAULT_CAPTURE_ASPECT_RATIO = CAPTURE_ASPECT_RATIOS[0]
 EVENT_FONTS = {
     "system": "System sans",
     "serif": "Classic serif",
@@ -119,6 +121,8 @@ class PhotoboothService:
         self.config.setdefault("admin_pin", "1234")
         self.config.setdefault("idle_photo_wall_columns", 3)
         self.config.setdefault("capture_layout", "side-gallery")
+        if self.config.get("capture_aspect_ratio") not in CAPTURE_ASPECT_RATIOS:
+            self.config["capture_aspect_ratio"] = DEFAULT_CAPTURE_ASPECT_RATIO
         self.config.setdefault("event_font", "system")
         self.demo = demo
         self.camera_lock = threading.Lock()
@@ -707,6 +711,7 @@ class PhotoboothService:
                 "photo_total": self.photo_total,
                 "photo_wall_version": photo_wall_version,
                 "capture_layout": self.config["capture_layout"],
+                "capture_aspect_ratio": self.config["capture_aspect_ratio"],
                 "event_font": self.config["event_font"],
                 "photo_wall_columns": photo_wall_columns,
                 "active_footer_logo": self.active_footer_logo,
@@ -757,6 +762,11 @@ class PhotoboothService:
             if self.busy:
                 raise RuntimeError("Wait for the current capture to finish before changing settings")
             config = self.config.copy()
+            if "capture_aspect_ratio" in values:
+                ratio = values["capture_aspect_ratio"]
+                if ratio not in CAPTURE_ASPECT_RATIOS:
+                    raise ValueError("Choose an available capture aspect ratio")
+                config["capture_aspect_ratio"] = ratio
             for key, choices in (("capture_layout", CAPTURE_LAYOUTS), ("event_font", EVENT_FONTS)):
                 if key in values:
                     if not isinstance(values[key], str) or values[key] not in choices:
@@ -1043,6 +1053,7 @@ class PhotoboothService:
                         if count == 1:
                             exposure_times.append(self.exposure_timestamp(photo))
                             trigger_windows.append((result["started"], result["finished"]))
+                    if not self.demo or self.config["capture_aspect_ratio"] != DEFAULT_CAPTURE_ASPECT_RATIO:
                         self.normalize_photo(photo)
                     files.append(photo)
 
@@ -1392,20 +1403,23 @@ class PhotoboothService:
             raise RuntimeError((result.stderr or result.stdout or "Camera returned no photo").strip()[-400:])
         return path
 
+    def capture_ratio_dimensions(self):
+        width, height = self.config["capture_aspect_ratio"].split(":")
+        return int(width), int(height)
+
     def normalize_photo(self, path):
-        """Crop a capture to 16:9 and save it in the same JPEG file."""
+        """Center crop a capture to the configured ratio and save it as JPEG."""
         with Image.open(path) as source:
             image = ImageOps.exif_transpose(source).convert("RGB")
         width, height = image.size
-        target_ratio = 16 / 9
-        if width / height > target_ratio:
-            crop_width = round(height * target_ratio)
-            left = (width - crop_width) // 2
-            image = image.crop((left, 0, left + crop_width, height))
+        ratio_width, ratio_height = self.capture_ratio_dimensions()
+        scale = min(width // ratio_width, height // ratio_height)
+        if scale:
+            crop_width, crop_height = scale * ratio_width, scale * ratio_height
+            left, top = (width - crop_width) // 2, (height - crop_height) // 2
+            image = image.crop((left, top, left + crop_width, top + crop_height))
         else:
-            crop_height = round(width / target_ratio)
-            top = (height - crop_height) // 2
-            image = image.crop((0, top, width, top + crop_height))
+            image = ImageOps.fit(image, (ratio_width, ratio_height), method=Image.Resampling.LANCZOS)
         image.save(path, format="JPEG", quality=94, optimize=True)
 
     def make_result(self, frames):
@@ -1415,12 +1429,12 @@ class PhotoboothService:
         for path in frames:
             with Image.open(path) as source:
                 images.append(ImageOps.exif_transpose(source).convert("RGB"))
-        tile_sizes = [(max(1, image.width // 2), max(1, image.height // 2)) for image in images]
-        tile_w = max(width for width, _ in tile_sizes)
-        tile_h = max(height for _, height in tile_sizes)
-        canvas = Image.new("RGB", (tile_w * 2, tile_h * 2), "white")
+        ratio_width, ratio_height = self.capture_ratio_dimensions()
+        tile_scale = max(1, max(image.width for image in images) // (2 * ratio_width))
+        tile_w, tile_h = tile_scale * ratio_width, tile_scale * ratio_height
+        canvas = Image.new("RGB", (tile_w * 2, tile_h * 2))
         for index, image in enumerate(images):
-            image = image.resize(tile_sizes[index], Image.Resampling.LANCZOS)
+            image = image.resize((tile_w, tile_h), Image.Resampling.LANCZOS)
             x = (index % 2) * tile_w
             y = (index // 2) * tile_h
             canvas.paste(image, (x, y))
@@ -1429,10 +1443,17 @@ class PhotoboothService:
         return output
 
     def make_display_image(self, path):
-        """Create a lightweight screen copy while preserving the original capture."""
+        """Create a lightweight screen copy at the capture aspect ratio."""
         with Image.open(path) as source:
             image = ImageOps.exif_transpose(source).convert("RGB")
-        image.thumbnail((1600, 1000), Image.Resampling.LANCZOS)
+        ratio_width, ratio_height = self.capture_ratio_dimensions()
+        scale = min(
+            1600 // ratio_width, 1000 // ratio_height,
+            image.width // ratio_width, image.height // ratio_height,
+        )
+        size = (scale * ratio_width, scale * ratio_height)
+        if size != image.size:
+            image = image.resize(size, Image.Resampling.LANCZOS)
         image.save(NEXT_DISPLAY_FILE, format="JPEG", quality=86, optimize=True)
         NEXT_DISPLAY_FILE.replace(DISPLAY_FILE)
 
@@ -1499,7 +1520,7 @@ def create_app(service, admin_port=ADMIN_PORT):
         regular_admin.update({"admin_wifi_scan", "admin_wifi_connect"})
         local_admin.update({"local_admin_wifi_page", "local_admin_wifi_status", "local_admin_wifi_scan", "local_admin_wifi_connect"})
         regular_admin.add("admin_layout")
-        local_admin.update({"local_admin_bluetooth_remote", "local_admin_layout"})
+        local_admin.update({"local_admin_bluetooth_remote", "local_admin_layout", "local_admin_capture_ratio"})
         if request.endpoint in regular_admin and int(request.environ.get("SERVER_PORT", 0)) != admin_port:
             return jsonify({"error": f"Open the admin interface on port {admin_port}"}), 404
         if request.endpoint in local_admin and not session.get("admin_unlocked"):
@@ -1532,7 +1553,20 @@ def create_app(service, admin_port=ADMIN_PORT):
 
     @web.get("/local-admin")
     def local_admin_page():
-        return render_template("admin-photos.html", local=True)
+        return render_template(
+            "admin-photos.html", local=True, capture_aspect_ratios=CAPTURE_ASPECT_RATIOS,
+            capture_aspect_ratio=service.config["capture_aspect_ratio"],
+        )
+
+    @web.post("/api/local-admin/capture-aspect-ratio")
+    def local_admin_capture_ratio():
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict) or "capture_aspect_ratio" not in payload:
+            return jsonify({"error": "Choose an available capture aspect ratio"}), 400
+        try:
+            return jsonify(service.update_config({"capture_aspect_ratio": payload["capture_aspect_ratio"]}))
+        except (ValueError, RuntimeError) as exc:
+            return jsonify({"error": str(exc)}), 400
 
     @web.get("/local-admin/wifi")
     def local_admin_wifi_page():
@@ -1603,6 +1637,8 @@ def create_app(service, admin_port=ADMIN_PORT):
             minimum, min(30, int(service.config.get("sequence_countdown_seconds", 2)))
         )
         result["config"]["save_on_camera"] = service.config.get("save_on_camera") is True
+        result["config"]["capture_aspect_ratio"] = result["capture_aspect_ratio"]
+        result["capture_aspect_ratios"] = CAPTURE_ASPECT_RATIOS
         result["config"]["accent_color"] = configured_accent()
         return jsonify(result)
 
@@ -1644,7 +1680,10 @@ def create_app(service, admin_port=ADMIN_PORT):
     @web.get("/api/local-admin/photos")
     def local_admin_photos():
         sessions, photos = service.local_admin_photos(request.args.get("session_id"))
-        return jsonify({"sessions": sessions, "photos": photos})
+        return jsonify({
+            "sessions": sessions, "photos": photos,
+            "capture_aspect_ratio": service.config["capture_aspect_ratio"],
+        })
 
     @web.get("/api/admin/photo/<session_id>/<path:relative_path>", endpoint="admin_photo")
     @web.get("/api/local-admin/photo/<session_id>/<path:relative_path>")
@@ -1900,6 +1939,7 @@ def create_app(service, admin_port=ADMIN_PORT):
     def get_state():
         state = service.state()
         public = {key: state[key] for key in ("session", "busy", "status", "countdown", "prepare_elapsed", "prepare_estimate", "photo_number", "photo_total", "recent_photo", "recent_photo_version", "result_duration_seconds", "result_remaining_seconds", "phase", "photo_wall_version", "photo_wall_columns", "capture_layout", "event_font", "active_footer_logo", "capture_count", "queued_uploads", "gallery_upload_configured", "sessions", "locked_session", "host_info", "camera_available", "camera_error", "selfie_button_status")}
+        public["capture_aspect_ratio"] = state["capture_aspect_ratio"]
         public["server_instance_id"] = SERVER_INSTANCE_ID
         public["selfie_button_configured"] = state["selfie_button_configured"]
         public["admin_pin_length"] = len(str(service.config.get("admin_pin", "1234")))

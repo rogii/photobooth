@@ -21,12 +21,22 @@ function say(message, isError = false) {
 const photoApi = $("[data-photo-api]").dataset.photoApi;
 const photoGrid = $("#photo-grid");
 const togglePhotoSelection = $("#toggle-photo-selection");
+const captureSettingsForm = $("#capture-settings-form");
+const captureSettings = captureSettingsForm && setupSettingAutosave(captureSettingsForm, async (name, value) => {
+  const config = await api("/api/local-admin/capture-aspect-ratio", { [name]: value });
+  setPhotoAspectRatio(config.capture_aspect_ratio);
+});
 
 let movingPhotos = false;
 let photoRequestId = 0;
 
+function setPhotoAspectRatio(ratio) {
+  photoGrid.style.setProperty("--capture-aspect-ratio", ratio.replace(":", " / "));
+}
+
 async function refreshPhotos() {
   const requestId = ++photoRequestId;
+  const settingsVersion = captureSettings?.version;
   photoGrid.replaceChildren();
   updatePhotoActions();
   $("#photo-summary").textContent = "Loading photos…";
@@ -35,6 +45,12 @@ async function refreshPhotos() {
     const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : "";
     const data = await api(`${photoApi}/photos${query}`);
     if (requestId !== photoRequestId) return;
+    if (settingsVersion === captureSettings?.version) {
+      setPhotoAspectRatio(data.capture_aspect_ratio);
+      if (captureSettingsForm && !captureSettings.hasDraft("capture_aspect_ratio")) {
+        captureSettingsForm.elements.capture_aspect_ratio.value = data.capture_aspect_ratio;
+      }
+    }
     const filter = $("#session-filter");
     const selected = filter.value;
     filter.replaceChildren(new Option("All sessions", ""));
@@ -123,6 +139,7 @@ $("#delete-selected").addEventListener("click", async () => {
 });
 
 if ($("#kiosk-link")) {
+  $("#open-settings").addEventListener("click", () => $("#settings-panel").showModal());
   setupBluetoothRemote(api);
   const kioskUrl = new URL(window.location.href);
   kioskUrl.port = "8080";

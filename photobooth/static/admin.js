@@ -48,6 +48,10 @@ async function refresh() {
     $("#sequence-countdown-help").textContent =
       `Minimum between poses: ${minimum} s based on camera timing. The first photo always gets at least 3 s.`;
     if (settingsVersion === settingsAutosave.version) {
+      const ratioInput = settingsForm.elements.capture_aspect_ratio;
+      if (!ratioInput.options.length) {
+        for (const ratio of state.capture_aspect_ratios) ratioInput.add(new Option(ratio, ratio));
+      }
       for (const [key, value] of Object.entries(state.config || {})) {
         const input = settingsForm.elements.namedItem(key);
         if (input && !settingsAutosave.hasDraft(key) && document.activeElement !== input) input.value = value;

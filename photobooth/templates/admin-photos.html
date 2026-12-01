@@ -7,7 +7,10 @@
   <title>{{ "Photobooth Local Admin" if local else "Remove Captures · Photobooth Admin" }}</title>
   <link rel="stylesheet" href="/static/appearance.css">
   <link rel="stylesheet" href="/static/local-admin.css">
-  {% if local %}<link rel="stylesheet" href="/static/pin-dialog.css">{% endif %}
+  {% if local %}
+  <link rel="stylesheet" href="/static/pin-dialog.css">
+  <link rel="stylesheet" href="/static/setting-autosave.css">
+  {% endif %}
 </head>
 <body>
   <main class="wrap" data-photo-api="{{ '/api/local-admin' if local else '/api/admin' }}">
@@ -25,6 +28,7 @@
         {% if local %}
         <a id="kiosk-link" class="button secondary" href="/">Back to kiosk</a>
         <a class="button secondary" href="/local-admin/layout">Capture layout</a>
+        <button id="open-settings" class="secondary" type="button" aria-haspopup="dialog" aria-controls="settings-panel">Persistent settings</button>
         <a class="button secondary" href="{{ url_for('local_admin_wifi_page') }}">Wi-Fi setup</a>
         <button class="button secondary" type="button" aria-haspopup="dialog" aria-controls="selfie-panel" data-open-bluetooth-remote>Bluetooth remote</button>
         <button id="change-pin" class="button secondary" type="button">Change admin PIN</button>
@@ -57,6 +61,21 @@
     <div id="message" role="status" aria-live="polite"></div>
   </main>
   {% if local %}
+  <dialog id="settings-panel" class="card system-confirmation" aria-labelledby="settings-panel-heading">
+    <header class="topbar">
+      <h2 id="settings-panel-heading">Persistent settings</h2>
+      <form method="dialog"><button class="secondary" autofocus>Close</button></form>
+    </header>
+    <form id="capture-settings-form">
+      <label>Capture aspect ratio
+        <select name="capture_aspect_ratio" required>
+          {% for ratio in capture_aspect_ratios %}
+          <option value="{{ ratio }}"{% if ratio == capture_aspect_ratio %} selected{% endif %}>{{ ratio }}</option>
+          {% endfor %}
+        </select>
+      </label>
+    </form>
+  </dialog>
   <dialog id="system-confirmation" class="card system-confirmation" aria-labelledby="system-confirmation-title" aria-describedby="system-confirmation-description">
     <h2 id="system-confirmation-title"></h2>
     <p id="system-confirmation-description"></p>
@@ -104,6 +123,7 @@
     </form>
   </dialog>
   <script src="/static/pin-keypad.js" defer></script>
+  <script src="/static/setting-autosave.js" defer></script>
   <script src="/static/bluetooth-remote.js" defer></script>
   {% endif %}
   <script src="/static/appearance.js" defer></script>
