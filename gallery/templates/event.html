@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}{{ event.name }} | Photobooth Gallery{% endblock %}
+{% block content %}
+  <h1>{{ event.name }}</h1>
+  {% if logo %}
+    <img class="asset-preview" src="{{ url_for('event_logo', event_id=event.id, revision=logo) }}" alt="Event logo">
+  {% endif %}
+  {% if photos %}
+    <ul class="photos">
+      {% for photo in photos %}
+        <li><a href="{{ url_for('photo', event_id=event.id, photo_id=photo.id, variant='display') }}">
+          <img src="{{ url_for('photo', event_id=event.id, photo_id=photo.id, variant='thumb') }}"
+               alt="View photo {{ (page - 1) * page_size + loop.index }}" loading="lazy" decoding="async">
+        </a></li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p>No photos on this page.</p>
+  {% endif %}
+  {% if page > 1 or has_next %}
+    <nav aria-label="Gallery pages">
+      {% if page > 1 %}<a href="{{ url_for('browse', event_id=event.id, page=page-1) }}">Previous page</a>{% endif %}
+      {% if has_next %}<a href="{{ url_for('browse', event_id=event.id, page=page+1) }}">Next page</a>{% endif %}
+    </nav>
+  {% endif %}
+{% endblock %}

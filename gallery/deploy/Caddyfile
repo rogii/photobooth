@@ -1,0 +1,23 @@
+http:// {
+	@edge {
+		remote_ip {$GALLERY_EDGE_PROXY_IP:192.0.2.1}
+		header X-Forwarded-For *
+		header X-Forwarded-Proto https
+	}
+	handle @edge {
+		reverse_proxy 127.0.0.1:8000 {
+			header_up X-Forwarded-For {http.request.header.X-Forwarded-For}
+			header_up X-Forwarded-Proto https
+		}
+	}
+	@direct_browser {
+		expression `"{$GALLERY_PUBLIC_HOST:}" != ""`
+		not path /api/* /healthz
+	}
+	handle @direct_browser {
+		redir https://{$GALLERY_PUBLIC_HOST:}{uri} 303
+	}
+	handle {
+		reverse_proxy 127.0.0.1:8000
+	}
+}

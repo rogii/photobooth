@@ -63,11 +63,15 @@
       </header>
       <div class="panel-content">
         <form id="event-form">
-          <input id="event-name" type="text" placeholder="Session name" aria-label="New session name" required>
+          <input id="event-name" type="text" placeholder="Session name" aria-label="New session name" maxlength="200" required>
           <button>Start session</button>
         </form>
         <h3>Saved sessions</h3>
         <div id="sessions" class="session-admin-list"></div>
+        <section id="gallery-events-section" hidden>
+          <h3>Join a Gallery event</h3>
+          <div id="gallery-events" class="session-admin-list"></div>
+        </section>
         <p><button id="stop-session" class="secondary" type="button" hidden>Stop active session</button></p>
       </div>
       <p role="status" data-admin-message></p>
@@ -196,8 +200,8 @@
             </label>
             <label>Flash GPIO pin<input name="gpio_flash_pin" type="number" min="0" max="27" required></label>
             <label>Flash duration seconds<input name="flash_seconds" type="number" min="0" max="5" step="0.01" required></label>
-            <label>Gallery upload URL<input name="upload_url" type="url"><small>Endpoint for uploading queued photos to the hosted Gallery.</small></label>
-            <label>Gallery upload token<input name="upload_token" type="password" autocomplete="new-password" data-save-credential><small>Leave blank to keep the current token.</small></label>
+            <label>Gallery upload endpoint<input name="upload_url" type="url"><small>Use the Gallery HTTPS URL ending in /api/uploads.</small></label>
+            <label>Gallery booth credential<input name="upload_token" type="password" autocomplete="new-password" data-save-credential><small>Use the credential from Gallery Admin → Booths. Leave blank to keep the current credential.</small></label>
             <label>Single capture key<input name="key_single" type="text" maxlength="1"></label>
             <label>Four shot key<input name="key_sequence" type="text" maxlength="1"></label>
           </fieldset>

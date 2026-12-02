@@ -82,7 +82,13 @@ To restore the regular desktop startup, restore `/etc/xdg/labwc/autostart.before
 - The kiosk checks the PIN as soon as the last digit is entered. Set a new four-digit PIN in **Persistent settings** on port 8081, or select **Change admin PIN** in local admin and enter it twice. Existing longer PINs can still be used until changed.
 - Select **Exit to desktop** in local admin to close Chromium and return to the Raspberry Pi desktop. The photobooth service continues running. Open **Photobooth Kiosk** from the desktop or the **Graphics** menu to return to the kiosk.
 - The GPIO flash can be configured for the installed hardware. Do not drive LED strips directly from the Pi; use a suitable transistor/MOSFET or LED controller and a separate power supply.
-- A persistent local upload queue holds photos for the hosted Gallery. Set `upload_url` to the Gallery's multipart upload endpoint and `upload_token` to its booth credential in `config.json` or the admin panel to enable delivery. Photos remain queued while uploads are unconfigured or the Gallery is unreachable; the Photo Wall and local photo storage work independently of the hosted service. The kiosk footer shows whether Gallery uploads are off, pending, or up to date.
+## Connect to the Gallery
+
+1. Register the booth in **Gallery Admin → Booths**. Open **Persistent settings** in the booth's admin panel on port 8081, then enter the Gallery's HTTPS upload endpoint and the booth's own credential. The matching `config.json` settings are `upload_url` and `upload_token`.
+2. Start a session or select a prepared event from **Join a Gallery event** in the kiosk session picker or the port 8081 **Sessions** panel. Other registered booths can join the same event. Gallery-prepared overlays and event logos are available offline after download.
+3. Select the booth in **Gallery Admin → Booths** to monitor connection status, uptime, disk space, captures since boot, and the upload queue. You can also edit its capture and appearance settings, change its local admin PIN, and manage its Wi-Fi and Bluetooth remote.
+
+Photos queue while the Gallery is unreachable. The kiosk footer shows the upload status. Each booth keeps its local photos and settings, and reports any settings changed offline the next time it checks in. Gallery administration uses the booth's outbound HTTPS connection. [Gallery setup and administration](../gallery/README.md)
 
 ## Settings
 
@@ -128,7 +134,7 @@ The default target is the local kiosk on port 8080. From a development computer,
 ## Bluetooth capture remote
 
 1. Run `./install.sh` on the Pi to install BlueZ and Linux input support. Reboot after the installer adds the user to the Bluetooth input group.
-2. On the booth screen, unlock local admin with the admin PIN. Put the remote in pairing mode, then use **Bluetooth remote → Scan for remotes**. The same controls are available on the network admin page on port 8081.
+2. On the booth screen, unlock local admin with the admin PIN. Put the remote in pairing mode, then use **Bluetooth remote → Scan for remotes**. The same controls are available on port 8081 and in Gallery Admin when the booth is online.
 3. Choose the remote by name or Bluetooth address and select **Pair or reconnect**. Wait for **Bluetooth remote connected**, then test it with a photo session active.
 
 A selfie shutter that sends volume-up or volume-down triggers a single photo. A HID keyboard such as the [nRF52840 remote](../remote/README.md) can send `A` for one photo or `B` for a four-shot sequence. Photobooth listens for these keys on all connected Bluetooth HID devices, including those paired through Raspberry Pi OS. Capture works regardless of browser focus, and monitoring resumes automatically when a device reconnects with a different input ID. Photobooth takes exclusive keyboard access only for the remote saved in Admin. Other Bluetooth keyboards continue to send their keystrokes to desktop applications as well.

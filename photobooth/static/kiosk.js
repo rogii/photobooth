@@ -68,13 +68,15 @@ function render(current) {
   $("#camera-error-detail").textContent = current.camera_error || "The camera is not responding.";
   $("#event").textContent = current.session?.name || "";
   const logo = $("#footer-logo");
-  if (current.active_footer_logo) {
-    const url = `/api/footer-logos/${encodeURIComponent(current.active_footer_logo)}`;
-    if (logo.getAttribute("src") !== url) logo.src = url;
+  const logoUrl = current.gallery_logo
+    ? `/api/session/gallery-logo/${encodeURIComponent(current.gallery_logo)}`
+    : current.active_footer_logo ? `/api/footer-logos/${encodeURIComponent(current.active_footer_logo)}` : "";
+  if (logoUrl) {
+    if (logo.getAttribute("src") !== logoUrl) logo.src = logoUrl;
   } else {
     logo.removeAttribute("src");
   }
-  logo.classList.toggle("hidden", !current.active_footer_logo);
+  logo.classList.toggle("hidden", !logoUrl);
   $("#event-footer").classList.toggle("hidden", !current.session);
   $("#capture-count").textContent = Number(current.capture_count || 0).toLocaleString();
   const queuedUploads = Number(current.queued_uploads || 0);
@@ -147,11 +149,11 @@ function render(current) {
     : current.photo_total === 4 ? `Taking photo ${current.photo_number} of 4…`
     : "Preparing your photo…";
   $("#error").textContent = current.status.startsWith("Capture failed") ? current.status : "";
-  if (!current.session && !current.locked_session) showSessionPicker(current.sessions || []);
+  if (!current.session && !current.locked_session) showSessionPicker(current.sessions || [], current.gallery_events || []);
   if (current.session) closeSessionPicker();
 }
 
-function showSessionPicker(sessions) {
+function showSessionPicker(sessions, galleryEvents) {
   const dialog = $("#session-dialog");
   if (!pickerOpen) {
     pickerOpen = true;
@@ -160,26 +162,31 @@ function showSessionPicker(sessions) {
     $("#new-session-form").classList.add("hidden");
   }
   const list = $("#session-list");
-  const signature = sessions.map((item) => `${item.id}:${item.name}`).join("|");
+  const signature = JSON.stringify([sessions.map(({id, name}) => [id, name]), galleryEvents]);
   if (list.dataset.signature === signature) return;
   list.dataset.signature = signature;
   list.replaceChildren();
-  if (!sessions.length) {
+  if (!sessions.length && !galleryEvents.length) {
     const empty = document.createElement("p");
     empty.className = "session-empty";
-    empty.textContent = "No saved sessions yet.";
+    empty.textContent = "No saved sessions or shared events yet.";
     list.append(empty);
   }
-  sessions.forEach((session) => {
+  const choices = [
+    ...sessions.map((session) => ({session, shared: false})),
+    ...galleryEvents.map((session) => ({session, shared: true})),
+  ];
+  choices.forEach(({session, shared}) => {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "session-choice";
     button.innerHTML = `<strong></strong><span></span>`;
     button.querySelector("strong").textContent = session.name;
-    button.querySelector("span").textContent = session.created_at ? new Date(session.created_at).toLocaleString() : "Saved session";
+    const date = session.created_at ? new Date(session.created_at).toLocaleString() : "";
+    button.querySelector("span").textContent = [shared ? "Join Gallery event" : "Saved session", date].filter(Boolean).join(" · ");
     button.addEventListener("click", async () => {
       try {
-        await api("/api/session/select", { id: session.id });
+        await api(shared ? "/api/session/join-gallery" : "/api/session/select", { id: session.id });
         closeSessionPicker();
         await refresh();
       } catch (error) { $("#picker-error").textContent = error.message; }

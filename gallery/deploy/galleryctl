@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+set -a
+. /etc/photobooth-gallery.env
+set +a
+cd /opt/photobooth-gallery
+exec .venv/bin/flask --app app "$@"

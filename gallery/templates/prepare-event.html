@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}{{ "Edit event" if event else "Prepare event" }} | Photobooth Gallery{% endblock %}
+{% block content %}
+  <h1>{{ "Edit event" if event else "Prepare event" }}</h1>
+  <form method="post" enctype="multipart/form-data" class="event-editor">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <label for="event-name">Event name</label>
+    <input id="event-name" name="name" maxlength="200" value="{{ name|default(event.name if event else '') }}" required>
+    <fieldset>
+      <legend>Photo overlay</legend>
+      <label for="overlay">Transparent PNG or WebP, up to 8 MB</label>
+      <input id="overlay" name="overlay" type="file" accept="image/png,image/webp">
+      {% if assets.overlay %}
+        <img class="asset-preview" src="{{ url_for('admin_event_asset', event_id=event.id, kind='overlay', revision=assets.overlay) }}" alt="Current photo overlay">
+        <label><input type="checkbox" name="remove_overlay" value="1"> Remove overlay</label>
+      {% endif %}
+    </fieldset>
+    <fieldset>
+      <legend>Event logo</legend>
+      <label for="logo">PNG, JPEG, or WebP, up to 2 MB</label>
+      <input id="logo" name="logo" type="file" accept="image/png,image/jpeg,image/webp">
+      {% if assets.logo %}
+        <img class="asset-preview" src="{{ url_for('admin_event_asset', event_id=event.id, kind='logo', revision=assets.logo) }}" alt="Current event logo">
+        <label><input type="checkbox" name="remove_logo" value="1"> Remove logo</label>
+      {% endif %}
+    </fieldset>
+    {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+    <div><button type="submit">{{ "Save event" if event else "Create event" }}</button> <a href="{{ url_for('admin') }}">Cancel</a></div>
+  </form>
+{% endblock %}

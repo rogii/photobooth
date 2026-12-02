@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import hmac
 import io
 import json
@@ -19,6 +20,7 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 import zipfile
@@ -30,6 +32,7 @@ from flask import Flask, jsonify, redirect, render_template, request, send_file,
 from PIL import Image, ImageDraw, ImageOps
 
 from bluetooth_remote import BluetoothRemote
+from gallery_admin import GalleryAdmin
 from wifi import Wifi
 
 BASE = Path(__file__).resolve().parent
@@ -37,6 +40,7 @@ CONFIG_PATH = BASE / "config.json"
 DATA = Path(os.environ.get("PHOTOBOOTH_DATA", Path.home() / "Photobooth"))
 SESSIONS = DATA / "sessions"
 UPLOAD_QUEUE = DATA / "upload-queue"
+GALLERY_BRANDING = DATA / ".gallery-branding"
 LAST_SESSION = DATA / "last-session.json"
 DISPLAY_FILE = DATA / "latest-display.jpg"
 NEXT_DISPLAY_FILE = DATA / "latest-display-next.jpg"
@@ -130,6 +134,9 @@ class PhotoboothService:
         self.camera_available = bool(demo)
         self.camera_error = "" if demo else "Checking camera connection…"
         self.stop_event = threading.Event()
+        self.gallery_wakeup = threading.Event()
+        self.upload_wakeup = threading.Event()
+        self.gallery_catalog = (None, [])
         self.wifi = Wifi(self.stop_event, enabled=manage_wifi and not demo)
         self.busy = False
         self.status = "Choose or create a session"
@@ -172,13 +179,21 @@ class PhotoboothService:
         DATA.mkdir(parents=True, exist_ok=True)
         SESSIONS.mkdir(parents=True, exist_ok=True)
         UPLOAD_QUEUE.mkdir(parents=True, exist_ok=True)
+        self.gallery_admin = GalleryAdmin(self, DATA, {
+            "capture_layout": CAPTURE_LAYOUTS,
+            "event_font": EVENT_FONTS,
+            "capture_aspect_ratio": {ratio: ratio for ratio in CAPTURE_ASPECT_RATIOS},
+            "accent_color": {color: color.title() for color in ACCENT_COLORS},
+        }, SERVER_INSTANCE_ID)
         self.bluetooth_remote = BluetoothRemote(
             DATA / ".selfie-button", self.stop_event, self.set_selfie_connection,
             self.capture_from_remote, enabled=not self.demo,
         )
         self._init_gpio()
+        self.gallery_admin.start()
         if not self.demo:
             threading.Thread(target=self.camera_health_worker, daemon=True, name="camera-health").start()
+        threading.Thread(target=self.gallery_worker, daemon=True, name="gallery-events").start()
         threading.Thread(target=self.upload_worker, daemon=True, name="upload-queue").start()
 
     def set_selfie_connection(self, connected):
@@ -271,6 +286,8 @@ class PhotoboothService:
                 "sort_time": sort_time,
                 "locked": bool(self.locked_session and self.locked_session.get("id") == folder.name),
                 "hidden": bool(metadata.get("hidden", False)),
+                "gallery_event_id": metadata.get("gallery_event_id"),
+                "gallery_sync": bool(metadata.get("gallery_sync")),
                 "active": bool(self.session and self.session.get("id") == folder.name),
             })
         sessions.sort(key=lambda item: item["sort_time"], reverse=True)
@@ -303,7 +320,7 @@ class PhotoboothService:
 
     @staticmethod
     def session_from_item(item):
-        return {key: item[key] for key in ("id", "name", "created_at", "hidden", "photo_dir", "overlay", "overlay_paused") if key in item}
+        return {key: item[key] for key in ("id", "name", "created_at", "hidden", "photo_dir", "overlay", "overlay_paused", "gallery_event_id", "gallery_sync") if key in item}
 
     def footer_logo_path(self, filename):
         if not isinstance(filename, str) or Path(filename).name != filename or not filename.endswith(".png"):
@@ -367,6 +384,9 @@ class PhotoboothService:
             path.unlink()
 
     def session_overlay_path(self, session):
+        shared = self.gallery_asset_path(session, "overlay")
+        if shared:
+            return shared
         if session.get("overlay_paused"):
             return None
         filename = session.get("overlay")
@@ -679,10 +699,13 @@ class PhotoboothService:
             photo_wall_version = f"{session['id'] if session else 'none'}:{self.photo_wall_revision}:{photo_wall_columns}"
             selfie_configured = bool(self.bluetooth_remote.address)
             selfie_connected = self.selfie_connected
+            sessions = self.list_sessions(include_hidden=True)
+            gallery_logo = self.gallery_asset_path(session, "logo")
             return {
                 "session": session,
                 "last_session": dict(self.last_session) if self.last_session else None,
-                "sessions": self.list_sessions(),
+                "sessions": [item for item in sessions if not item["hidden"]],
+                "gallery_events": self.gallery_join_choices(sessions),
                 "locked_session": dict(self.locked_session) if self.locked_session else None,
                 "busy": self.busy,
                 "status": self.status,
@@ -715,6 +738,8 @@ class PhotoboothService:
                 "event_font": self.config["event_font"],
                 "photo_wall_columns": photo_wall_columns,
                 "active_footer_logo": self.active_footer_logo,
+                "gallery_logo": gallery_logo.stem if gallery_logo else None,
+                "gallery_overlay": bool(self.gallery_asset_path(session, "overlay")),
                 "host_info": self.host_info(),
                 "result_duration_seconds": self.result_duration if photo_visible else 0,
                 "result_remaining_seconds": max(0, self.recent_photo_time + self.result_duration - time.monotonic()) if photo_visible else 0,
@@ -746,7 +771,7 @@ class PhotoboothService:
         safe = "".join(c if c.isalnum() or c in " -_" else "_" for c in name).strip(" .")
         return safe[:80] or "Event"
 
-    def update_config(self, values):
+    def update_config(self, values, *, gallery_revision=None, current_pin=None):
         accent = values.get("accent_color", DEFAULT_ACCENT)
         if not isinstance(accent, str) or accent not in ACCENT_COLORS:
             raise ValueError("Choose an available accent color")
@@ -761,6 +786,12 @@ class PhotoboothService:
         with self.state_lock:
             if self.busy:
                 raise RuntimeError("Wait for the current capture to finish before changing settings")
+            if gallery_revision is not None and gallery_revision != GalleryAdmin.revision(self.config):
+                raise ValueError("Settings changed on the booth. Review the current values before trying again.")
+            if current_pin is not None and not hmac.compare_digest(
+                str(current_pin).encode(), str(self.config.get("admin_pin", "1234")).encode(),
+            ):
+                raise ValueError("The current admin PIN is incorrect.")
             config = self.config.copy()
             if "capture_aspect_ratio" in values:
                 ratio = values["capture_aspect_ratio"]
@@ -792,6 +823,9 @@ class PhotoboothService:
                     raise ValueError(f"{label} countdown must be at least {minimum} seconds for the camera lead.")
             previous_gpio_pin = self.config.get("gpio_flash_pin", 17)
             self.save_config(config)
+            if {"upload_url", "upload_token"} & values.keys():
+                self.gallery_wakeup.set()
+                self.upload_wakeup.set()
             if config.get("gpio_flash_pin", 17) != previous_gpio_pin:
                 if self.flash:
                     self.flash.close()
@@ -874,29 +908,76 @@ class PhotoboothService:
             self.session_timings = self.read_session_timings(selected)
         self.session = selected
 
+    def start_local_session(self, session_id, name, created_at, event_id=None):
+        selected = {
+            "id": session_id, "name": name, "created_at": created_at,
+            "hidden": False, "gallery_sync": True,
+        }
+        if event_id:
+            selected["gallery_event_id"] = event_id
+        selected["photo_dir"] = f"{self.safe_event_name(name)}--{session_id}"
+        folder = SESSIONS / session_id
+        if folder.is_symlink():
+            raise ValueError("Invalid session folder")
+        self.session_photo_dir(selected).mkdir(parents=True, exist_ok=True)
+        folder.mkdir(parents=True, exist_ok=True)
+        metadata = json.dumps(selected, ensure_ascii=False, indent=2)
+        (folder / "session.json").write_text(metadata)
+        LAST_SESSION.write_text(metadata)
+        self.activate_session(selected)
+        self.last_session = dict(selected)
+        self.status = f"Session ready · {name}"
+        self.gallery_wakeup.set()
+        return dict(selected)
+
     def create_session(self, name):
-        if not name or not name.strip():
-            raise ValueError("Enter a session name")
+        name = name.strip()
+        if not name or len(name) > 200 or "\x00" in name:
+            raise ValueError("Enter a session name of up to 200 characters")
         with self.state_lock:
             if self.busy:
                 raise RuntimeError("Wait for the current capture to finish")
             now = datetime.now()
-            self.selfie_seen = self.selfie_connected
-            self.session = {
-                "id": f"{now.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}",
-                "name": name.strip(),
-                "created_at": now.isoformat(),
-                "hidden": False,
-            }
-            self.session_timings = {}
-            self.session["photo_dir"] = f"{self.safe_event_name(self.session['name'])}--{self.session['id']}"
-            self.last_session = dict(self.session)
-            self.status = f"Session ready · {self.session['name']}"
-            self.session_photo_dir(self.session).mkdir(parents=True, exist_ok=True)
-            (SESSIONS / self.session["id"]).mkdir(parents=True, exist_ok=True)
-            LAST_SESSION.write_text(json.dumps(self.session, ensure_ascii=False, indent=2))
-            (SESSIONS / self.session["id"] / "session.json").write_text(json.dumps(self.session, ensure_ascii=False, indent=2))
-            return dict(self.session)
+            session_id = f"{now.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
+            return self.start_local_session(session_id, name, now.isoformat())
+
+    def gallery_target(self):
+        config = self.config
+        return (config.get("upload_url", "").strip(), config.get("upload_token", "").strip())
+
+    def gallery_join_choices(self, sessions):
+        target, events = self.gallery_catalog
+        if target != self.gallery_target():
+            return []
+        local_ids = {item["id"] for item in sessions}
+        linked_ids = {item["gallery_event_id"] for item in sessions}
+        return [event for event in events if event["session_id"] not in local_ids and event["id"] not in linked_ids]
+
+    def join_gallery_event(self, event_id):
+        with self.state_lock:
+            if self.busy:
+                raise RuntimeError("Wait for the current capture to finish")
+            target, events = self.gallery_catalog
+            event = next((item for item in events if item["id"] == event_id), None)
+            if not event or target != self.gallery_target():
+                raise ValueError("Gallery event is unavailable")
+        try:
+            self.sync_gallery_assets(*target, event)
+        except (OSError, ValueError) as exc:
+            raise RuntimeError("Could not download event branding. Check the Gallery connection and try again.") from exc
+
+        with self.state_lock:
+            if self.busy:
+                raise RuntimeError("Wait for the current capture to finish")
+            if target != self.gallery_target():
+                raise RuntimeError("The Gallery connection changed. Choose the event again.")
+            session_id = event["session_id"] or f"gallery-{event['id']}"
+            existing = next((item for item in self.list_sessions(include_hidden=True)
+                             if item["id"] == session_id or item["gallery_event_id"] == event_id), None)
+            if not existing:
+                return self.start_local_session(session_id, event["name"], event["created_at"], event_id)
+            session_id = existing["id"]
+        return self.select_session(session_id)
 
     def select_session(self, session_id, allow_hidden=False):
         with self.state_lock:
@@ -1208,9 +1289,12 @@ class PhotoboothService:
                 "session_id": session["id"],
                 "session_name": session["name"],
                 "idempotency_key": uuid.uuid4().hex,
+                "event_id": session.get("gallery_event_id"),
             }))
+            self.upload_wakeup.set()
             with self.state_lock:
                 self.photo_wall_revision += 1
+                self.gallery_admin.record_capture()
                 self.recent_photo = DISPLAY_FILE
                 self.recent_photo_version = result.name
                 self.result_duration = max(1, int(self.config.get("result_timeout_seconds", 8)))
@@ -1469,37 +1553,195 @@ class PhotoboothService:
         draw.text((52, 48), label, fill=(238, 229, 211))
         image.save(path, format="JPEG", quality=88)
 
+    @staticmethod
+    def gallery_request(url, token, *, payload=None, binary=False):
+        headers = {"Authorization": f"Bearer {token}"}
+        data = None
+        if payload is not None:
+            data = json.dumps(payload).encode()
+            headers["Content-Type"] = "application/json"
+        request = urllib.request.Request(url, data=data, headers=headers, method="PUT" if data else "GET")
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return response.read(8 * 1024 * 1024 + 1) if binary else json.load(response)
+
+    @staticmethod
+    def gallery_api(endpoint):
+        parsed = urllib.parse.urlsplit(endpoint)
+        suffix = "/api/uploads"
+        if parsed.path.endswith(suffix):
+            return parsed._replace(path=parsed.path[:-len(suffix)] + "/api/booth", query="", fragment="").geturl()
+        return None
+
+    @staticmethod
+    def gallery_asset_manifest(folder):
+        try:
+            manifest = json.loads((folder / "assets.json").read_text())
+        except (OSError, ValueError):
+            return {}
+        return manifest if isinstance(manifest, dict) else {}
+
+    @staticmethod
+    def gallery_asset_path(session, kind):
+        if not session or not session.get("gallery_event_id"):
+            return None
+        try:
+            folder = GALLERY_BRANDING / str(uuid.UUID(session["gallery_event_id"]))
+        except (ValueError, TypeError):
+            return None
+        revision = PhotoboothService.gallery_asset_manifest(folder).get(kind, "")
+        if isinstance(revision, str) and re.fullmatch(r"[a-f0-9]{64}", revision):
+            path = folder / f"{kind}-{revision}.png"
+            if path.is_file():
+                return path
+        return None
+
+    @staticmethod
+    def write_gallery_file(path, contents):
+        with tempfile.TemporaryDirectory(dir=path.parent) as temp_dir:
+            pending = Path(temp_dir) / path.name
+            pending.write_bytes(contents)
+            pending.replace(path)
+
+    def sync_gallery_assets(self, endpoint, token, event):
+        assets = event.get("assets", {})
+        event_id = str(uuid.UUID(event["id"]))
+        folder = GALLERY_BRANDING / event_id
+        existing = self.gallery_asset_manifest(folder)
+        downloads = {}
+        for kind, revision in assets.items():
+            if kind not in {"overlay", "logo"} or not re.fullmatch(r"[a-f0-9]{64}", revision):
+                raise ValueError("Invalid Gallery branding metadata")
+            if existing.get(kind) == revision and (folder / f"{kind}-{revision}.png").is_file():
+                continue
+            url = f"{self.gallery_api(endpoint)}/events/{event_id}/assets/{kind}/{revision}"
+            content = self.gallery_request(url, token, binary=True)
+            if len(content) > 8 * 1024 * 1024 or hashlib.sha256(content).hexdigest() != revision:
+                raise ValueError("Gallery branding download was incomplete")
+            downloads[kind] = content
+        if assets == existing and not downloads:
+            return
+        with self.state_lock:
+            target, events = self.gallery_catalog
+            latest = next((item for item in events if item["id"] == event_id), None)
+            if (self.busy or target != (endpoint, token) or target != self.gallery_target()
+                    or not latest or latest.get("assets", {}) != assets):
+                raise ValueError("Gallery branding changed while syncing")
+            folder.mkdir(parents=True, exist_ok=True)
+            for kind, content in downloads.items():
+                self.write_gallery_file(folder / f"{kind}-{assets[kind]}.png", content)
+            self.write_gallery_file(folder / "assets.json", json.dumps(assets).encode())
+            for kind, revision in existing.items():
+                if (kind in {"logo", "overlay"} and assets.get(kind) != revision
+                        and isinstance(revision, str) and re.fullmatch(r"[a-f0-9]{64}", revision)):
+                    (folder / f"{kind}-{revision}.png").unlink(missing_ok=True)
+
+    def update_gallery_session(self, target, session_id, event):
+        with self.state_lock:
+            if self.busy or target != self.gallery_target():
+                return
+            file = SESSIONS / session_id / "session.json"
+            selected = self._read_session_file(file)
+            if not selected or (selected.get("gallery_event_id") == event["id"] and selected.get("name") == event["name"]):
+                return
+            selected = {**selected, "gallery_event_id": event["id"], "name": event["name"]}
+            contents = json.dumps(selected, ensure_ascii=False, indent=2).encode()
+            self.write_gallery_file(file, contents)
+            for attr, persisted in (("locked_session", LOCKED_SESSION), ("last_session", LAST_SESSION), ("session", None)):
+                current = getattr(self, attr)
+                if current and current["id"] == session_id:
+                    if persisted:
+                        self.write_gallery_file(persisted, contents)
+                    setattr(self, attr, dict(selected))
+
+    def sync_gallery(self, endpoint, token):
+        api = self.gallery_api(endpoint)
+        if not api or not token:
+            return
+        target = (endpoint, token)
+        events = self.gallery_request(f"{api}/events", token)["events"]
+        with self.state_lock:
+            self.gallery_catalog = (target, events)
+            local_sessions = self.list_sessions(include_hidden=True)
+        bindings = {event["session_id"]: event for event in events if event["session_id"]}
+        for item in local_sessions:
+            if self.stop_event.is_set() or target != self.gallery_target():
+                break
+            session_id = item["id"]
+            event_id = item["gallery_event_id"]
+            bound_event = bindings.get(session_id)
+            try:
+                if bound_event and event_id in {None, bound_event["id"]}:
+                    self.sync_gallery_assets(endpoint, token, bound_event)
+                    self.update_gallery_session(target, session_id, bound_event)
+                elif item["gallery_sync"]:
+                    payload = {"event_id": event_id} if event_id else {"name": item["name"]}
+                    url = f"{api}/sessions/{urllib.parse.quote(session_id, safe='')}"
+                    self.gallery_request(url, token, payload=payload)
+            except urllib.error.HTTPError as error:
+                if error.code not in {400, 404, 409}:
+                    raise
+                print(f"Gallery session sync pending ({session_id}): {error}")
+            except ValueError as error:
+                print(f"Gallery session sync pending ({session_id}): {error}")
+
+    def gallery_worker(self):
+        while not self.stop_event.is_set():
+            self.gallery_wakeup.clear()
+            endpoint, token = self.gallery_target()
+            if endpoint:
+                try:
+                    self.sync_gallery(endpoint, token)
+                except urllib.error.HTTPError as error:
+                    if error.code in {401, 403, 404}:
+                        with self.state_lock:
+                            self.gallery_catalog = ((endpoint, token), [])
+                    else:
+                        print(f"Gallery sync pending: {error}")
+                except (OSError, ValueError, KeyError) as error:
+                    print(f"Gallery sync pending: {error}")
+            self.gallery_wakeup.wait(10)
+
+    @staticmethod
+    def upload_gallery_photo(endpoint, token, job):
+        meta = json.loads(job.read_text())
+        image_path = Path(meta["file"])
+        boundary = uuid.uuid4().hex
+        chunks = []
+        for key in ("session_id", "session_name", "idempotency_key", "event_id"):
+            if meta.get(key):
+                chunks.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{meta[key]}\r\n'.encode())
+        chunks.append(
+            f'--{boundary}\r\nContent-Disposition: form-data; name="image"; filename="{image_path.name}"\r\n'
+            f'Content-Type: image/jpeg\r\n\r\n'.encode()
+        )
+        chunks.extend((image_path.read_bytes(), f"\r\n--{boundary}--\r\n".encode()))
+        headers = {"Content-Type": f"multipart/form-data; boundary={boundary}"}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        request = urllib.request.Request(endpoint, b"".join(chunks), headers=headers, method="POST")
+        with urllib.request.urlopen(request, timeout=30) as response:
+            if 200 <= response.status < 300:
+                job.unlink(missing_ok=True)
+
     def upload_worker(self):
         while not self.stop_event.is_set():
-            endpoint = self.config.get("upload_url", "").strip()
-            if endpoint:
+            self.upload_wakeup.clear()
+            target = self.gallery_target()
+            if target[0]:
                 for job in list(UPLOAD_QUEUE.glob("*.json")):
+                    if self.stop_event.is_set() or self.gallery_target() != target:
+                        break
                     try:
-                        import urllib.request
-                        meta = json.loads(job.read_text())
-                        image_path = Path(meta["file"])
-                        boundary = uuid.uuid4().hex
-                        fields = {key: str(meta[key]) for key in ("session_id", "session_name", "idempotency_key")}
-                        chunks = []
-                        for key, value in fields.items():
-                            chunks.append(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{key}\"\r\n\r\n{value}\r\n".encode())
-                        chunks.append(f"--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"{image_path.name}\"\r\nContent-Type: image/jpeg\r\n\r\n".encode())
-                        chunks.append(image_path.read_bytes())
-                        chunks.append(f"\r\n--{boundary}--\r\n".encode())
-                        headers = {"Content-Type": f"multipart/form-data; boundary={boundary}"}
-                        if self.config.get("upload_token"):
-                            headers["Authorization"] = "Bearer " + self.config["upload_token"]
-                        request = urllib.request.Request(endpoint, b"".join(chunks), headers=headers, method="POST")
-                        with urllib.request.urlopen(request, timeout=30) as response:
-                            if 200 <= response.status < 300:
-                                job.unlink(missing_ok=True)
-                    except Exception as exc:
-                        print(f"Upload retry pending ({job.name}): {exc}")
+                        self.upload_gallery_photo(*target, job)
+                    except (OSError, ValueError, KeyError) as error:
+                        print(f"Upload retry pending ({job.name}): {error}")
                         self.stop_event.wait(2)
-            self.stop_event.wait(10)
+            self.upload_wakeup.wait(10)
 
     def close(self):
         self.stop_event.set()
+        self.gallery_wakeup.set()
+        self.upload_wakeup.set()
         if self.flash:
             self.flash.off()
             self.flash.close()
@@ -1831,6 +2073,14 @@ def create_app(service, admin_port=ADMIN_PORT):
         except (ValueError, OSError) as exc:
             return jsonify({"error": str(exc)}), 400
 
+    @web.get("/api/session/gallery-logo/<revision>")
+    def gallery_session_logo(revision):
+        with service.state_lock:
+            logo = service.gallery_asset_path(service.session, "logo")
+            if not logo or logo.stem != revision:
+                return "Event logo not found", 404
+            return send_file(logo, mimetype="image/png", max_age=0)
+
     @web.get("/api/footer-logos/<filename>")
     def footer_logo_file(filename):
         on_admin_port = int(request.environ.get("SERVER_PORT", 0)) == admin_port
@@ -1939,6 +2189,8 @@ def create_app(service, admin_port=ADMIN_PORT):
     def get_state():
         state = service.state()
         public = {key: state[key] for key in ("session", "busy", "status", "countdown", "prepare_elapsed", "prepare_estimate", "photo_number", "photo_total", "recent_photo", "recent_photo_version", "result_duration_seconds", "result_remaining_seconds", "phase", "photo_wall_version", "photo_wall_columns", "capture_layout", "event_font", "active_footer_logo", "capture_count", "queued_uploads", "gallery_upload_configured", "sessions", "locked_session", "host_info", "camera_available", "camera_error", "selfie_button_status")}
+        public["gallery_events"] = state["gallery_events"]
+        public["gallery_logo"] = state["gallery_logo"]
         public["capture_aspect_ratio"] = state["capture_aspect_ratio"]
         public["server_instance_id"] = SERVER_INSTANCE_ID
         public["selfie_button_configured"] = state["selfie_button_configured"]
@@ -1962,6 +2214,14 @@ def create_app(service, admin_port=ADMIN_PORT):
         try:
             session = service.create_session(str(payload.get("name", "")))
             return jsonify({"session": session}), 201
+        except (ValueError, RuntimeError) as exc:
+            return jsonify({"error": str(exc)}), 400
+
+    @web.post("/api/session/join-gallery")
+    def join_gallery_event():
+        payload = request.get_json(silent=True) or {}
+        try:
+            return jsonify({"session": service.join_gallery_event(str(payload.get("id", "")))})
         except (ValueError, RuntimeError) as exc:
             return jsonify({"error": str(exc)}), 400
 

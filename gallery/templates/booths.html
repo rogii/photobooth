@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Booths | Photobooth Gallery{% endblock %}
+{% block content %}
+  <h1>Booths</h1>
+  <section class="sign-in">
+    <form method="post">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <label for="name">Booth name</label>
+      <input id="name" name="name" maxlength="120" required>
+      <button type="submit" name="action" value="add">Register booth</button>
+    </form>
+  </section>
+  {% if credential %}
+    <section>
+      <h2>Booth credential</h2>
+      <p>Copy this credential into the booth’s persistent settings. It is shown once.</p>
+      <pre><code>{{ credential }}</code></pre>
+    </section>
+  {% endif %}
+  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  <div id="booth-list" data-status-url="{{ url_for('booths_admin_status') }}">
+  {% for booth in booths %}
+    <section class="event">
+      <h2><a href="{{ url_for('manage_booth', booth_id=booth.id) }}">{{ booth.name }}</a></h2>
+      <p data-booth-connection="{{ booth.id }}">{{ booth.connection }}</p>
+      <form method="post">
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+        <input type="hidden" name="name" value="{{ booth.name }}">
+        <button type="submit" name="action" value="rotate">Issue new credential</button>
+        {% if not booth.revoked_at %}<button type="submit" name="action" value="revoke">Revoke access</button>{% endif %}
+      </form>
+    </section>
+  {% else %}
+    <p>No booths registered yet.</p>
+  {% endfor %}
+  </div>
+  <script src="{{ url_for('static', filename='booth-admin.js') }}" defer></script>
+{% endblock %}

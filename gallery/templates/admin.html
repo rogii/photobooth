@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Manage events | Photobooth Gallery{% endblock %}
+{% block content %}
+  <h1>Manage events</h1>
+  <p><a href="{{ url_for('prepare_event') }}">Prepare an event</a></p>
+  {% for event in events %}
+    <section class="event">
+      <h2><a href="{{ url_for('browse', event_id=event.id) }}">{{ event.name }}</a></h2>
+      <p>{{ event.booth_names | join(', ') if event.booth_names else "Ready for booths to join" }} · {{ event.photo_count }} {{ "photo" if event.photo_count == 1 else "photos" }} · {{ "Guest access enabled" if event.enabled else "Private" }}</p>
+      <p><a href="{{ url_for('prepare_event', event_id=event.id) }}">Edit event and branding</a></p>
+      <form method="post" action="{{ url_for('update_event', event_id=event.id) }}">
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+        <label for="password-{{ event.id }}">New guest password</label>
+        <input id="password-{{ event.id }}" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
+        <button type="submit" name="action" value="enable">{{ "Change password" if event.enabled else "Enable guest access" }}</button>
+        {% if event.enabled %}<button type="submit" name="action" value="disable" formnovalidate>Disable guest access</button>{% endif %}
+      </form>
+    </section>
+  {% else %}
+    <p>Events appear here as soon as a registered booth syncs a new session.</p>
+  {% endfor %}
+{% endblock %}

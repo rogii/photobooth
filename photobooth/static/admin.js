@@ -59,6 +59,7 @@ async function refresh() {
       $("#settings-fields").disabled = false;
     }
     renderSessions(state.sessions || [], state.session, state.locked_session);
+    renderGalleryEvents(state.gallery_events || []);
     renderWifi(state.wifi);
     renderFooterLogos(state.footer_logos || [], state.active_footer_logo);
     const overlaySession = state.session;
@@ -149,6 +150,42 @@ function renderSessions(sessions, active, locked) {
     });
     actions.append(activate, download, hide, pin, remove); row.append(info, actions); list.append(row);
   });
+}
+
+let renderedGalleryEvents;
+
+function renderGalleryEvents(events) {
+  const snapshot = JSON.stringify(events);
+  if (snapshot === renderedGalleryEvents) return;
+  renderedGalleryEvents = snapshot;
+  $("#gallery-events-section").hidden = !events.length;
+  const list = $("#gallery-events");
+  list.replaceChildren();
+  for (const event of events) {
+    const row = document.createElement("div");
+    row.className = "session-admin-row";
+    const info = document.createElement("div");
+    const name = document.createElement("strong");
+    name.textContent = event.name;
+    const date = document.createElement("small");
+    date.textContent = new Date(event.created_at).toLocaleString();
+    info.append(name, date);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "secondary";
+    button.textContent = "Join";
+    button.addEventListener("click", async () => {
+      try {
+        await api("/api/session/join-gallery", { id: event.id });
+        say("sessions-panel", `Active session: ${event.name}`);
+        refresh();
+      } catch (error) {
+        say("sessions-panel", error.message);
+      }
+    });
+    row.append(info, button);
+    list.append(row);
+  }
 }
 
 let renderedFooterLogos;
