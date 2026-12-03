@@ -1,0 +1,26 @@
+[Unit]
+Description=Photobooth Gallery
+After=postgresql.service
+Requires=postgresql.service
+RequiresMountsFor=/var/lib/photobooth-gallery/media
+
+[Service]
+Type=exec
+User=photobooth_gallery
+Group=photobooth_gallery
+WorkingDirectory=/opt/photobooth-gallery
+EnvironmentFile=/etc/photobooth-gallery.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStartPre=/opt/photobooth-gallery/.venv/bin/flask --app app init-db
+ExecStart=/opt/photobooth-gallery/.venv/bin/gunicorn --bind 127.0.0.1:8000 --workers 2 --timeout 90 'app:create_app()'
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/photobooth-gallery/media
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

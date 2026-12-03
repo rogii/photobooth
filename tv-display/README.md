@@ -2,9 +2,7 @@
 
 ## Purpose
 
-The TV Display is the Raspberry Pi Zero client for Photobooth Gallery. It is a separate deployable component from the hosted gallery server and has its own installation script. The gallery server stays available independently; the Pi connects to it to show the session assigned to that display.
-
-This folder currently contains the design plan only.
+The TV Display is a planned Raspberry Pi Zero client for Photobooth Gallery. It will run separately from the hosted Gallery and connect to show the session assigned to the display. This directory contains the design. The existing [Gallery server](../gallery/README.md) supports booth registration and guest photo browsing.
 
 ## Planned behavior
 
@@ -48,7 +46,7 @@ tv-display/
 
 The Wi-Fi setup mechanism is a temporary access point with a phone-accessible local page. A scan list is preferred where supported; manual network name entry remains the fallback.
 
-## Setup and pairing flow
+## Planned setup and pairing flow
 
 1. Install the TV Display software on the Pi Zero using its installation script.
 2. If Wi-Fi is not connected, the Pi starts its hotspot and displays the network name, password, and setup address (optionally as a QR code) on the TV.
