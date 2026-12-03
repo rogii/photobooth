@@ -81,3 +81,49 @@ nav { margin-top: 1.5rem; }
 .slideshow-controls input { width: 5rem; }
 .slideshow-controls button[aria-pressed="true"] { border-color: #f6ce85; color: #f6ce85; }
 .slideshow-controls button:disabled { cursor: default; opacity: .45; }
+body:has(.slideshow.is-fullscreen) { overflow: hidden; }
+.slideshow.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  width: 100%;
+  height: 100%;
+  background: #08090a;
+}
+.slideshow.is-fullscreen .slideshow-frame {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.slideshow.is-fullscreen .slideshow-frame img {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  min-width: 0;
+  min-height: 0;
+}
+.slideshow.is-fullscreen .slideshow-controls {
+  position: absolute;
+  inset-inline: .75rem;
+  bottom: max(.75rem, env(safe-area-inset-bottom));
+  justify-content: center;
+  width: max-content;
+  max-width: calc(100% - 1.5rem);
+  max-height: calc(100% - 1.5rem);
+  overflow: auto;
+  margin: 0 auto;
+  padding: .65rem;
+  border: 1px solid #49484d;
+  border-radius: .55rem;
+  background: #17191cf2;
+  transition: opacity .2s ease;
+}
+.slideshow.is-fullscreen.controls-idle .slideshow-controls:not(:has(:focus-visible)) {
+  opacity: 0;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .slideshow.is-fullscreen .slideshow-controls { transition: none; }
+}

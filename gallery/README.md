@@ -128,6 +128,8 @@ Registered booths can join the prepared event immediately. The booth downloads t
 
 Open **Slideshow** from the event's photo grid. Use **Previous**, **Next**, or the left and right arrow keys to step through the photos. **Play** advances automatically and loops at the end. **Shuffle** switches to a randomized order that Previous and Next follow consistently.
 
+Choose **Full screen** to use the whole display. The controls fade out after three seconds of inactivity. Move the pointer, tap the photo, or press a key to show them again. Choose **Exit full screen** or press Escape to return to the page.
+
 Set the default seconds per photo in **Manage events → Edit event and branding**. The default is five seconds. Viewers can change the interval from 1–120 seconds for the current player. The slideshow refreshes its photo list as the event changes and shows active captures only. The photo grid and slideshow preserve the captured aspect ratio.
 
 ### Download or delete captures

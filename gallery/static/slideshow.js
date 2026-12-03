@@ -6,6 +6,7 @@ const next = document.querySelector("#slide-next");
 const play = document.querySelector("#slide-play");
 const shuffle = document.querySelector("#slide-shuffle");
 const interval = document.querySelector("#slide-interval");
+const fullscreen = document.querySelector("#slide-fullscreen");
 const position = document.querySelector("#slide-position");
 
 let photos = [];
@@ -15,6 +16,47 @@ let playing = false;
 let shuffled = false;
 let seconds = interval.valueAsNumber;
 let timer;
+let controlsTimer;
+let viewportFullscreen = false;
+
+function isFullscreen() {
+  return document.fullscreenElement === player || viewportFullscreen;
+}
+
+function revealControls() {
+  clearTimeout(controlsTimer);
+  player.classList.remove("controls-idle");
+  if (isFullscreen()) {
+    controlsTimer = setTimeout(() => player.classList.add("controls-idle"), 3000);
+  }
+}
+
+function updateFullscreen() {
+  const active = isFullscreen();
+  player.classList.toggle("is-fullscreen", active);
+  fullscreen.textContent = active ? "Exit full screen" : "Full screen";
+  revealControls();
+}
+
+async function toggleFullscreen() {
+  if (viewportFullscreen) {
+    viewportFullscreen = false;
+    updateFullscreen();
+  } else if (document.fullscreenElement === player) {
+    await document.exitFullscreen();
+  } else {
+    if (player.requestFullscreen) {
+      try {
+        await player.requestFullscreen();
+        return;
+      } catch {
+        // Use the full viewport when the browser declines fullscreen.
+      }
+    }
+    viewportFullscreen = true;
+    updateFullscreen();
+  }
+}
 
 function shuffledCopy(items) {
   const copy = [...items];
@@ -116,7 +158,19 @@ interval.addEventListener("change", () => {
   scheduleNext();
 });
 for (const event of ["load", "error"]) image.addEventListener(event, scheduleNext);
+fullscreen.addEventListener("click", toggleFullscreen);
+document.addEventListener("fullscreenchange", updateFullscreen);
+for (const event of ["pointermove", "pointerdown", "focusin"]) {
+  player.addEventListener(event, () => {
+    if (isFullscreen()) revealControls();
+  });
+}
 document.addEventListener("keydown", (event) => {
+  if (isFullscreen()) revealControls();
+  if (viewportFullscreen && event.key === "Escape") {
+    viewportFullscreen = false;
+    updateFullscreen();
+  }
   if (event.altKey || event.ctrlKey || event.metaKey || event.target.closest?.("input, textarea, select, [contenteditable]")) return;
   if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
     event.preventDefault();
