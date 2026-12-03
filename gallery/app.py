@@ -15,16 +15,19 @@ from flask import (
     Flask, Response, abort, current_app, g, jsonify, redirect, render_template, request,
     send_from_directory, session, url_for,
 )
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageOps
 from psycopg.rows import dict_row
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from backup import register_backup
 from booth_admin import booth_status_rows, register_booth_admin
+from capture_media import (
+    CAPTURE_VIEWS, capture_files, capture_page, capture_tags, decode_jpeg,
+    find_legacy_upload, register_capture_media, save_previews,
+)
 
 PAGE_SIZE = 48
-MAX_IMAGE_PIXELS = 60_000_000
 
 
 def database():
@@ -87,14 +90,8 @@ def login_allowed(bucket):
 
 
 def save_photo(upload, media_root, photo_id, overlay):
-    try:
-        # Keep the original private. Guest images omit the original metadata.
-        with Image.open(upload.stream, formats=["JPEG"]) as image:
-            if image.width * image.height > MAX_IMAGE_PIXELS:
-                abort(413)
-            corrected = ImageOps.exif_transpose(image).convert("RGB")
-    except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
-        abort(400, description="Upload a valid JPEG image.")
+    # Keep the original private. Guest images omit the original metadata.
+    corrected = decode_jpeg(upload.stream)
     corrected.thumbnail((1920, 1920), Image.Resampling.LANCZOS)
     if overlay:
         with Image.open(io.BytesIO(overlay)) as source:
@@ -109,9 +106,9 @@ def save_photo(upload, media_root, photo_id, overlay):
         upload.stream.seek(0)
         with (temporary / "original.jpg").open("wb") as file:
             shutil.copyfileobj(upload.stream, file)
-        corrected.save(temporary / "display.jpg", "JPEG", quality=88, optimize=True)
-        corrected.thumbnail((640, 640), Image.Resampling.LANCZOS)
-        corrected.save(temporary / "thumb.jpg", "JPEG", quality=82, optimize=True)
+        if overlay:
+            corrected.save(temporary / "overlay.jpg", "JPEG", quality=88, optimize=True)
+        save_previews(corrected, temporary)
         for file in temporary.iterdir():
             with file.open("rb") as opened:
                 os.fsync(opened.fileno())
@@ -241,7 +238,6 @@ def create_app():
         ADMIN_PASSWORD=os.environ["GALLERY_ADMIN_PASSWORD"],
         SECRET_KEY=os.environ["GALLERY_SECRET_KEY"],
         MAX_CONTENT_LENGTH=32 * 1024 * 1024,
-        MAX_FORM_MEMORY_SIZE=64 * 1024,
         MAX_FORM_PARTS=8,
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
@@ -350,28 +346,53 @@ def create_app():
             upload_key = uuid.UUID(request.form.get("idempotency_key", ""))
         except ValueError:
             abort(400, description="Supply a valid upload key.")
+        filename = image.filename
+        if not filename or len(filename) > 250 or "/" in filename or "\\" in filename or "\x00" in filename:
+            abort(400, description="Supply a capture filename.")
+        deleted = request.form.get("booth_deleted") == "1"
         with connection.transaction():
             event_id = bind_event(connection, booth_id, source_id, name, requested_event)
-            photo_id = uuid.uuid5(event_id, f"{booth_id}:{upload_key}")
-            inserted = connection.execute(
-                """
-                INSERT INTO photos (id, event_id, booth_id, upload_key)
-                VALUES (%s, %s, %s, %s)
-                ON CONFLICT (event_id, booth_id, upload_key) DO NOTHING RETURNING id
-                """,
-                (photo_id, event_id, booth_id, upload_key),
-            ).fetchone()
-            if inserted:
-                overlay = connection.execute(
-                    "SELECT png FROM event_assets WHERE event_id = %s AND kind = 'overlay'", (event_id,),
-                ).fetchone()
-                save_photo(image, app.config["MEDIA_ROOT"], photo_id, overlay["png"] if overlay else None)
-            else:
-                photo_id = connection.execute(
-                    "SELECT id FROM photos WHERE event_id = %s AND booth_id = %s AND upload_key = %s",
+            legacy_id = None
+            if request.form.get("legacy_lookup") == "1":
+                known_key = connection.execute(
+                    "SELECT 1 FROM photos WHERE event_id = %s AND booth_id = %s AND upload_key = %s",
                     (event_id, booth_id, upload_key),
-                ).fetchone()["id"]
-        return jsonify(photo_id=photo_id), 201 if inserted else 200
+                ).fetchone()
+                if not known_key:
+                    legacy_id = find_legacy_upload(connection, event_id, booth_id, filename, image.stream)
+            if legacy_id:
+                photo_id = legacy_id
+                connection.execute(
+                    "UPDATE photos SET source_filename = %s, booth_deleted = booth_deleted OR %s WHERE id = %s",
+                    (filename, deleted, photo_id),
+                )
+                created = False
+            else:
+                photo_id = uuid.uuid5(event_id, f"{booth_id}:{upload_key}")
+                inserted = connection.execute(
+                    """
+                    INSERT INTO photos (id, event_id, booth_id, upload_key, source_filename, booth_deleted)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (event_id, booth_id, upload_key) DO NOTHING RETURNING id
+                    """,
+                    (photo_id, event_id, booth_id, upload_key, filename, deleted),
+                ).fetchone()
+                created = inserted is not None
+                if created:
+                    overlay = connection.execute(
+                        "SELECT png FROM event_assets WHERE event_id = %s AND kind = 'overlay'", (event_id,),
+                    ).fetchone()
+                    save_photo(image, app.config["MEDIA_ROOT"], photo_id, overlay["png"] if overlay else None)
+                else:
+                    photo_id = connection.execute(
+                        """
+                        UPDATE photos SET source_filename = COALESCE(source_filename, %s),
+                            booth_deleted = booth_deleted OR %s
+                        WHERE event_id = %s AND booth_id = %s AND upload_key = %s RETURNING id
+                        """,
+                        (filename, deleted, event_id, booth_id, upload_key),
+                    ).fetchone()["id"]
+        return jsonify(photo_id=photo_id, capture_assets=True), 201 if created else 200
 
     @app.route("/events/<uuid:event_id>", methods=["GET", "POST"])
     def browse(event_id):
@@ -389,32 +410,63 @@ def create_app():
                 grants[str(event_id)] = guest_grant(event)
                 session["events"] = dict(list(grants.items())[-12:])
                 session.permanent = True
-                return redirect(url_for("browse", event_id=event_id))
+                page = "slideshow" if request.args.get("view") == "slideshow" else "browse"
+                return redirect(url_for(page, event_id=event_id))
             return render_template("login.html", event=event, error="Incorrect event password."), 401
         if not can_view(event):
             return render_template("login.html", event=event)
+        if request.args.get("view") == "slideshow":
+            return redirect(url_for("slideshow", event_id=event_id))
         page = request.args.get("page", 1, type=int)
         if not 1 <= page <= 1_000_000:
             abort(404)
-        photos = database().execute(
-            """
-            SELECT id FROM photos WHERE event_id = %s ORDER BY created_at DESC, id DESC
-            LIMIT %s OFFSET %s
-            """,
-            (event_id, PAGE_SIZE + 1, (page - 1) * PAGE_SIZE),
-        ).fetchall()
+        admin = is_admin()
+        view = request.args.get("view", "all")
+        if not admin or view not in CAPTURE_VIEWS:
+            view = "all"
+        root = app.config["MEDIA_ROOT"]
+        photos = capture_page(database(), event_id, view, (page - 1) * PAGE_SIZE, PAGE_SIZE + 1, root)
+        if admin:
+            for record in photos[:PAGE_SIZE]:
+                role = record.get("role")
+                record["files"] = [role] if role else capture_files(record, root)
+                record["tags"] = capture_tags(record)
         return render_template(
-            "event.html", event=event, photos=photos[:PAGE_SIZE],
+            "event.html", event=event, photos=photos[:PAGE_SIZE], admin=admin,
+            view=view, capture_views=CAPTURE_VIEWS,
             page=page, page_size=PAGE_SIZE, has_next=len(photos) > PAGE_SIZE,
             logo=event_assets(database(), event_id).get("logo"),
         )
+
+    @app.get("/events/<uuid:event_id>/slideshow")
+    def slideshow(event_id):
+        event = event_record(event_id)
+        if not can_view(event):
+            return redirect(url_for("browse", event_id=event_id, view="slideshow"))
+        return render_template("slideshow.html", event=event)
+
+    @app.get("/events/<uuid:event_id>/slideshow/photos")
+    def slideshow_photos(event_id):
+        if not can_view(event_record(event_id)):
+            abort(404)
+        photos = database().execute(
+            """
+            SELECT id FROM photos WHERE event_id = %s AND NOT booth_deleted AND deleted_at IS NULL
+            ORDER BY created_at, id
+            """, (event_id,),
+        )
+        return jsonify(photos=[
+            url_for("photo", event_id=event_id, photo_id=photo["id"], variant="display")
+            for photo in photos
+        ])
 
     @app.get("/events/<uuid:event_id>/photos/<uuid:photo_id>/<variant>")
     def photo(event_id, photo_id, variant):
         if variant not in {"thumb", "display"} or not can_view(event_record(event_id)):
             abort(404)
         photo = database().execute(
-            "SELECT id FROM photos WHERE id = %s AND event_id = %s", (photo_id, event_id),
+            """SELECT id FROM photos WHERE id = %s AND event_id = %s
+               AND (%s OR (NOT booth_deleted AND deleted_at IS NULL))""", (photo_id, event_id, is_admin()),
         ).fetchone()
         if not photo:
             abort(404)
@@ -455,12 +507,21 @@ def create_app():
         connection = database()
         event = event_record(event_id) if event_id else None
         assets = event_assets(connection, event_id) if event_id else {}
+        default_seconds = event["slideshow_seconds"] if event else 5
         if request.method == "GET":
-            return render_template("prepare-event.html", event=event, assets=assets)
+            return render_template("prepare-event.html", event=event, assets=assets, slideshow_seconds=default_seconds)
         check_csrf()
         name = request.form.get("name", "").strip()
+        slideshow_seconds = default_seconds
         changes = {}
         try:
+            if "slideshow_seconds" in request.form:
+                try:
+                    slideshow_seconds = int(request.form["slideshow_seconds"])
+                except ValueError:
+                    raise ValueError("Enter a slideshow interval of 1–120 whole seconds.") from None
+            if not 1 <= slideshow_seconds <= 120:
+                raise ValueError("Enter a slideshow interval of 1–120 whole seconds.")
             if not 1 <= len(name) <= 200 or "\x00" in name:
                 raise ValueError("Enter an event name of up to 200 characters.")
             for kind in ("overlay", "logo"):
@@ -470,13 +531,22 @@ def create_app():
                 elif request.form.get(f"remove_{kind}") == "1":
                     changes[kind] = None
         except ValueError as exc:
-            return render_template("prepare-event.html", event=event, assets=assets, name=name, error=str(exc)), 400
+            return render_template(
+                "prepare-event.html", event=event, assets=assets, name=name,
+                slideshow_seconds=request.form.get("slideshow_seconds", default_seconds), error=str(exc),
+            ), 400
         with connection.transaction():
             if event_id:
-                connection.execute("UPDATE events SET name = %s WHERE id = %s", (name, event_id))
+                connection.execute(
+                    "UPDATE events SET name = %s, slideshow_seconds = %s WHERE id = %s",
+                    (name, slideshow_seconds, event_id),
+                )
             else:
                 event_id = uuid.uuid4()
-                connection.execute("INSERT INTO events (id, name) VALUES (%s, %s)", (event_id, name))
+                connection.execute(
+                    "INSERT INTO events (id, name, slideshow_seconds) VALUES (%s, %s, %s)",
+                    (event_id, name, slideshow_seconds),
+                )
             for kind, png in changes.items():
                 if png is None:
                     connection.execute("DELETE FROM event_assets WHERE event_id = %s AND kind = %s", (event_id, kind))
@@ -606,6 +676,7 @@ def create_app():
     def revoke_booth(name):
         cli_booth_action("revoke", name)
 
+    register_capture_media(app, database, authenticated_booth, event_record, is_admin, check_csrf)
     register_backup(app, database, is_admin, check_csrf)
     register_booth_admin(app, database, authenticated_booth, is_admin, check_csrf)
     return app

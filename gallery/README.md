@@ -2,13 +2,12 @@
 
 ## Purpose
 
-Photobooth Gallery is a separately hosted web app for browsing photos uploaded by photobooth installations. Guests can browse existing photos while a booth is offline. The Gallery supports individually registered booths, shared events, event branding, private-by-default photo browsing, remote booth administration, and configurable off-device backups. TV pairing, live slideshow updates, voting, reporting, and moderation are planned.
+Photobooth Gallery is a separately hosted web app for browsing photos uploaded by photobooth installations. Guests can browse existing photos while a booth is offline. The Gallery supports individually registered booths, shared events, event branding, private-by-default photo browsing and slideshows, remote booth administration, and configurable off-device backups. TV pairing, voting, reporting, and moderation are planned.
 
 ## Planned capabilities
 
 - List active events for visitors who have access.
 - Provide a full-screen slideshow web experience for paired TV display devices.
-- Update an open slideshow when new photos arrive in its session.
 - Let a browser client upvote each photo once. A database uniqueness rule should prevent duplicate votes from the same client identifier.
 - Let a paired TV upvote the photo currently on screen, once for each automatic slideshow appearance. A later automatic appearance makes that TV eligible to vote for the photo again.
 - Use vote totals to increase a photo's relative chance of appearing in the slideshow, while keeping new or unvoted photos in rotation and avoiding immediate repeats.
@@ -22,7 +21,7 @@ Photobooth Gallery is a separately hosted web app for browsing photos uploaded b
 - **Database:** PostgreSQL stores event and photo records, booth credentials and status, short-lived settings requests, and backup settings. It will also store votes and reports.
 - **Image storage:** A persistent media directory outside the web root stores original JPEGs and generated display images under server-generated identifiers.
 - **Browser UI:** Server-rendered pages handle administration and photo browsing.
-- **Live updates:** Server-Sent Events (SSE) can notify gallery and slideshow pages of session changes. Clients then fetch updated photo metadata. Short polling is a simpler fallback for an initial implementation.
+- **Slideshow updates:** The browser refreshes the slideshow's photo list as captures arrive or are moved to Deleted.
 - **TV display API:** Provide registration, pairing, session assignment, slideshow data, and vote endpoints for the separately deployed TV client. After its local phone-based Wi-Fi setup connects it to the internet, each Pi opens the same stable gallery URL. On first boot after the install image is cloned, the Pi derives and persists a device code from a namespaced hash of its hardware serial number. It includes this code in registration and later identification calls so the gallery recognizes the same display after reboot. An unpaired TV shows this code; an administrator enters it in the gallery admin interface and assigns a session. Treat the visible code as an identifier, not as an authorization secret. Enforce uniqueness in the database and flag duplicate registration for review. After pairing, issue a separate revocable device credential for authorized API calls.
 
 Deploy the Gallery independently of the booth and the planned [TV Display](../tv-display/). The booth handles capture and upload retries, and the Gallery keeps browsing available when a booth is offline.
@@ -42,7 +41,7 @@ sudo useradd --system --user-group --home-dir /var/lib/photobooth-gallery \
   --shell /usr/sbin/nologin photobooth_gallery
 sudo install -d -m 0755 /opt/photobooth-gallery
 sudo install -d -o photobooth_gallery -g photobooth_gallery -m 0700 /var/lib/photobooth-gallery/media
-sudo install -m 0644 gallery/app.py gallery/backup.py gallery/booth_admin.py gallery/schema.sql gallery/requirements.txt /opt/photobooth-gallery/
+sudo install -m 0644 gallery/app.py gallery/backup.py gallery/booth_admin.py gallery/capture_media.py gallery/schema.sql gallery/requirements.txt /opt/photobooth-gallery/
 sudo cp -R gallery/templates gallery/static /opt/photobooth-gallery/
 sudo install -m 0755 gallery/deploy/galleryctl /usr/local/bin/galleryctl
 
@@ -120,6 +119,20 @@ In **Manage events**, choose **Prepare an event**. Enter the event name and uplo
 
 Registered booths can join the prepared event immediately. The booth downloads the branding when first joining and keeps its copy for offline use. The logo appears in the booth's footer and on the event's Gallery page. The shared overlay applies to newly captured booth previews and newly uploaded Gallery photos. Both systems retain original captures. **Edit event and branding** updates the name or assets for the event. Connected booths refresh their local copy when idle. Removing a Gallery asset restores the booth's local artwork if configured. Existing photo previews keep the artwork applied when they were created.
 
+### Play an event slideshow
+
+Open **Slideshow** from the event's photo grid. Use **Previous**, **Next**, or the left and right arrow keys to step through the photos. **Play** advances automatically and loops at the end. **Shuffle** switches to a randomized order that Previous and Next follow consistently.
+
+Set the default seconds per photo in **Manage events → Edit event and branding**. The default is five seconds. Viewers can change the interval from 1–120 seconds for the current player. The slideshow refreshes its photo list as the event changes and shows active captures only. The photo grid and slideshow preserve the captured aspect ratio.
+
+### Download or delete captures
+
+The admin event grid opens in **All captures**, showing active finished photos and collages as they appear on the booths' photo walls. Use the filters above the grid to see **Deleted** captures, **Originals** without the overlay, **Framed** versions with an overlay, or **Sequence individuals** as separate photos.
+
+Gallery administrators can download the original unoverlaid photo or collage, the available overlay version, and each sequence frame from the event's photo grid. **Download event ZIP** collects those files by originating booth. The ZIP also includes captures marked Deleted in a separate folder. Original downloads and the ZIP require a Gallery administrator session.
+
+Photos moved to **Deleted** at the booth still upload as a complete capture group. Guests see active captures only. Admins see deleted captures with a label that identifies where the deletion started. **Move to Deleted** in the Gallery hides the capture immediately and asks the booth that took it to move its local files into **Deleted** at its next check-in. The Gallery shows when the booth has acknowledged the request. Each booth's photo wall shows its own captures from the shared event.
+
 ### Configure off-device backups
 
 Backups start unconfigured. When a NAS or another Linux host is available, create a dedicated account with SSH access and write permission to a private backup directory. Install rsync on the destination. On the Gallery Pi, create a dedicated key:
@@ -174,7 +187,7 @@ The upload API authenticates each booth, enforces request and image size limits,
 
 ## Implementation milestones
 
-The current release covers booth registration and administration, shared events, booth uploads, private event browsing, event branding, and backup configuration.
+The current release covers booth registration and administration, shared events, booth uploads, private event browsing and slideshows, event branding, and backup configuration.
 
 1. Add TV setup codes, admin pairing, session assignment, and the TV slideshow with automatic refresh.
 2. Add browser voting, per-automatic-appearance TV voting, and weighted slideshow rotation.
@@ -186,4 +199,4 @@ The current release covers booth registration and administration, shared events,
 - Should upcoming releases support additional ways to create and group events across booths?
 - How long should sessions and original image files be retained?
 - Should upcoming releases support access policies beyond event passwords?
-- What defaults should control slideshow timing, vote weighting, report threshold, and moderation access?
+- What defaults should control vote weighting, report threshold, and moderation access?

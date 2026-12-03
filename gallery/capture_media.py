@@ -1,0 +1,297 @@
+"""Private capture files, admin downloads, and booth deletion synchronization."""
+
+import hashlib
+import io
+import shutil
+import tempfile
+import zipfile
+from itertools import islice
+from pathlib import Path
+
+from flask import Response, abort, current_app, jsonify, redirect, request, send_from_directory, url_for
+from PIL import Image, ImageOps, UnidentifiedImageError
+from werkzeug.utils import secure_filename
+
+SEQUENCE_FRAMES = ("frame-1", "frame-2", "frame-3", "frame-4")
+ATTACHMENTS = ("overlay", *SEQUENCE_FRAMES)
+CAPTURE_VIEWS = {
+    "all": "All captures",
+    "deleted": "Deleted",
+    "originals": "Originals",
+    "framed": "Framed",
+    "sequence": "Sequence individuals",
+}
+VIEW_ROLES = {
+    "originals": ("original",),
+    "framed": ("overlay",),
+    "sequence": SEQUENCE_FRAMES,
+}
+MAX_IMAGE_PIXELS = 60_000_000
+
+
+def decode_jpeg(stream, preview_size=None):
+    try:
+        with Image.open(stream, formats=["JPEG"]) as image:
+            if image.width * image.height > MAX_IMAGE_PIXELS:
+                abort(413)
+            if preview_size:
+                image.draft("RGB", preview_size)
+            corrected = ImageOps.exif_transpose(image).convert("RGB")
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
+        abort(400, description="Upload a valid JPEG image.")
+    return corrected
+
+
+def save_previews(image, directory):
+    image.thumbnail((1920, 1920), Image.Resampling.LANCZOS)
+    image.save(directory / "display.jpg", "JPEG", quality=88, optimize=True)
+    image.thumbnail((640, 640), Image.Resampling.LANCZOS)
+    image.save(directory / "thumb.jpg", "JPEG", quality=82, optimize=True)
+
+
+def original_digest(path):
+    try:
+        with path.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+    except FileNotFoundError:
+        return None
+
+
+def find_legacy_upload(connection, event_id, booth_id, filename, stream):
+    stream.seek(0)
+    digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    stream.seek(0)
+    root = current_app.config["MEDIA_ROOT"]
+    rows = connection.execute(
+        """
+        SELECT id FROM photos WHERE event_id = %s AND booth_id = %s
+            AND (source_filename = %s OR source_filename IS NULL)
+        ORDER BY source_filename NULLS LAST, created_at, id
+        """, (event_id, booth_id, filename),
+    )
+    return next((row["id"] for row in rows if original_digest(root / str(row["id"]) / "original.jpg") == digest), None)
+
+
+def capture_files(photo, root):
+    directory = root / str(photo["id"])
+    return [role for role in ("original", *ATTACHMENTS) if (directory / f"{role}.jpg").is_file()]
+
+
+def capture_page(connection, event_id, view, offset, limit, root):
+    query = """
+        SELECT id, source_filename, booth_deleted, deleted_at, delete_ack_at FROM photos
+        WHERE event_id = %s AND (booth_deleted OR deleted_at IS NOT NULL) = %s
+        ORDER BY created_at DESC, id DESC
+    """
+    params = (event_id, view == "deleted")
+    roles = VIEW_ROLES.get(view)
+    if not roles:
+        return connection.execute(query + " LIMIT %s OFFSET %s", (*params, limit, offset)).fetchall()
+    photos = connection.execute(query, params)
+    items = (
+        photo | {"role": role}
+        for photo in photos
+        for role in roles
+        if (root / str(photo["id"]) / f"{role}.jpg").is_file()
+    )
+    return list(islice(items, offset, offset + limit))
+
+
+def capture_tags(photo):
+    tags = []
+    if photo["booth_deleted"]:
+        tags.append("Deleted on booth")
+    if photo["deleted_at"]:
+        tags.append("Deleted in Gallery" if photo["delete_ack_at"] else "Deleted in Gallery · awaiting booth")
+    return tags
+
+
+def safe_entry(label, fallback):
+    return secure_filename(label or "") or fallback
+
+
+
+class ZipOutput:
+    def __init__(self):
+        self.chunks = []
+
+    def write(self, data):
+        if data:
+            self.chunks.append(data)
+        return len(data)
+
+    def flush(self):
+        pass
+
+    def drain(self):
+        chunks, self.chunks = self.chunks, []
+        yield from chunks
+
+
+def stream_zip(entries):
+    output = ZipOutput()
+    with zipfile.ZipFile(output, "w", zipfile.ZIP_STORED) as archive:
+        for path, name in entries:
+            with path.open("rb") as source, archive.open(name, "w", force_zip64=True) as destination:
+                while data := source.read(1024 * 1024):
+                    destination.write(data)
+                    yield from output.drain()
+            yield from output.drain()
+    yield from output.drain()
+
+
+def register_capture_media(app, database, authenticated_booth, event_record, is_admin, check_csrf):
+    def photo_record(event_id, photo_id):
+        row = database().execute(
+            "SELECT * FROM photos WHERE id = %s AND event_id = %s", (photo_id, event_id),
+        ).fetchone()
+        if not row:
+            abort(404)
+        return row
+
+    @app.put("/api/booth/captures/<uuid:photo_id>/assets/<role>")
+    def booth_capture_asset(photo_id, role):
+        if role not in ATTACHMENTS:
+            abort(404)
+        if request.mimetype != "image/jpeg":
+            abort(415)
+        connection = database()
+        booth_id = authenticated_booth(connection)
+        if not connection.execute(
+            "SELECT 1 FROM photos WHERE id = %s AND booth_id = %s", (photo_id, booth_id),
+        ).fetchone():
+            abort(404)
+        root = app.config["MEDIA_ROOT"]
+        directory = root / str(photo_id)
+        with tempfile.TemporaryDirectory(prefix=".upload-", dir=root) as temporary:
+            temporary = Path(temporary)
+            staged = temporary / f"{role}.jpg"
+            with staged.open("wb") as file:
+                shutil.copyfileobj(request.stream, file)
+            with staged.open("rb") as file:
+                image = decode_jpeg(file)
+            if role == "overlay":
+                save_previews(image, temporary)
+            with connection.transaction():
+                capture = connection.execute(
+                    "SELECT id FROM photos WHERE id = %s AND booth_id = %s FOR UPDATE",
+                    (photo_id, booth_id),
+                ).fetchone()
+                if not capture:
+                    abort(404)
+                if not directory.is_dir():
+                    abort(409, description="Upload the capture original first.")
+                for file in temporary.iterdir():
+                    file.replace(directory / file.name)
+        return "", 204
+
+    @app.get("/api/booth/deletions")
+    def booth_deletions():
+        connection = database()
+        booth_id = authenticated_booth(connection)
+        rows = connection.execute(
+            """
+            SELECT photos.id, photos.source_filename AS filename, event_booths.booth_session_id AS session_id
+            FROM photos JOIN event_booths ON event_booths.event_id = photos.event_id
+                AND event_booths.booth_id = photos.booth_id
+            WHERE photos.booth_id = %s AND photos.deleted_at IS NOT NULL AND photos.delete_ack_at IS NULL
+            ORDER BY photos.deleted_at, photos.id LIMIT 50
+            """, (booth_id,),
+        ).fetchall()
+        root = app.config["MEDIA_ROOT"]
+        for row in rows:
+            row["sha256"] = None if row["filename"] else original_digest(root / str(row["id"]) / "original.jpg")
+        return jsonify(deletions=rows)
+
+    @app.put("/api/booth/deletions/<uuid:photo_id>")
+    def booth_ack_deletion(photo_id):
+        connection = database()
+        booth_id = authenticated_booth(connection)
+        result = connection.execute(
+            """
+            UPDATE photos SET delete_ack_at = COALESCE(delete_ack_at, now())
+            WHERE id = %s AND booth_id = %s AND deleted_at IS NOT NULL
+            """, (photo_id, booth_id),
+        )
+        if not result.rowcount:
+            abort(404)
+        return jsonify(saved=True)
+
+    @app.get("/admin/events/<uuid:event_id>/photos/<uuid:photo_id>/download/<role>")
+    def download_capture(event_id, photo_id, role):
+        if not is_admin():
+            abort(403)
+        if role not in ("original", *ATTACHMENTS):
+            abort(404)
+        photo = photo_record(event_id, photo_id)
+        original = photo["source_filename"] or f"{photo_id}.jpg"
+        download_name = original if role == "original" else f"{safe_entry(original.rsplit('.', 1)[0], str(photo_id))}-{role}.jpg"
+        return send_from_directory(
+            app.config["MEDIA_ROOT"] / str(photo_id), f"{role}.jpg",
+            as_attachment=True, download_name=download_name,
+        )
+
+    @app.get("/admin/events/<uuid:event_id>/photos/<uuid:photo_id>/preview/<role>")
+    def preview_capture(event_id, photo_id, role):
+        if not is_admin():
+            abort(403)
+        if role not in ("original", *ATTACHMENTS):
+            abort(404)
+        photo_record(event_id, photo_id)
+        directory = app.config["MEDIA_ROOT"] / str(photo_id)
+        name = f"{role}.jpg"
+        if request.args.get("size") != "thumb":
+            return send_from_directory(directory, name)
+        size = (640, 640)
+        try:
+            with (directory / name).open("rb") as stream:
+                image = decode_jpeg(stream, preview_size=size)
+        except FileNotFoundError:
+            abort(404)
+        image.thumbnail(size, Image.Resampling.LANCZOS)
+        with io.BytesIO() as thumbnail:
+            image.save(thumbnail, "JPEG", quality=82)
+            return Response(thumbnail.getvalue(), mimetype="image/jpeg")
+
+    @app.post("/admin/events/<uuid:event_id>/photos/<uuid:photo_id>/delete")
+    def delete_gallery_capture(event_id, photo_id):
+        if not is_admin():
+            abort(403)
+        check_csrf()
+        photo_record(event_id, photo_id)
+        database().execute("UPDATE photos SET deleted_at = COALESCE(deleted_at, now()) WHERE id = %s", (photo_id,))
+        view = request.form.get("view")
+        return redirect(url_for(
+            "browse", event_id=event_id, page=request.form.get("page", 1, type=int),
+            view=view if view in CAPTURE_VIEWS and view != "all" else None,
+        ), code=303)
+
+    @app.get("/admin/events/<uuid:event_id>/download")
+    def download_event_zip(event_id):
+        if not is_admin():
+            abort(403)
+        event = event_record(event_id)
+        root = app.config["MEDIA_ROOT"]
+        rows = database().execute(
+            """
+            SELECT photos.*, booths.name AS booth_name
+            FROM photos JOIN booths ON booths.id = photos.booth_id
+            WHERE photos.event_id = %s ORDER BY photos.created_at, photos.id
+            """, (event_id,),
+        ).fetchall()
+        event_name = safe_entry(event["name"], "event")
+        entries = []
+        for photo in rows:
+            booth_name = safe_entry(photo["booth_name"], "booth")
+            primary_name = safe_entry(photo["source_filename"], "capture.jpg")
+            capture_name = f"{primary_name.rsplit('.', 1)[0]}-{photo['id']}"
+            prefix = f"{event_name}/{booth_name}-{photo['booth_id']}"
+            if capture_tags(photo):
+                prefix += "/Deleted"
+            for role in capture_files(photo, root):
+                filename = f"sequence/{role}.jpg" if role.startswith("frame-") else f"{role}.jpg"
+                entries.append((root / str(photo["id"]) / f"{role}.jpg", f"{prefix}/{capture_name}/{filename}"))
+        return Response(
+            stream_zip(entries), mimetype="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{event_name}.zip"'},
+        )

@@ -2,16 +2,56 @@
 {% block title %}{{ event.name }} | Photobooth Gallery{% endblock %}
 {% block content %}
   <h1>{{ event.name }}</h1>
+  <nav class="event-actions" aria-label="Event actions">
+    <a href="{{ url_for('slideshow', event_id=event.id) }}">Slideshow</a>
+    {% if admin %}<a href="{{ url_for('download_event_zip', event_id=event.id) }}">Download event ZIP</a>{% endif %}
+  </nav>
   {% if logo %}
     <img class="asset-preview" src="{{ url_for('event_logo', event_id=event.id, revision=logo) }}" alt="Event logo">
+  {% endif %}
+  {% set view_query = view if view != 'all' else none %}
+  {% if admin %}
+    <nav class="capture-views" aria-label="Capture views">
+      {% for key, label in capture_views.items() %}
+        <a href="{{ url_for('browse', event_id=event.id, view=key if key != 'all' else none) }}"
+           {% if key == view %}aria-current="page"{% endif %}>{{ label }}</a>
+      {% endfor %}
+    </nav>
   {% endif %}
   {% if photos %}
     <ul class="photos">
       {% for photo in photos %}
-        <li><a href="{{ url_for('photo', event_id=event.id, photo_id=photo.id, variant='display') }}">
-          <img src="{{ url_for('photo', event_id=event.id, photo_id=photo.id, variant='thumb') }}"
-               alt="View photo {{ (page - 1) * page_size + loop.index }}" loading="lazy" decoding="async">
-        </a></li>
+        <li class="capture-card">
+          {% if photo.role %}
+            {% set display_url = url_for('preview_capture', event_id=event.id, photo_id=photo.id, role=photo.role) %}
+            {% set thumb_url = url_for('preview_capture', event_id=event.id, photo_id=photo.id, role=photo.role, size='thumb') %}
+          {% else %}
+            {% set display_url = url_for('photo', event_id=event.id, photo_id=photo.id, variant='display') %}
+            {% set thumb_url = url_for('photo', event_id=event.id, photo_id=photo.id, variant='thumb') %}
+          {% endif %}
+          <a href="{{ display_url }}">
+            <img src="{{ thumb_url }}" alt="View photo {{ (page - 1) * page_size + loop.index }}"
+                 loading="lazy" decoding="async">
+          </a>
+          {% if admin %}
+            {% for tag in photo.tags %}<p class="capture-tag">{{ tag }}</p>{% endfor %}
+            <div class="capture-downloads">
+              {% for role in photo.files %}
+                <a href="{{ url_for('download_capture', event_id=event.id, photo_id=photo.id, role=role) }}">
+                  {% if role == 'original' %}Original{% elif role == 'overlay' %}With overlay{% else %}Frame {{ role[-1] }}{% endif %}
+                </a>
+              {% endfor %}
+            </div>
+            {% if view != 'deleted' %}
+              <form method="post" action="{{ url_for('delete_gallery_capture', event_id=event.id, photo_id=photo.id) }}">
+                <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+                <input type="hidden" name="page" value="{{ page }}">
+                <input type="hidden" name="view" value="{{ view }}">
+                <button class="quiet" type="submit">{{ 'Move sequence to Deleted' if view == 'sequence' else 'Move to Deleted' }}</button>
+              </form>
+            {% endif %}
+          {% endif %}
+        </li>
       {% endfor %}
     </ul>
   {% else %}
@@ -19,8 +59,8 @@
   {% endif %}
   {% if page > 1 or has_next %}
     <nav aria-label="Gallery pages">
-      {% if page > 1 %}<a href="{{ url_for('browse', event_id=event.id, page=page-1) }}">Previous page</a>{% endif %}
-      {% if has_next %}<a href="{{ url_for('browse', event_id=event.id, page=page+1) }}">Next page</a>{% endif %}
+      {% if page > 1 %}<a href="{{ url_for('browse', event_id=event.id, view=view_query, page=page-1) }}">Previous page</a>{% endif %}
+      {% if has_next %}<a href="{{ url_for('browse', event_id=event.id, view=view_query, page=page+1) }}">Next page</a>{% endif %}
     </nav>
   {% endif %}
 {% endblock %}

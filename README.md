@@ -2,7 +2,7 @@
 
 Photobooth Gallery collects and shares photos from one or more camera-connected booths. Booths keep capturing and queue photos while offline. The Gallery keeps existing event photos available while booths are disconnected.
 
-- **Gallery** runs on Raspberry Pi OS Lite behind an HTTPS reverse proxy. It registers booths, manages shared events and branding, serves password-protected photo galleries, shows booth status, and provides remote settings and off-device backups. [Gallery setup and administration](gallery/README.md)
+- **Gallery** runs on Raspberry Pi OS Lite behind an HTTPS reverse proxy. It registers booths, manages shared events and branding, serves password-protected photo galleries and slideshows, shows booth status, and provides remote settings and off-device backups. [Gallery setup and administration](gallery/README.md)
 - **Photobooth** runs on a camera-connected Raspberry Pi with Raspberry Pi OS Desktop. It provides the Chromium kiosk, local admin, gPhoto2 capture, four-photo collages, and the upload queue. [Booth installation and operation](photobooth/README.md)
 - **TV Display** is the planned Raspberry Pi Zero client for an assigned event slideshow. Pairing, voting, reporting, and moderation are planned. [TV Display design](tv-display/README.md)
 

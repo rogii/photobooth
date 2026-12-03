@@ -93,3 +93,14 @@ CREATE TABLE IF NOT EXISTS booth_admin_commands (
     result jsonb,
     expires_at timestamptz NOT NULL
 );
+
+ALTER TABLE photos ADD COLUMN IF NOT EXISTS source_filename text;
+ALTER TABLE photos ADD COLUMN IF NOT EXISTS booth_deleted boolean NOT NULL DEFAULT false;
+ALTER TABLE photos ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
+ALTER TABLE photos ADD COLUMN IF NOT EXISTS delete_ack_at timestamptz;
+
+CREATE INDEX IF NOT EXISTS photos_pending_delete ON photos (booth_id, deleted_at)
+    WHERE deleted_at IS NOT NULL AND delete_ack_at IS NULL;
+
+ALTER TABLE events ADD COLUMN IF NOT EXISTS slideshow_seconds integer NOT NULL DEFAULT 5
+    CHECK (slideshow_seconds BETWEEN 1 AND 120);

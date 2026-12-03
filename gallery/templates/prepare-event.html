@@ -6,6 +6,9 @@
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
     <label for="event-name">Event name</label>
     <input id="event-name" name="name" maxlength="200" value="{{ name|default(event.name if event else '') }}" required>
+    <label for="slideshow-seconds">Slideshow interval (seconds)</label>
+    <input id="slideshow-seconds" name="slideshow_seconds" type="number" min="1" max="120" step="1"
+           value="{{ slideshow_seconds }}" required>
     <fieldset>
       <legend>Photo overlay</legend>
       <label for="overlay">Transparent PNG or WebP, up to 8 MB</label>

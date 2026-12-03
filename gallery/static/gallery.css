@@ -39,7 +39,7 @@ button.quiet { background: transparent; border-color: #838990; color: inherit; }
   padding: 0;
 }
 .photos a { display: block; }
-.photos img { aspect-ratio: 1; background: #272a2e; border-radius: .35rem; display: block; object-fit: cover; width: 100%; }
+.photos img { background: #272a2e; border-radius: .35rem; display: block; height: auto; width: 100%; }
 nav { margin-top: 1.5rem; }
 .event-editor { display: grid; gap: .75rem; max-width: 34rem; }
 .event-editor fieldset { display: grid; gap: .5rem; min-width: 0; }
@@ -52,3 +52,25 @@ nav { margin-top: 1.5rem; }
 .booth-settings fieldset { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: .65rem; margin: .8rem 0; }
 .booth-settings label { display: block; }
 .booth-settings label input:not([type="checkbox"]), .booth-settings label select, .booth-settings small { display: block; }
+.capture-card { min-width: 0; }
+.capture-tag { font-size: .85rem; margin: .4rem 0; font-weight: 600; }
+.capture-downloads { display: flex; flex-wrap: wrap; gap: .3rem .6rem; margin: .45rem 0; }
+.capture-downloads a, .capture-card button { font-size: .85rem; }
+.event-actions { margin: 0 0 1rem; }
+.capture-views { gap: .5rem; }
+.capture-views a { border: 1px solid #838990; border-radius: .35rem; padding: .35rem .7rem; text-decoration: none; }
+.capture-views a[aria-current="page"] { background: #f6ce85; border-color: #f6ce85; color: #191712; }
+.slideshow-frame {
+  background: #101113;
+  border-radius: .5rem;
+  display: grid;
+  min-height: min(60vh, 36rem);
+  place-items: center;
+}
+.slideshow-frame img { max-height: 65vh; max-width: 100%; object-fit: contain; }
+.slideshow-frame p { padding: .5rem 1rem; }
+.slideshow-frame > * { grid-area: 1 / 1; }
+.slideshow-controls { align-items: center; display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .8rem; }
+.slideshow-controls input { width: 5rem; }
+.slideshow-controls button[aria-pressed="true"] { border-color: #f6ce85; color: #f6ce85; }
+.slideshow-controls button:disabled { cursor: default; opacity: .45; }

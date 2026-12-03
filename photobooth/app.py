@@ -33,6 +33,7 @@ from PIL import Image, ImageDraw, ImageOps
 
 from bluetooth_remote import BluetoothRemote
 from gallery_admin import GalleryAdmin
+from gallery_media import capture_receipt, queue_deleted_capture, sync_gallery_deletions, upload_capture, write_job
 from wifi import Wifi
 
 BASE = Path(__file__).resolve().parent
@@ -609,7 +610,7 @@ class PhotoboothService:
             raise ValueError("Photo not found")
         return root, target, relative
 
-    def move_local_admin_photos(self, photos):
+    def move_local_admin_photos(self, photos, *, notify_gallery=True):
         groups = {}
         with self.state_lock:
             if self.busy:
@@ -626,7 +627,9 @@ class PhotoboothService:
                 else:
                     group_relative = relative
                 group_key = (session_id, group_relative.as_posix())
-                group = groups.setdefault(group_key, {"root": root, "paths": set()})
+                group = groups.setdefault(group_key, {
+                    "root": root, "paths": set(), "primary": group_relative,
+                })
                 group["paths"].update((relative, group_relative))
                 if len(group_relative.parts) == 1 and group_relative.suffix.lower() in (".jpg", ".jpeg"):
                     overlay_relative = Path("overlay") / f"{group_relative.stem}_overlay.jpg"
@@ -641,9 +644,11 @@ class PhotoboothService:
                                 group["paths"].add(candidate.relative_to(root))
 
             moved = 0
-            for group in groups.values():
+            sessions = {item["id"]: item for item in self.list_sessions(include_hidden=True)} if notify_gallery else {}
+            for (session_id, _), group in groups.items():
                 root = group["root"]
                 group_moved = False
+                deleted_primary = None
                 for relative in group["paths"]:
                     source = root / relative
                     if not source.is_file() or source.is_symlink():
@@ -664,7 +669,17 @@ class PhotoboothService:
                                 break
                             index += 1
                     shutil.move(str(source), str(destination))
+                    if relative == group["primary"]:
+                        deleted_primary = (source, destination)
                     group_moved = True
+                if deleted_primary:
+                    source, destination = deleted_primary
+                    if notify_gallery and session_id in sessions:
+                        queue_deleted_capture(self, UPLOAD_QUEUE, SESSIONS, sessions[session_id], source, destination)
+                        self.upload_wakeup.set()
+                    if (self.session or {}).get("id") == session_id and self.recent_photo_version == source.name:
+                        self.recent_photo = None
+                        self.recent_photo_version = ""
                 if group_moved:
                     moved += 1
             if moved:
@@ -1284,13 +1299,15 @@ class PhotoboothService:
             display_result = self.make_overlaid_photo(result, session)
             self.make_display_image(display_result)
             queued = UPLOAD_QUEUE / f"{session['id']}-{result.name}.json"
-            queued.write_text(json.dumps({
+            metadata = {
                 "file": str(result),
                 "session_id": session["id"],
                 "session_name": session["name"],
                 "idempotency_key": uuid.uuid4().hex,
                 "event_id": session.get("gallery_event_id"),
-            }))
+            }
+            write_job(self, capture_receipt(SESSIONS, session["id"], result.name), metadata)
+            write_job(self, queued, metadata)
             self.upload_wakeup.set()
             with self.state_lock:
                 self.photo_wall_revision += 1
@@ -1691,37 +1708,18 @@ class PhotoboothService:
             if endpoint:
                 try:
                     self.sync_gallery(endpoint, token)
+                    api = self.gallery_api(endpoint)
+                    if api and token:
+                        sync_gallery_deletions(self, api, token)
                 except urllib.error.HTTPError as error:
                     if error.code in {401, 403, 404}:
                         with self.state_lock:
                             self.gallery_catalog = ((endpoint, token), [])
                     else:
                         print(f"Gallery sync pending: {error}")
-                except (OSError, ValueError, KeyError) as error:
+                except (OSError, ValueError, KeyError, RuntimeError) as error:
                     print(f"Gallery sync pending: {error}")
             self.gallery_wakeup.wait(10)
-
-    @staticmethod
-    def upload_gallery_photo(endpoint, token, job):
-        meta = json.loads(job.read_text())
-        image_path = Path(meta["file"])
-        boundary = uuid.uuid4().hex
-        chunks = []
-        for key in ("session_id", "session_name", "idempotency_key", "event_id"):
-            if meta.get(key):
-                chunks.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{meta[key]}\r\n'.encode())
-        chunks.append(
-            f'--{boundary}\r\nContent-Disposition: form-data; name="image"; filename="{image_path.name}"\r\n'
-            f'Content-Type: image/jpeg\r\n\r\n'.encode()
-        )
-        chunks.extend((image_path.read_bytes(), f"\r\n--{boundary}--\r\n".encode()))
-        headers = {"Content-Type": f"multipart/form-data; boundary={boundary}"}
-        if token:
-            headers["Authorization"] = f"Bearer {token}"
-        request = urllib.request.Request(endpoint, b"".join(chunks), headers=headers, method="POST")
-        with urllib.request.urlopen(request, timeout=30) as response:
-            if 200 <= response.status < 300:
-                job.unlink(missing_ok=True)
 
     def upload_worker(self):
         while not self.stop_event.is_set():
@@ -1732,7 +1730,7 @@ class PhotoboothService:
                     if self.stop_event.is_set() or self.gallery_target() != target:
                         break
                     try:
-                        self.upload_gallery_photo(*target, job)
+                        upload_capture(self, *target, job, SESSIONS)
                     except (OSError, ValueError, KeyError) as error:
                         print(f"Upload retry pending ({job.name}): {error}")
                         self.stop_event.wait(2)
