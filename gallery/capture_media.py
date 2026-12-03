@@ -49,27 +49,59 @@ def save_previews(image, directory):
     image.save(directory / "thumb.jpg", "JPEG", quality=82, optimize=True)
 
 
+def jpeg_digest(stream):
+    digest = hashlib.sha256()
+    for data in iter(lambda: stream.read(1024 * 1024), b""):
+        digest.update(data)
+    return digest.hexdigest()
+
+
 def original_digest(path):
     try:
         with path.open("rb") as stream:
-            return hashlib.file_digest(stream, "sha256").hexdigest()
+            return jpeg_digest(stream)
     except FileNotFoundError:
         return None
 
 
 def find_legacy_upload(connection, event_id, booth_id, filename, stream):
     stream.seek(0)
-    digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    digest = jpeg_digest(stream)
     stream.seek(0)
+    return find_capture_by_digest(connection, event_id, booth_id, filename, [digest])
+
+
+def find_capture_by_digest(connection, event_id, booth_id, filename, digests):
+    if not digests:
+        return None
     root = current_app.config["MEDIA_ROOT"]
     rows = connection.execute(
         """
-        SELECT id FROM photos WHERE event_id = %s AND booth_id = %s
+        SELECT id, purge_sha256 FROM photos WHERE event_id = %s AND booth_id = %s
             AND (source_filename = %s OR source_filename IS NULL)
         ORDER BY source_filename NULLS LAST, created_at, id
         """, (event_id, booth_id, filename),
     )
-    return next((row["id"] for row in rows if original_digest(root / str(row["id"]) / "original.jpg") == digest), None)
+    return next((
+        row["id"] for row in rows
+        if (row["purge_sha256"] or original_digest(root / str(row["id"]) / "original.jpg")) in digests
+    ), None)
+
+
+def purge_capture(connection, photo, root):
+    directory = root / str(photo["id"])
+    digest = photo["purge_sha256"] or original_digest(directory / "original.jpg")
+    try:
+        shutil.rmtree(directory)
+    except FileNotFoundError:
+        if directory.exists():
+            raise
+    connection.execute(
+        """
+        UPDATE photos SET purged_at = COALESCE(purged_at, now()), purge_sha256 = %s,
+            deleted_at = COALESCE(deleted_at, now()) WHERE id = %s
+        """, (digest, photo["id"]),
+    )
 
 
 def capture_files(photo, root):
@@ -80,7 +112,7 @@ def capture_files(photo, root):
 def capture_page(connection, event_id, view, offset, limit, root):
     query = """
         SELECT id, source_filename, booth_deleted, deleted_at, delete_ack_at FROM photos
-        WHERE event_id = %s AND (booth_deleted OR deleted_at IS NOT NULL) = %s
+        WHERE event_id = %s AND purged_at IS NULL AND (booth_deleted OR deleted_at IS NOT NULL) = %s
         ORDER BY created_at DESC, id DESC
     """
     params = (event_id, view == "deleted")
@@ -132,7 +164,11 @@ def stream_zip(entries):
     output = ZipOutput()
     with zipfile.ZipFile(output, "w", zipfile.ZIP_STORED) as archive:
         for path, name in entries:
-            with path.open("rb") as source, archive.open(name, "w", force_zip64=True) as destination:
+            try:
+                source = path.open("rb")
+            except FileNotFoundError:
+                continue
+            with source, archive.open(name, "w", force_zip64=True) as destination:
                 while data := source.read(1024 * 1024):
                     destination.write(data)
                     yield from output.drain()
@@ -141,11 +177,12 @@ def stream_zip(entries):
 
 
 def register_capture_media(app, database, authenticated_booth, event_record, is_admin, check_csrf):
-    def photo_record(event_id, photo_id):
+    def photo_record(event_id, photo_id, *, lock=False):
         row = database().execute(
-            "SELECT * FROM photos WHERE id = %s AND event_id = %s", (photo_id, event_id),
+            "SELECT * FROM photos WHERE id = %s AND event_id = %s" + (" FOR UPDATE" if lock else ""),
+            (photo_id, event_id),
         ).fetchone()
-        if not row:
+        if not row or (row["purged_at"] and not lock):
             abort(404)
         return row
 
@@ -157,10 +194,13 @@ def register_capture_media(app, database, authenticated_booth, event_record, is_
             abort(415)
         connection = database()
         booth_id = authenticated_booth(connection)
-        if not connection.execute(
-            "SELECT 1 FROM photos WHERE id = %s AND booth_id = %s", (photo_id, booth_id),
-        ).fetchone():
+        capture = connection.execute(
+            "SELECT purged_at FROM photos WHERE id = %s AND booth_id = %s", (photo_id, booth_id),
+        ).fetchone()
+        if not capture:
             abort(404)
+        if capture["purged_at"]:
+            abort(410)
         root = app.config["MEDIA_ROOT"]
         directory = root / str(photo_id)
         with tempfile.TemporaryDirectory(prefix=".upload-", dir=root) as temporary:
@@ -174,11 +214,13 @@ def register_capture_media(app, database, authenticated_booth, event_record, is_
                 save_previews(image, temporary)
             with connection.transaction():
                 capture = connection.execute(
-                    "SELECT id FROM photos WHERE id = %s AND booth_id = %s FOR UPDATE",
+                    "SELECT purged_at FROM photos WHERE id = %s AND booth_id = %s FOR UPDATE",
                     (photo_id, booth_id),
                 ).fetchone()
                 if not capture:
                     abort(404)
+                if capture["purged_at"]:
+                    abort(410)
                 if not directory.is_dir():
                     abort(409, description="Upload the capture original first.")
                 for file in temporary.iterdir():
@@ -194,7 +236,8 @@ def register_capture_media(app, database, authenticated_booth, event_record, is_
             SELECT photos.id, photos.source_filename AS filename, event_booths.booth_session_id AS session_id
             FROM photos JOIN event_booths ON event_booths.event_id = photos.event_id
                 AND event_booths.booth_id = photos.booth_id
-            WHERE photos.booth_id = %s AND photos.deleted_at IS NOT NULL AND photos.delete_ack_at IS NULL
+            WHERE photos.booth_id = %s AND photos.deleted_at IS NOT NULL
+                AND photos.delete_ack_at IS NULL AND photos.purged_at IS NULL
             ORDER BY photos.deleted_at, photos.id LIMIT 50
             """, (booth_id,),
         ).fetchall()
@@ -211,6 +254,36 @@ def register_capture_media(app, database, authenticated_booth, event_record, is_
             """
             UPDATE photos SET delete_ack_at = COALESCE(delete_ack_at, now())
             WHERE id = %s AND booth_id = %s AND deleted_at IS NOT NULL
+            """, (photo_id, booth_id),
+        )
+        if not result.rowcount:
+            abort(404)
+        return jsonify(saved=True)
+
+    @app.get("/api/booth/purges")
+    def booth_purges():
+        connection = database()
+        booth_id = authenticated_booth(connection)
+        rows = connection.execute(
+            """
+            SELECT photos.id, photos.source_filename AS filename, photos.purge_sha256 AS sha256,
+                   photos.upload_key, event_booths.booth_session_id AS session_id
+            FROM photos JOIN event_booths ON event_booths.event_id = photos.event_id
+                AND event_booths.booth_id = photos.booth_id
+            WHERE photos.booth_id = %s AND photos.purged_at IS NOT NULL AND photos.purge_ack_at IS NULL
+            ORDER BY photos.purged_at, photos.id LIMIT 50
+            """, (booth_id,),
+        ).fetchall()
+        return jsonify(purges=rows)
+
+    @app.put("/api/booth/purges/<uuid:photo_id>")
+    def booth_ack_purge(photo_id):
+        connection = database()
+        booth_id = authenticated_booth(connection)
+        result = connection.execute(
+            """
+            UPDATE photos SET purge_ack_at = COALESCE(purge_ack_at, now())
+            WHERE id = %s AND booth_id = %s AND purged_at IS NOT NULL
             """, (photo_id, booth_id),
         )
         if not result.rowcount:
@@ -266,6 +339,21 @@ def register_capture_media(app, database, authenticated_booth, event_record, is_
             view=view if view in CAPTURE_VIEWS and view != "all" else None,
         ), code=303)
 
+    @app.post("/admin/events/<uuid:event_id>/photos/<uuid:photo_id>/purge")
+    def purge_gallery_capture(event_id, photo_id):
+        if not is_admin():
+            abort(403)
+        check_csrf()
+        if request.form.get("confirm") != "1":
+            abort(400, description="Confirm permanent deletion.")
+        connection = database()
+        with connection.transaction():
+            photo = photo_record(event_id, photo_id, lock=True)
+            if not (photo["booth_deleted"] or photo["deleted_at"]):
+                abort(409, description="Move the capture to Deleted first.")
+            purge_capture(connection, photo, app.config["MEDIA_ROOT"])
+        return redirect(url_for("browse", event_id=event_id, view="deleted"), code=303)
+
     @app.get("/admin/events/<uuid:event_id>/download")
     def download_event_zip(event_id):
         if not is_admin():
@@ -276,7 +364,7 @@ def register_capture_media(app, database, authenticated_booth, event_record, is_
             """
             SELECT photos.*, booths.name AS booth_name
             FROM photos JOIN booths ON booths.id = photos.booth_id
-            WHERE photos.event_id = %s ORDER BY photos.created_at, photos.id
+            WHERE photos.event_id = %s AND photos.purged_at IS NULL ORDER BY photos.created_at, photos.id
             """, (event_id,),
         ).fetchall()
         event_name = safe_entry(event["name"], "event")

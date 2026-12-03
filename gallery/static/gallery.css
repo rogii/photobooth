@@ -60,6 +60,9 @@ nav { margin-top: 1.5rem; }
 .capture-tag { font-size: .85rem; margin: .4rem 0; font-weight: 600; }
 .capture-downloads { display: flex; flex-wrap: wrap; gap: .3rem .6rem; margin: .45rem 0; }
 .capture-downloads a, .capture-card button { font-size: .85rem; }
+.capture-purge { font-size: .85rem; }
+.capture-purge summary { color: #ffb1a3; cursor: pointer; }
+.capture-purge button { border-color: #ffb1a3; }
 .event-actions { margin: 0 0 1rem; }
 .capture-views { gap: .5rem; }
 .capture-views a { border: 1px solid #838990; border-radius: .35rem; padding: .35rem .7rem; text-decoration: none; }

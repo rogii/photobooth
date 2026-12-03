@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import io
 import os
+import re
 import secrets
 import shutil
 import tempfile
@@ -24,7 +25,7 @@ from backup import register_backup
 from booth_admin import booth_status_rows, register_booth_admin
 from capture_media import (
     CAPTURE_VIEWS, capture_files, capture_page, capture_tags, decode_jpeg,
-    find_legacy_upload, register_capture_media, save_previews,
+    find_capture_by_digest, find_legacy_upload, purge_capture, register_capture_media, save_previews,
 )
 
 PAGE_SIZE = 48
@@ -373,10 +374,15 @@ def create_app():
                     legacy_id = find_legacy_upload(connection, event_id, booth_id, filename, image.stream)
             if legacy_id:
                 photo_id = legacy_id
-                connection.execute(
-                    "UPDATE photos SET source_filename = %s, booth_deleted = booth_deleted OR %s WHERE id = %s",
+                updated = connection.execute(
+                    """
+                    UPDATE photos SET source_filename = %s, booth_deleted = booth_deleted OR %s
+                    WHERE id = %s AND purged_at IS NULL
+                    """,
                     (filename, deleted, photo_id),
                 )
+                if not updated.rowcount:
+                    abort(410)
                 created = False
             else:
                 photo_id = uuid.uuid5(event_id, f"{booth_id}:{upload_key}")
@@ -395,15 +401,62 @@ def create_app():
                     ).fetchone()
                     save_photo(image, app.config["MEDIA_ROOT"], photo_id, overlay["png"] if overlay else None)
                 else:
-                    photo_id = connection.execute(
+                    updated = connection.execute(
                         """
                         UPDATE photos SET source_filename = COALESCE(source_filename, %s),
                             booth_deleted = booth_deleted OR %s
-                        WHERE event_id = %s AND booth_id = %s AND upload_key = %s RETURNING id
+                        WHERE event_id = %s AND booth_id = %s AND upload_key = %s AND purged_at IS NULL
+                        RETURNING id
                         """,
                         (filename, deleted, event_id, booth_id, upload_key),
-                    ).fetchone()["id"]
+                    ).fetchone()
+                    if not updated:
+                        abort(410)
+                    photo_id = updated["id"]
         return jsonify(photo_id=photo_id, capture_assets=True), 201 if created else 200
+
+    @app.put("/api/booth/sessions/<source_id>/purges/<uuid:upload_key>")
+    def booth_purge_capture(source_id, upload_key):
+        source_id = booth_session_id(source_id)
+        payload = request.get_json()
+        if not isinstance(payload, dict):
+            abort(400)
+        name = event_name(payload.get("session_name"))
+        requested_event = parse_event_id(payload.get("event_id"))
+        filename = payload.get("filename")
+        digests = payload.get("digests")
+        if (not isinstance(filename, str) or not 1 <= len(filename) <= 250
+                or any(char in filename for char in ("/", "\\", "\x00"))
+                or not isinstance(digests, list) or not 1 <= len(digests) <= 2
+                or not all(isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) for value in digests)):
+            abort(400, description="Supply a capture filename and its digest.")
+        connection = database()
+        with connection.transaction():
+            booth_id = authenticated_booth(connection)
+            event_id = bind_event(connection, booth_id, source_id, name, requested_event)
+            new_id = uuid.uuid5(event_id, f"{booth_id}:{upload_key}")
+            matching_id = (
+                find_capture_by_digest(connection, event_id, booth_id, filename, digests)
+                if payload.get("legacy_lookup") is True else None
+            )
+            photo = connection.execute(
+                """
+                INSERT INTO photos (id, event_id, booth_id, upload_key, source_filename,
+                                    deleted_at, purged_at, purge_sha256, purge_ack_at)
+                VALUES (%s, %s, %s, %s, %s, now(), now(), %s, now())
+                ON CONFLICT (event_id, booth_id, upload_key) DO UPDATE SET upload_key = EXCLUDED.upload_key
+                RETURNING id
+                """, (new_id, event_id, booth_id, upload_key, filename, digests[0]),
+            ).fetchone()
+            ids = {photo["id"]}
+            if matching_id:
+                ids.add(matching_id)
+            for record in connection.execute(
+                "SELECT * FROM photos WHERE id = ANY(%s) ORDER BY id FOR UPDATE", (list(ids),)
+            ).fetchall():
+                purge_capture(connection, record, app.config["MEDIA_ROOT"])
+                connection.execute("UPDATE photos SET purge_ack_at = now() WHERE id = %s", (record["id"],))
+        return jsonify(saved=True)
 
     @app.route("/events/<uuid:event_id>", methods=["GET", "POST"])
     def browse(event_id):
@@ -478,7 +531,7 @@ def create_app():
         if variant not in {"thumb", "display"} or not can_view(event_record(event_id)):
             abort(404)
         photo = database().execute(
-            """SELECT id FROM photos WHERE id = %s AND event_id = %s
+            """SELECT id FROM photos WHERE id = %s AND event_id = %s AND purged_at IS NULL
                AND (%s OR (NOT booth_deleted AND deleted_at IS NULL))""", (photo_id, event_id, is_admin()),
         ).fetchone()
         if not photo:
@@ -505,7 +558,7 @@ def create_app():
             SELECT events.id, events.name, events.is_public, events.guest_password_hash IS NOT NULL AS enabled,
                    ARRAY(SELECT booths.name FROM event_booths JOIN booths ON booths.id = event_booths.booth_id
                          WHERE event_booths.event_id = events.id ORDER BY booths.name) AS booth_names,
-                   (SELECT count(*) FROM photos WHERE event_id = events.id) AS photo_count
+                   (SELECT count(*) FROM photos WHERE event_id = events.id AND purged_at IS NULL) AS photo_count
             FROM events
             ORDER BY events.created_at DESC
             """

@@ -105,3 +105,9 @@ CREATE INDEX IF NOT EXISTS photos_pending_delete ON photos (booth_id, deleted_at
 ALTER TABLE events ADD COLUMN IF NOT EXISTS slideshow_seconds integer NOT NULL DEFAULT 5
     CHECK (slideshow_seconds BETWEEN 1 AND 120);
 ALTER TABLE events ADD COLUMN IF NOT EXISTS is_public boolean NOT NULL DEFAULT false;
+
+ALTER TABLE photos ADD COLUMN IF NOT EXISTS purged_at timestamptz;
+ALTER TABLE photos ADD COLUMN IF NOT EXISTS purge_sha256 text;
+ALTER TABLE photos ADD COLUMN IF NOT EXISTS purge_ack_at timestamptz;
+CREATE INDEX IF NOT EXISTS photos_pending_purge ON photos (booth_id, purged_at)
+    WHERE purged_at IS NOT NULL AND purge_ack_at IS NULL;

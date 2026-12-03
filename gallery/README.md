@@ -138,6 +138,8 @@ Gallery administrators can download the original unoverlaid photo or collage, th
 
 Photos moved to **Deleted** at the booth still upload as a complete capture group. Guests see active captures only. Admins see deleted captures with a label that identifies where the deletion started. **Move to Deleted** in the Gallery hides the capture immediately and asks the booth that took it to move its local files into **Deleted** at its next check-in. The Gallery shows when the booth has acknowledged the request. Each booth's photo wall shows its own captures from the shared event.
 
+To erase a capture, open **Deleted**, expand **Delete permanently…** on the capture, and confirm. This removes the Gallery's files, including the original, overlay and sequence shots. The originating booth erases its copies when it next connects. A permanent deletion initiated on a booth also syncs to the Gallery. Permanently deleted captures are excluded from future ZIP downloads. Copies already in backups, downloaded ZIPs, or on a camera card are outside this action.
+
 ### Configure off-device backups
 
 Backups start unconfigured. When a NAS or another Linux host is available, create a dedicated account with SSH access and write permission to a private backup directory. Install rsync on the destination. On the Gallery Pi, create a dedicated key:
