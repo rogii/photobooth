@@ -126,7 +126,9 @@ Registered booths can join the prepared event immediately. The booth downloads t
 
 ### Play an event slideshow
 
-Open **Slideshow** from the event's photo grid. Use **Previous**, **Next**, or the left and right arrow keys to step through the photos. **Play** advances automatically and loops at the end. **Shuffle** switches to a randomized order that Previous and Next follow consistently.
+Open **Slideshow** from the event's photo grid. Use **Previous**, **Next**, or the left and right arrow keys to step through the photos. **Play** advances automatically and loops at the end. Each step refreshes the photo list and total. **Shuffle** mixes new photos into the upcoming order and preserves the history used by **Previous**.
+
+Turn on **Live** to check for uploads every second. Each new capture gets priority for the configured interval, then playback resumes where it left off. When several captures arrive together, the slideshow shows each in turn. **Live** can also show new captures while playback is paused.
 
 Choose **Full screen** to use the whole display. The controls fade out after three seconds of inactivity. Move the pointer, tap the photo, or press a key to show them again. Choose **Exit full screen** or press Escape to return to the page.
 

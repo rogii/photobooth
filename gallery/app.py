@@ -521,10 +521,17 @@ def create_app():
             ORDER BY created_at, id
             """, (event_id,),
         )
-        return jsonify(photos=[
-            url_for("photo", event_id=event_id, photo_id=photo["id"], variant="display")
-            for photo in photos
-        ])
+        photo_ids = [photo["id"] for photo in photos]
+        revision = hashlib.sha256(b"".join(photo_id.bytes for photo_id in photo_ids)).hexdigest()
+        if request.if_none_match.contains_weak(revision):
+            response = app.response_class(status=304)
+        else:
+            response = jsonify(photos=[
+                url_for("photo", event_id=event_id, photo_id=photo_id, variant="display")
+                for photo_id in photo_ids
+            ])
+        response.set_etag(revision)
+        return response
 
     @app.get("/events/<uuid:event_id>/photos/<uuid:photo_id>/<variant>")
     def photo(event_id, photo_id, variant):
