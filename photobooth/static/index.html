@@ -52,6 +52,9 @@
         <h1>Choose a session</h1>
         <p>Continue a saved session, join a Gallery event, or start a new session.</p>
         <p id="picker-hotspot" class="hidden" role="status"></p>
+        <button id="picker-wifi-setup" class="picker-back hidden" type="button" aria-haspopup="dialog">
+          Hotspot active · Set up Wi-Fi
+        </button>
         <div id="picker-options" class="picker-options">
           <div id="session-list" class="session-list"></div>
           <button id="start-new-session" class="picker-new" type="button">＋ New session</button>
@@ -68,6 +71,10 @@
         <div id="picker-error" role="status"></div>
       </div>
     </div>
+    <dialog id="kiosk-wifi-dialog" aria-label="Wi-Fi setup">
+      <form method="dialog"><button class="picker-back" autofocus>Back to booth</button></form>
+      <iframe id="kiosk-wifi-frame" title="Wi-Fi setup"></iframe>
+    </dialog>
     <div id="connection-status" class="connection-overlay hidden" role="status" aria-live="polite">
       <div><span class="connection-spinner"></span><h1>CONNECTION LOST</h1><p>Reconnecting to photobooth…</p></div>
     </div>

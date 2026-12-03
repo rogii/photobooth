@@ -16,6 +16,12 @@
 .picker-form-actions{display:flex;justify-content:space-between;gap:10px}
 .picker-form-actions button{min-height:42px;padding:10px 16px;border-radius:6px;font-weight:700;cursor:pointer}
 .picker-back{border:1px solid var(--line-strong);background:var(--control);color:var(--text-secondary)}
+#picker-wifi-setup,#kiosk-wifi-dialog button{min-height:44px;padding:8px 14px;border-radius:6px;cursor:pointer;font:inherit}
+#picker-wifi-setup{margin-bottom:12px}
+#kiosk-wifi-dialog{width:min(920px,calc(100% - 24px));height:min(820px,calc(100% - 24px));padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--text)}
+#kiosk-wifi-dialog[open]{display:grid;grid-template-rows:auto minmax(0,1fr);gap:8px}
+#kiosk-wifi-dialog::backdrop{background:#000b}
+#kiosk-wifi-dialog iframe{width:100%;height:100%;border:0}
 .picker-create{flex:1;width:auto;padding:11px}
 .picker-create:disabled{cursor:not-allowed}
 .key-button.space{flex:2}

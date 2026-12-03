@@ -58,7 +58,7 @@ def is_admin():
 
 
 def can_view(event):
-    if is_admin():
+    if event["is_public"] or is_admin():
         return True
     return bool(
         event["guest_password_hash"]
@@ -277,7 +277,18 @@ def create_app():
 
     @app.get("/")
     def index():
-        return render_template("index.html")
+        events = database().execute(
+            """
+            SELECT event.id, event.name, ARRAY(
+                SELECT photo.id FROM photos AS photo
+                WHERE photo.event_id = event.id AND NOT photo.booth_deleted AND photo.deleted_at IS NULL
+                ORDER BY random() LIMIT 3
+            ) AS sample_photo_ids
+            FROM events AS event WHERE event.is_public
+            ORDER BY event.created_at DESC, event.id DESC
+            """
+        ).fetchall()
+        return render_template("index.html", events=events)
 
     @app.get("/healthz")
     def health():
@@ -397,10 +408,13 @@ def create_app():
     @app.route("/events/<uuid:event_id>", methods=["GET", "POST"])
     def browse(event_id):
         event = event_record(event_id)
-        if not event["guest_password_hash"] and not is_admin():
+        if not event["is_public"] and not event["guest_password_hash"] and not is_admin():
             abort(404)
         if request.method == "POST":
             check_csrf()
+            page = "slideshow" if request.args.get("view") == "slideshow" else "browse"
+            if event["is_public"]:
+                return redirect(url_for(page, event_id=event_id))
             if not login_allowed(f"guest:{event_id}:{request.remote_addr}"):
                 return render_template("login.html", event=event, error="Too many attempts. Try again later."), 429
             password = request.form.get("password", "")
@@ -410,7 +424,6 @@ def create_app():
                 grants[str(event_id)] = guest_grant(event)
                 session["events"] = dict(list(grants.items())[-12:])
                 session.permanent = True
-                page = "slideshow" if request.args.get("view") == "slideshow" else "browse"
                 return redirect(url_for(page, event_id=event_id))
             return render_template("login.html", event=event, error="Incorrect event password."), 401
         if not can_view(event):
@@ -489,7 +502,7 @@ def create_app():
             return render_template("login.html")
         events = database().execute(
             """
-            SELECT events.id, events.name, events.guest_password_hash IS NOT NULL AS enabled,
+            SELECT events.id, events.name, events.is_public, events.guest_password_hash IS NOT NULL AS enabled,
                    ARRAY(SELECT booths.name FROM event_booths JOIN booths ON booths.id = event_booths.booth_id
                          WHERE event_booths.event_id = events.id ORDER BY booths.name) AS booth_names,
                    (SELECT count(*) FROM photos WHERE event_id = events.id) AS photo_count
@@ -508,11 +521,16 @@ def create_app():
         event = event_record(event_id) if event_id else None
         assets = event_assets(connection, event_id) if event_id else {}
         default_seconds = event["slideshow_seconds"] if event else 5
+        is_public = event["is_public"] if event else False
         if request.method == "GET":
-            return render_template("prepare-event.html", event=event, assets=assets, slideshow_seconds=default_seconds)
+            return render_template(
+                "prepare-event.html", event=event, assets=assets,
+                slideshow_seconds=default_seconds, is_public=is_public,
+            )
         check_csrf()
         name = request.form.get("name", "").strip()
         slideshow_seconds = default_seconds
+        is_public = request.form.get("visibility", "public" if is_public else "unlisted") == "public"
         changes = {}
         try:
             if "slideshow_seconds" in request.form:
@@ -533,19 +551,19 @@ def create_app():
         except ValueError as exc:
             return render_template(
                 "prepare-event.html", event=event, assets=assets, name=name,
-                slideshow_seconds=request.form.get("slideshow_seconds", default_seconds), error=str(exc),
+                slideshow_seconds=request.form.get("slideshow_seconds", default_seconds), is_public=is_public, error=str(exc),
             ), 400
         with connection.transaction():
             if event_id:
                 connection.execute(
-                    "UPDATE events SET name = %s, slideshow_seconds = %s WHERE id = %s",
-                    (name, slideshow_seconds, event_id),
+                    "UPDATE events SET name = %s, slideshow_seconds = %s, is_public = %s WHERE id = %s",
+                    (name, slideshow_seconds, is_public, event_id),
                 )
             else:
                 event_id = uuid.uuid4()
                 connection.execute(
-                    "INSERT INTO events (id, name, slideshow_seconds) VALUES (%s, %s, %s)",
-                    (event_id, name, slideshow_seconds),
+                    "INSERT INTO events (id, name, slideshow_seconds, is_public) VALUES (%s, %s, %s, %s)",
+                    (event_id, name, slideshow_seconds, is_public),
                 )
             for kind, png in changes.items():
                 if png is None:

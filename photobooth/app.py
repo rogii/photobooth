@@ -42,6 +42,7 @@ DATA = Path(os.environ.get("PHOTOBOOTH_DATA", Path.home() / "Photobooth"))
 SESSIONS = DATA / "sessions"
 UPLOAD_QUEUE = DATA / "upload-queue"
 GALLERY_BRANDING = DATA / ".gallery-branding"
+GALLERY_CATALOG_WAIT_SECONDS = 5
 LAST_SESSION = DATA / "last-session.json"
 DISPLAY_FILE = DATA / "latest-display.jpg"
 NEXT_DISPLAY_FILE = DATA / "latest-display-next.jpg"
@@ -138,6 +139,7 @@ class PhotoboothService:
         self.gallery_wakeup = threading.Event()
         self.upload_wakeup = threading.Event()
         self.gallery_catalog = (None, [])
+        self.gallery_catalog_deadline = time.monotonic() + GALLERY_CATALOG_WAIT_SECONDS
         self.wifi = Wifi(self.stop_event, enabled=manage_wifi and not demo)
         self.busy = False
         self.status = "Choose or create a session"
@@ -716,11 +718,16 @@ class PhotoboothService:
             selfie_connected = self.selfie_connected
             sessions = self.list_sessions(include_hidden=True)
             gallery_logo = self.gallery_asset_path(session, "logo")
+            gallery_target = self.gallery_target()
             return {
                 "session": session,
                 "last_session": dict(self.last_session) if self.last_session else None,
                 "sessions": [item for item in sessions if not item["hidden"]],
                 "gallery_events": self.gallery_join_choices(sessions),
+                "gallery_events_loading": (
+                    all(gallery_target) and self.gallery_catalog[0] != gallery_target
+                    and time.monotonic() < self.gallery_catalog_deadline
+                ),
                 "locked_session": dict(self.locked_session) if self.locked_session else None,
                 "busy": self.busy,
                 "status": self.status,
@@ -837,7 +844,11 @@ class PhotoboothService:
                 if key in values and config[key] < minimum:
                     raise ValueError(f"{label} countdown must be at least {minimum} seconds for the camera lead.")
             previous_gpio_pin = self.config.get("gpio_flash_pin", 17)
+            previous_gallery_target = self.gallery_target()
             self.save_config(config)
+            if self.gallery_target() != previous_gallery_target:
+                self.gallery_catalog = (None, [])
+                self.gallery_catalog_deadline = time.monotonic() + GALLERY_CATALOG_WAIT_SECONDS
             if {"upload_url", "upload_token"} & values.keys():
                 self.gallery_wakeup.set()
                 self.upload_wakeup.set()
@@ -1671,12 +1682,16 @@ class PhotoboothService:
                     setattr(self, attr, dict(selected))
 
     def sync_gallery(self, endpoint, token):
+        target = (endpoint, token)
         api = self.gallery_api(endpoint)
         if not api or not token:
             return
-        target = (endpoint, token)
         events = self.gallery_request(f"{api}/events", token)["events"]
+        if not isinstance(events, list):
+            raise ValueError("Gallery returned an invalid event list")
         with self.state_lock:
+            if target != self.gallery_target():
+                return
             self.gallery_catalog = (target, events)
             local_sessions = self.list_sessions(include_hidden=True)
         bindings = {event["session_id"]: event for event in events if event["session_id"]}
@@ -1704,8 +1719,9 @@ class PhotoboothService:
     def gallery_worker(self):
         while not self.stop_event.is_set():
             self.gallery_wakeup.clear()
-            endpoint, token = self.gallery_target()
-            if endpoint:
+            target = self.gallery_target()
+            endpoint, token = target
+            if endpoint and token:
                 try:
                     self.sync_gallery(endpoint, token)
                     api = self.gallery_api(endpoint)
@@ -1714,11 +1730,16 @@ class PhotoboothService:
                 except urllib.error.HTTPError as error:
                     if error.code in {401, 403, 404}:
                         with self.state_lock:
-                            self.gallery_catalog = ((endpoint, token), [])
+                            if target == self.gallery_target():
+                                self.gallery_catalog = (target, [])
                     else:
                         print(f"Gallery sync pending: {error}")
                 except (OSError, ValueError, KeyError, RuntimeError) as error:
                     print(f"Gallery sync pending: {error}")
+                finally:
+                    with self.state_lock:
+                        if target == self.gallery_target() and self.gallery_catalog[0] != target:
+                            self.gallery_catalog = (target, [])
             self.gallery_wakeup.wait(10)
 
     def upload_worker(self):
@@ -1747,13 +1768,26 @@ class PhotoboothService:
             self.camera_lock.release()
 
 
-def create_app(service, admin_port=ADMIN_PORT):
+def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
     web = Flask(__name__, static_folder="static", static_url_path="/static")
     web.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
     web.secret_key = os.urandom(32)
 
+    def kiosk_wifi_available():
+        return (
+            service.wifi.enabled
+            and request.remote_addr in {"127.0.0.1", "::1"}
+            and urllib.parse.urlsplit(request.host_url).hostname in {"localhost", "127.0.0.1", "::1"}
+            and int(request.environ.get("SERVER_PORT", 0)) == kiosk_port
+        )
+
     @web.before_request
     def admin_routes():
+        if request.endpoint in {"kiosk_wifi_page", "kiosk_wifi_status", "kiosk_wifi_scan", "kiosk_wifi_connect"}:
+            if not kiosk_wifi_available():
+                return jsonify({"error": "Open Wi-Fi setup on the booth display."}), 403
+            if request.method == "POST" and request.headers.get("Origin") != request.host_url.rstrip("/"):
+                return jsonify({"error": "Open Wi-Fi setup from the kiosk."}), 403
         regular_admin = {"admin", "save_config", "admin_event", "admin_session_lock", "admin_session_stop", "admin_session_hidden", "admin_session_delete", "admin_session_download", "admin_session_overlay", "admin_session_overlay_pause", "admin_capture", "restart_app", "get_admin_state"}
         local_admin = {"local_admin_page", "local_admin_photos", "local_admin_photo", "local_admin_delete_photos", "local_admin_shutdown", "local_admin_reboot", "local_admin_change_pin", "local_admin_exit_kiosk"}
         regular_admin.update({"admin_selfie_button", "admin_footer_logos", "admin_activate_footer_logo", "admin_remove_footer_logo", "admin_photos_page", "admin_photos", "admin_photo", "admin_delete_photos", "admin_shutdown"})
@@ -1811,6 +1845,13 @@ def create_app(service, admin_port=ADMIN_PORT):
     @web.get("/local-admin/wifi")
     def local_admin_wifi_page():
         return render_template("local-admin-wifi.html")
+
+    @web.get("/kiosk/wifi")
+    def kiosk_wifi_page():
+        return render_template("local-admin-wifi.html", kiosk=True), 200, {
+            "X-Frame-Options": "SAMEORIGIN",
+            "Cache-Control": "no-store",
+        }
 
     @web.route("/admin/layout", methods=["GET", "POST"], endpoint="admin_layout")
     @web.route("/local-admin/layout", methods=["GET", "POST"], endpoint="local_admin_layout")
@@ -1883,12 +1924,14 @@ def create_app(service, admin_port=ADMIN_PORT):
         return jsonify(result)
 
     @web.get("/api/local-admin/wifi")
+    @web.get("/api/kiosk/wifi", endpoint="kiosk_wifi_status")
     def local_admin_wifi_status():
         response = jsonify(service.wifi.details())
         response.headers["Cache-Control"] = "no-store"
         return response
 
     @web.post("/api/local-admin/wifi/scan", endpoint="local_admin_wifi_scan")
+    @web.post("/api/kiosk/wifi/scan", endpoint="kiosk_wifi_scan")
     @web.post("/api/admin/wifi/scan")
     def admin_wifi_scan():
         try:
@@ -1897,6 +1940,7 @@ def create_app(service, admin_port=ADMIN_PORT):
             return jsonify({"error": "Wi-Fi scan unavailable. Enter the network name manually or try again."}), 503
 
     @web.post("/api/local-admin/wifi/connect", endpoint="local_admin_wifi_connect")
+    @web.post("/api/kiosk/wifi/connect", endpoint="kiosk_wifi_connect")
     @web.post("/api/admin/wifi/connect")
     def admin_wifi_connect():
         payload = request.get_json(silent=True)
@@ -2188,6 +2232,8 @@ def create_app(service, admin_port=ADMIN_PORT):
         state = service.state()
         public = {key: state[key] for key in ("session", "busy", "status", "countdown", "prepare_elapsed", "prepare_estimate", "photo_number", "photo_total", "recent_photo", "recent_photo_version", "result_duration_seconds", "result_remaining_seconds", "phase", "photo_wall_version", "photo_wall_columns", "capture_layout", "event_font", "active_footer_logo", "capture_count", "queued_uploads", "gallery_upload_configured", "sessions", "locked_session", "host_info", "camera_available", "camera_error", "selfie_button_status")}
         public["gallery_events"] = state["gallery_events"]
+        public["gallery_events_loading"] = state["gallery_events_loading"]
+        public["kiosk_wifi_available"] = kiosk_wifi_available()
         public["gallery_logo"] = state["gallery_logo"]
         public["capture_aspect_ratio"] = state["capture_aspect_ratio"]
         public["server_instance_id"] = SERVER_INSTANCE_ID
@@ -2278,7 +2324,7 @@ def main():
     args = parser.parse_args()
     service = PhotoboothService(demo=args.demo, manage_wifi=args.manage_wifi)
     from werkzeug.serving import make_server
-    web = create_app(service, args.admin_port)
+    web = create_app(service, args.admin_port, args.port)
     server = make_server(args.host, args.port, web, threaded=True)
     admin_server = make_server(args.host, args.admin_port, web, threaded=True)
     web.config["shutdown_server"] = server.shutdown

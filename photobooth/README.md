@@ -88,6 +88,8 @@ To restore the regular desktop startup, restore `/etc/xdg/labwc/autostart.before
 2. Start a session or select a prepared event from **Join a Gallery event** in the kiosk session picker or the port 8081 **Sessions** panel. Other registered booths can join the same event. Gallery-prepared overlays and event logos are available offline after download.
 3. Select the booth in **Gallery Admin → Booths** to monitor connection status, uptime, disk space, captures since boot, and the upload queue. You can also edit its capture and appearance settings, change its local admin PIN, and manage its Wi-Fi and Bluetooth remote.
 
+On startup, a configured booth checks the Gallery for events before showing its saved sessions. Gallery events available to join appear first. If the Gallery is unreachable, use a saved session, including any event already joined on that booth, or start a new one. The list refreshes when the Gallery becomes reachable.
+
 Photos queue while the Gallery is unreachable, including captures moved to Deleted. The booth sends the unoverlaid capture, its saved overlay version when present, and individual sequence frames. Gallery admins can download those files or an event ZIP. When an administrator moves a capture to Deleted in the Gallery, its originating booth moves the local capture bundle to Deleted on its next check-in. Booth photo walls show captures made on that booth. The kiosk footer shows the upload status. Each booth keeps its local photos and settings, and reports any settings changed offline the next time it checks in. Gallery administration uses the booth's outbound HTTPS connection. [Gallery setup and administration](../gallery/README.md)
 
 ## Settings
@@ -105,6 +107,8 @@ The installer must be run as the desktop user because it installs a user service
 The installer disables Wi-Fi power saving by default for NetworkManager-managed adapters. The default takes effect on the next Wi-Fi connection and applies to saved profiles that use the system default.
 
 The Pi needs a NetworkManager-managed Wi-Fi adapter with access-point support. If the adapter cannot join a saved Wi-Fi network, the Photobooth service starts a WPA2-protected hotspot after giving NetworkManager about 20 seconds to reconnect. The Photo Wall footer and session picker show when the hotspot is active. The hotspot stays up until you use Wi-Fi setup to join a network.
+
+On the booth touchscreen, tap **Hotspot active** in the footer, sidebar or session picker to open Wi-Fi setup without the admin PIN. Scan for a network or enter its name manually, enter the Wi-Fi password if required, and choose **Join network**. Use **Back to booth** to return to the session picker or Photo Wall, including when you want to keep using the booth offline. Hold the footer or sidebar status to open the PIN-protected local admin panel. Remote Wi-Fi setup still uses the admin interface.
 
 | Hotspot setting | Value |
 | --- | --- |

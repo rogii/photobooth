@@ -20,8 +20,8 @@ a { color: #f6ce85; }
 .brand { color: inherit; font-weight: 700; text-decoration: none; }
 h1 { font-size: clamp(2rem, 5vw, 3rem); line-height: 1.15; }
 h2 { margin: 0; }
-button, input { border-radius: .35rem; font: inherit; padding: .55rem .8rem; }
-input { background: #21252a; border: 1px solid #838990; color: inherit; max-width: 100%; }
+button, input, select { border-radius: .35rem; font: inherit; padding: .55rem .8rem; }
+input, select { background: #21252a; border: 1px solid #838990; color: inherit; max-width: 100%; }
 button { background: #f6ce85; border: 1px solid transparent; color: #191712; cursor: pointer; font-weight: 650; }
 button.quiet { background: transparent; border-color: #838990; color: inherit; }
 :focus-visible { outline: 2px solid #f6ce85; outline-offset: 3px; }
@@ -30,6 +30,10 @@ button.quiet { background: transparent; border-color: #838990; color: inherit; }
 .sign-in button { justify-self: start; }
 .backup-status { margin-top: 1.5rem; }
 .event { border-top: 1px solid #44474c; padding: 1rem 0; }
+.public-event { display: block; width: fit-content; max-width: 100%; }
+.public-event h3 { margin: 0; overflow-wrap: anywhere; }
+.event-samples { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .55rem; }
+.event-samples img { border-radius: .35rem; height: 5rem; object-fit: contain; width: auto; max-width: 100%; }
 .event form, nav { align-items: center; display: flex; flex-wrap: wrap; gap: .75rem; }
 .photos {
   display: grid;

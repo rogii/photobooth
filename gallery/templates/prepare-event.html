@@ -6,6 +6,12 @@
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
     <label for="event-name">Event name</label>
     <input id="event-name" name="name" maxlength="200" value="{{ name|default(event.name if event else '') }}" required>
+    <label for="event-visibility">Visibility</label>
+    <select id="event-visibility" name="visibility" aria-describedby="visibility-help">
+      <option value="unlisted"{% if not is_public %} selected{% endif %}>Unlisted</option>
+      <option value="public"{% if is_public %} selected{% endif %}>Public</option>
+    </select>
+    <small id="visibility-help">Public events appear on the Gallery home page and anyone can view their photos without a password.</small>
     <label for="slideshow-seconds">Slideshow interval (seconds)</label>
     <input id="slideshow-seconds" name="slideshow_seconds" type="number" min="1" max="120" step="1"
            value="{{ slideshow_seconds }}" required>
