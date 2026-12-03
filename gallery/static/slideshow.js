@@ -1,5 +1,7 @@
 const player = document.querySelector("#slideshow");
-const image = document.querySelector("#slide-image");
+const stage = document.querySelector(".slideshow-stage");
+const liveCard = document.querySelector("#slide-live-card");
+const liveImage = document.querySelector("#slide-live-image");
 const message = document.querySelector("#slide-message");
 const previous = document.querySelector("#slide-previous");
 const next = document.querySelector("#slide-next");
@@ -9,7 +11,13 @@ const live = document.querySelector("#slide-live");
 const interval = document.querySelector("#slide-interval");
 const fullscreen = document.querySelector("#slide-fullscreen");
 const position = document.querySelector("#slide-position");
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+const transition = player.dataset.transition;
+const liveSeconds = Number(player.dataset.liveSeconds);
 
+let image = document.querySelector("#slide-image");
+let pendingImage;
+let outgoingImage;
 let photos = [];
 let order = [];
 let index = 0;
@@ -78,35 +86,106 @@ function shuffledCopy(items) {
 
 function scheduleNext() {
   clearTimeout(timer);
-  if ((livePhoto || (playing && order.length > 1)) && image.complete) {
-    timer = setTimeout(() => step(1, true), seconds * 1000);
+  if (livePhoto ? liveImage.complete : playing && order.length > 1 && !pendingImage) {
+    timer = setTimeout(() => step(1, true), (livePhoto ? liveSeconds : seconds) * 1000);
   }
 }
 
-function showSlide(emptyMessage = "No photos yet.") {
-  const photo = livePhoto || order[index];
-  const changed = image.getAttribute("src") !== (photo || null);
-  image.hidden = !photo;
-  message.hidden = Boolean(photo);
-  position.textContent = livePhoto ? `New capture · ${order.length} total` : photo ? `${index + 1} of ${order.length}` : "";
-  image.alt = livePhoto ? "New capture" : photo ? `Photo ${index + 1} of ${order.length}` : "Event photo";
-  if (photo && changed) {
-    image.src = photo;
-  } else if (!photo) {
+function transitionPhoto(outgoing, direction) {
+  const movement = {
+    fade: [{ opacity: 0 }, { opacity: 1 }],
+    slide: [{ transform: `translateX(${direction * 100}%)` }, { transform: "translateX(0)" }],
+    zoom: [{ opacity: 0, transform: "scale(1.08)" }, { opacity: 1, transform: "scale(1)" }],
+  }[transition];
+  if (outgoing.hidden || livePhoto || reducedMotion.matches || !movement || !image.animate) {
+    outgoing.remove();
+    return;
+  }
+  outgoingImage = outgoing;
+  const animation = image.animate(movement, { duration: 360, easing: "ease-out" });
+  if (transition === "slide") {
+    outgoing.animate([{ transform: "translateX(0)" }, { transform: `translateX(${direction * -100}%)` }],
+      { duration: 360, easing: "ease-out" });
+  }
+  animation.onfinish = () => {
+    outgoing.remove();
+    if (outgoingImage === outgoing) outgoingImage = undefined;
+  };
+}
+
+function showBackground(photo, direction) {
+  if (!photo) {
+    pendingImage = undefined;
+    outgoingImage?.remove();
+    image.hidden = true;
     image.removeAttribute("src");
+    return;
+  }
+  const alt = `Photo ${index + 1} of ${order.length}`;
+  if (image.getAttribute("src") === photo) {
+    pendingImage = undefined;
+    image.alt = alt;
+    return;
+  }
+  if (pendingImage?.getAttribute("src") === photo) {
+    pendingImage.alt = alt;
+    return;
+  }
+  const incoming = new Image();
+  incoming.className = "slideshow-photo";
+  incoming.alt = alt;
+  pendingImage = incoming;
+  function showLoaded(event) {
+    if (incoming !== pendingImage) return;
+    pendingImage = undefined;
+    if (event.type === "load") {
+      outgoingImage?.remove();
+      const outgoing = image;
+      for (const animation of outgoing.getAnimations?.() || []) animation.cancel();
+      outgoing.removeAttribute("id");
+      outgoing.setAttribute("aria-hidden", "true");
+      image = incoming;
+      image.id = "slide-image";
+      stage.append(image);
+      transitionPhoto(outgoing, direction);
+    } else if (image.hidden && !livePhoto) {
+      message.textContent = "This photo could not be loaded.";
+      message.hidden = false;
+    }
+    if (!livePhoto) scheduleNext();
+  }
+  for (const event of ["load", "error"]) incoming.addEventListener(event, showLoaded, { once: true });
+  incoming.src = photo;
+  if (!livePhoto) scheduleNext();
+}
+
+function showLiveCapture() {
+  if (liveImage.getAttribute("src") === (livePhoto || null)) return;
+  liveCard.hidden = true;
+  stage.classList.remove("behind-live");
+  if (livePhoto) liveImage.src = livePhoto;
+  else liveImage.removeAttribute("src");
+}
+
+function showSlide(emptyMessage = "No photos yet.", direction = 1) {
+  const photo = order[index];
+  showBackground(livePhoto === photo && image.hidden ? undefined : photo, direction);
+  showLiveCapture();
+  message.hidden = Boolean(photo || livePhoto);
+  if (!photo && !livePhoto) {
     message.textContent = emptyMessage;
   }
+  position.textContent = livePhoto ? `New capture · ${order.length} total` : photo ? `${index + 1} of ${order.length}` : "";
   for (const button of [previous, next, play, shuffle]) {
     button.disabled = order.length < 2;
   }
-  if (changed) scheduleNext();
 }
 
 async function step(direction, automatic = false) {
-  const visible = image.getAttribute("src");
+  const current = order[index];
   const currentLive = livePhoto;
   await refreshPhotos();
-  if (unavailable || livePhoto !== currentLive || image.getAttribute("src") !== visible) return;
+  if (unavailable || livePhoto !== currentLive || order[index] !== current) return;
   if (automatic && livePhoto) {
     livePhoto = liveQueue.shift();
   } else if (!automatic || playing) {
@@ -114,7 +193,7 @@ async function step(direction, automatic = false) {
     liveQueue = [];
     if (order.length > 1) index = (index + direction + order.length) % order.length;
   }
-  showSlide();
+  showSlide(undefined, direction);
   scheduleNext();
 }
 
@@ -192,7 +271,7 @@ next.addEventListener("click", () => step(1));
 play.addEventListener("click", () => {
   playing = !playing;
   play.textContent = playing ? "Pause" : "Play";
-  scheduleNext();
+  if (!livePhoto) scheduleNext();
 });
 shuffle.addEventListener("click", () => {
   const current = order[index];
@@ -201,7 +280,7 @@ shuffle.addEventListener("click", () => {
   index = Math.max(0, order.indexOf(current));
   shuffle.setAttribute("aria-pressed", String(shuffled));
   showSlide();
-  scheduleNext();
+  if (!livePhoto) scheduleNext();
 });
 live.addEventListener("click", () => {
   liveEnabled = !liveEnabled;
@@ -218,9 +297,17 @@ live.addEventListener("click", () => {
 interval.addEventListener("change", () => {
   if (interval.validity.valid) seconds = interval.valueAsNumber;
   else interval.value = seconds;
+  if (!livePhoto) scheduleNext();
+});
+liveImage.addEventListener("load", () => {
+  if (!livePhoto) return;
+  liveCard.hidden = false;
+  stage.classList.add("behind-live");
   scheduleNext();
 });
-for (const event of ["load", "error"]) image.addEventListener(event, scheduleNext);
+liveImage.addEventListener("error", () => {
+  if (livePhoto) scheduleNext();
+});
 fullscreen.addEventListener("click", toggleFullscreen);
 document.addEventListener("fullscreenchange", updateFullscreen);
 for (const event of ["pointermove", "pointerdown", "focusin"]) {

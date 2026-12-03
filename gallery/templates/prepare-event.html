@@ -12,9 +12,21 @@
       <option value="public"{% if is_public %} selected{% endif %}>Public</option>
     </select>
     <small id="visibility-help">Public events appear on the Gallery home page and anyone can view their photos without a password.</small>
-    <label for="slideshow-seconds">Slideshow interval (seconds)</label>
-    <input id="slideshow-seconds" name="slideshow_seconds" type="number" min="1" max="120" step="1"
-           value="{{ slideshow_seconds }}" required>
+    <fieldset>
+      <legend>Slideshow</legend>
+      <label for="slideshow-seconds">Interval (seconds)</label>
+      <input id="slideshow-seconds" name="slideshow_seconds" type="number" min="1" max="120" step="1"
+             value="{{ slideshow_seconds }}" required>
+      <label for="slideshow-transition">Transition</label>
+      <select id="slideshow-transition" name="slideshow_transition">
+        {% for value, label in transitions.items() %}
+          <option value="{{ value }}"{% if value == slideshow_transition %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+      <label for="slideshow-live-seconds">Live capture duration (seconds)</label>
+      <input id="slideshow-live-seconds" name="slideshow_live_seconds" type="number" min="1" max="120" step="1"
+             value="{{ slideshow_live_seconds }}" required>
+    </fieldset>
     <fieldset>
       <legend>Photo overlay</legend>
       <label for="overlay">Transparent PNG or WebP, up to 8 MB</label>

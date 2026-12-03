@@ -29,6 +29,7 @@ from capture_media import (
 )
 
 PAGE_SIZE = 48
+SLIDESHOW_TRANSITIONS = {"instant": "Instant", "fade": "Fade", "slide": "Slide", "zoom": "Zoom"}
 
 
 def database():
@@ -580,26 +581,30 @@ def create_app():
         connection = database()
         event = event_record(event_id) if event_id else None
         assets = event_assets(connection, event_id) if event_id else {}
-        default_seconds = event["slideshow_seconds"] if event else 5
+        defaults = {"slideshow_seconds": 5, "slideshow_transition": "instant", "slideshow_live_seconds": 10}
+        settings = {key: event[key] if event else default for key, default in defaults.items()}
         is_public = event["is_public"] if event else False
         if request.method == "GET":
             return render_template(
                 "prepare-event.html", event=event, assets=assets,
-                slideshow_seconds=default_seconds, is_public=is_public,
+                is_public=is_public, transitions=SLIDESHOW_TRANSITIONS, **settings,
             )
         check_csrf()
         name = request.form.get("name", "").strip()
-        slideshow_seconds = default_seconds
+        settings = {key: request.form.get(key, value) for key, value in settings.items()}
         is_public = request.form.get("visibility", "public" if is_public else "unlisted") == "public"
         changes = {}
         try:
-            if "slideshow_seconds" in request.form:
+            for key, label in (("slideshow_seconds", "slideshow interval"), ("slideshow_live_seconds", "Live duration")):
                 try:
-                    slideshow_seconds = int(request.form["slideshow_seconds"])
+                    seconds = int(settings[key])
                 except ValueError:
-                    raise ValueError("Enter a slideshow interval of 1–120 whole seconds.") from None
-            if not 1 <= slideshow_seconds <= 120:
-                raise ValueError("Enter a slideshow interval of 1–120 whole seconds.")
+                    seconds = 0
+                if not 1 <= seconds <= 120:
+                    raise ValueError(f"Enter a {label} of 1–120 whole seconds.")
+                settings[key] = seconds
+            if settings["slideshow_transition"] not in SLIDESHOW_TRANSITIONS:
+                raise ValueError("Choose an available slideshow transition.")
             if not 1 <= len(name) <= 200 or "\x00" in name:
                 raise ValueError("Enter an event name of up to 200 characters.")
             for kind in ("overlay", "logo"):
@@ -611,19 +616,25 @@ def create_app():
         except ValueError as exc:
             return render_template(
                 "prepare-event.html", event=event, assets=assets, name=name,
-                slideshow_seconds=request.form.get("slideshow_seconds", default_seconds), is_public=is_public, error=str(exc),
+                is_public=is_public, transitions=SLIDESHOW_TRANSITIONS, error=str(exc), **settings,
             ), 400
+        values = (name, is_public, settings["slideshow_seconds"], settings["slideshow_transition"],
+                  settings["slideshow_live_seconds"])
         with connection.transaction():
             if event_id:
                 connection.execute(
-                    "UPDATE events SET name = %s, slideshow_seconds = %s, is_public = %s WHERE id = %s",
-                    (name, slideshow_seconds, is_public, event_id),
+                    """
+                    UPDATE events SET name = %s, is_public = %s, slideshow_seconds = %s,
+                        slideshow_transition = %s, slideshow_live_seconds = %s WHERE id = %s
+                    """, (*values, event_id),
                 )
             else:
                 event_id = uuid.uuid4()
                 connection.execute(
-                    "INSERT INTO events (id, name, slideshow_seconds, is_public) VALUES (%s, %s, %s, %s)",
-                    (event_id, name, slideshow_seconds, is_public),
+                    """
+                    INSERT INTO events (name, is_public, slideshow_seconds, slideshow_transition, slideshow_live_seconds, id)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                    """, (*values, event_id),
                 )
             for kind, png in changes.items():
                 if png is None:

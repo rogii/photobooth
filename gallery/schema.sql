@@ -111,3 +111,8 @@ ALTER TABLE photos ADD COLUMN IF NOT EXISTS purge_sha256 text;
 ALTER TABLE photos ADD COLUMN IF NOT EXISTS purge_ack_at timestamptz;
 CREATE INDEX IF NOT EXISTS photos_pending_purge ON photos (booth_id, purged_at)
     WHERE purged_at IS NOT NULL AND purge_ack_at IS NULL;
+
+ALTER TABLE events ADD COLUMN IF NOT EXISTS slideshow_transition text NOT NULL DEFAULT 'instant'
+    CHECK (slideshow_transition IN ('instant', 'fade', 'slide', 'zoom'));
+ALTER TABLE events ADD COLUMN IF NOT EXISTS slideshow_live_seconds integer NOT NULL DEFAULT 10
+    CHECK (slideshow_live_seconds BETWEEN 1 AND 120);
