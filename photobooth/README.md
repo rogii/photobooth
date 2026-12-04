@@ -148,10 +148,10 @@ A selfie shutter that sends volume-up or volume-down triggers a single photo. A 
 
 On Raspberry Pi OS desktops using `wf-panel-pi`, the installer removes the Bluetooth widget from the kiosk user's panel so it cannot open a connection dialog over the kiosk. Pairing is available in Photobooth Admin. Restart the desktop session if it was already running during installation.
 
-Either volume key starts one photo with the configured single-photo countdown. Holding the button and pressing it during a capture are ignored after the initial press. The button works while the kiosk browser is unfocused. The selected remote is saved across restarts. Wake the remote to reconnect or use **Pair or reconnect** from admin.
+Either volume key starts one photo with the configured single-photo countdown. Holding the button and pressing it during a capture are ignored after the initial press. The button works while the kiosk browser is unfocused. The selected remote is saved across restarts. While it is disconnected, the booth periodically tries to reconnect using the saved pairing. Bring a sleeping remote back within range and press its button to wake it. If it goes back to sleep before reconnecting, press it again while in range.
 
-The Photo Wall footer shows **Connected** while any Bluetooth HID device with supported capture keys is connected. After the first connection of the active photo session, it shows **Disconnected** when all such devices disconnect.
+The Photo Wall footer tracks the remote saved in Admin. When there is no saved remote, it tracks any Bluetooth HID device with supported capture keys. The footer begins showing connection status after the first connection of the active photo session.
 
-When a remote is saved in Admin and all Bluetooth capture devices are disconnected, the idle kiosk prompts guests to press the button once to wake it. The prompt clears when a capture device reconnects, and the next press takes a photo.
+When a saved remote is disconnected, the idle kiosk prompts guests to wake it. The prompt clears when the remote's input is available again.
 
 Select **Forget button** in the admin panel to remove the pairing from the Pi and clear Photobooth's saved selection. Scan and pair again to use the remote.
