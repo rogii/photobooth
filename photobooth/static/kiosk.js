@@ -167,7 +167,7 @@ function render(current) {
   detail.classList.toggle("sequence-finish", finishingSequence);
   detail.textContent = downloading ? "Downloading four photos…"
     : preparingCollage ? "Preparing collage…"
-    : current.photo_total === 4 ? `Taking photo ${current.photo_number} of 4…`
+    : current.photo_total === 4 ? "Taking photo…"
     : "Preparing your photo…";
   $("#error").textContent = current.status.startsWith("Capture failed") ? current.status : "";
   if (!current.session && !current.locked_session) {

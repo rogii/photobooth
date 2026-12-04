@@ -19,7 +19,7 @@ SETTINGS = {
     "capture_aspect_ratio": ("Capture aspect ratio", "choice"),
     "accent_color": ("Accent color", "choice"),
     "countdown_seconds": ("Single-photo countdown (seconds)", "int", 0, 30),
-    "sequence_countdown_seconds": ("Sequence countdown (seconds)", "int", 0, 30),
+    "sequence_countdown_seconds": ("First sequence photo countdown (seconds)", "int", 0, 30),
     "capture_lead_seconds": ("Camera lead (seconds)", "float", 0, 5),
     "sequence_interval_seconds": ("Between shots (seconds)", "float", 0, 10),
     "idle_photo_wall_columns": ("Side gallery thumbnails", "int", 1, 12),
