@@ -1278,11 +1278,12 @@ class PhotoboothService:
                 setup_thread.start()
 
             for index in range(count):
-                photo_delay = delay if count == 1 else max(3, sequence_delay) if index == 0 else sequence_delay
+                photo_delay = (delay if count == 1 else max(3, sequence_delay)) if index == 0 else 0
                 with self.state_lock:
                     self.photo_number = index + 1
                     self.photo_total = count
-                    self.phase = "countdown"
+                    self.phase = "countdown" if photo_delay else "capturing"
+                    self.status = f"Capturing photo {index + 1} of {count}"
                     self.countdown = str(photo_delay) if photo_delay else ""
                     self.prepare_started = None
                 capture_result = {}
@@ -1359,20 +1360,20 @@ class PhotoboothService:
                     if batch and photo_delay and capture_lead:
                         time.sleep(capture_lead)
 
-                if batch and index + 1 < count:
+                defer_collection = batch and index + 1 < count
+                with self.state_lock:
+                    self.countdown = ""
+                    self.phase = "capturing"
+                    if not defer_collection:
+                        self.prepare_started = time.monotonic()
+                if defer_collection:
                     previous_capture = (capture_thread, capture_result)
                 else:
-                    with self.state_lock:
-                        self.countdown = ""
-                        self.prepare_started = time.monotonic()
-                        self.phase = "capturing"
-                        self.status = f"Capturing photo {index + 1} of {count}"
-                        if count == 4 and index + 1 == count:
-                            self.status = "Downloading four photos"
                     collect_capture((capture_thread, capture_result))
                 if index + 1 < count and interval:
                     time.sleep(interval)
             if batch:
+                self.set_status("Downloading four photos")
                 files = self.download_sequence(camera_frames)
             if count == 4:
                 self.set_status("Preparing collage")

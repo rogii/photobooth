@@ -99,7 +99,7 @@ To erase captures from a session, open the photo grid in local admin or **Remove
 
 Open **Capture layout** in the remote admin on port 8081 or the PIN-protected local admin to preview and choose Side gallery, Filmstrip, Event sidebar, Spotlight, Contact sheet, or Print table. The same page previews the event name in eight fonts. The installer provides the font files so the kiosk and admin previews also work offline. Selecting a layout or font applies it to the kiosk and saves it across sessions and restarts. Side gallery is the default. In every layout, the countdown and photo preparation take the place of the latest capture until the new result is ready.
 
-Change the single-photo countdown, the separate countdown before each frame in a four-photo sequence, camera pre-trigger, interval, and number of thumbnails in the side gallery in the admin panel. The camera lead sets how far before zero the booth triggers every photo, including each frame of a sequence. Both countdowns are at least the configured lead rounded up to a whole second. The admin page shows and enforces that minimum while preserving any longer countdown you choose. Changes are saved persistently to `config.json`. Other hardware and upload settings remain in the same file.
+Use the admin panel to change the single-photo countdown, the countdown before the first shot of a four-photo sequence, the camera lead, the time between shots, and the number of thumbnails in the side gallery. During a countdown, the camera lead sets how far before zero the booth triggers the camera. The first sequence shot always gets at least three seconds. Later shots show the shot number with the same capture message and use the **Between shots seconds** setting for the pause. Changes are saved persistently to `config.json`. Other hardware and upload settings remain in the same file.
 
 In **Persistent settings** on port 8081, set **Save captures on camera** to **On** to keep a copy of each captured photo on the camera’s memory card. This includes each individual frame of a four-photo sequence. The booth downloads photos in both modes. The setting defaults to **Off**.
 
@@ -159,10 +159,10 @@ Photobooth listens for volume-up and volume-down from selfie shutters and for `A
 
 On Raspberry Pi OS desktops using `wf-panel-pi`, the installer removes the Bluetooth widget from the kiosk user's panel so it cannot open a connection dialog over the kiosk. Pairing is available in Photobooth Admin. Restart the desktop session if it was already running during installation.
 
-The selected remote is saved across restarts. Wake the remote to reconnect or use **Pair or reconnect** from admin.
+The selected remote is saved across restarts. While it is disconnected, the booth periodically tries to reconnect using the saved pairing. Bring a sleeping remote back within range and press its button to wake it. If it goes back to sleep before reconnecting, press it again while in range. You can also use **Pair or reconnect** in admin.
 
-The Photo Wall footer shows **Connected** while any Bluetooth HID device with supported capture keys is connected. After the first connection of the active photo session, it shows **Disconnected** when all such devices disconnect.
+The Photo Wall footer tracks the remote saved in Admin. When there is no saved remote, it tracks any Bluetooth HID device with supported capture keys. The footer begins showing connection status after the first connection of the active photo session.
 
-When a remote is saved in Admin and all Bluetooth capture devices are disconnected, the idle kiosk prompts guests to press the button once to wake it. The prompt clears when a capture device reconnects, and the next press takes a photo.
+When a saved remote is disconnected, the idle kiosk prompts guests to wake it. The prompt clears when the remote's input is available again.
 
 Select **Forget button** in the admin panel to remove the pairing from the Pi and clear Photobooth's saved selection. Scan and pair again to use the remote.
