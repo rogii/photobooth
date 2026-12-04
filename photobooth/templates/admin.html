@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="{{ language }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ t("Photobooth Admin") }}</title>
+  <link rel="stylesheet" href="/static/appearance.css">
+  <link rel="stylesheet" href="/static/admin.css">
+  <link rel="stylesheet" href="/static/setting-autosave.css">
+  {% include '_localization.html' %}
+  <script src="/static/appearance.js" defer></script>
+  <script src="/static/bluetooth-remote.js" defer></script>
+  <script src="/static/setting-autosave.js" defer></script>
+  <script src="/static/admin.js" defer></script>
+</head>
+<body>
+  <main class="wrap">
+    <header>
+      <div class="admin-heading">
+        <h1>{{ t("Photobooth admin") }}</h1>
+        <div class="uptime">
+          <span>{{ t("Pi uptime") }}</span>
+          <strong id="admin-uptime">—</strong>
+        </div>
+      </div>
+      <p id="status">{{ t("Loading booth status…") }}</p>
+      <dl class="overview" aria-label="{{ t("Booth and host status") }}">
+        <div><dt>{{ t("Active session") }}</dt><dd id="admin-session">—</dd></div>
+        <div><dt>{{ t("Capture") }}</dt><dd id="admin-capture-status">—</dd></div>
+        <div><dt>{{ t("Flash") }}</dt><dd id="admin-flash">—</dd></div>
+        <div><dt>{{ t("Gallery queue") }}</dt><dd id="admin-uploads">—</dd></div>
+        <div>
+          <dt>{{ t("Internet") }}</dt>
+          <dd>
+            <span class="internet-line"><i id="admin-internet-indicator" aria-hidden="true"></i><span id="admin-internet-status">{{ t("Checking…") }}</span></span>
+            <small id="admin-network-status"></small>
+          </dd>
+        </div>
+        <div>
+          <dt>{{ t("Disk usage") }}</dt>
+          <dd><span id="disk-summary">{{ t("Checking…") }}</span><small id="disk-detail"></small><div id="disk-chart" aria-hidden="true"></div></dd>
+        </div>
+      </dl>
+    </header>
+
+    <nav class="admin-menu" aria-label="{{ t("Admin menu") }}">
+      <button type="button" aria-haspopup="dialog" aria-controls="sessions-panel" data-admin-panel="sessions-panel">{{ t("Sessions") }}</button>
+      <button type="button" aria-haspopup="dialog" aria-controls="capture-panel" data-admin-panel="capture-panel">{{ t("Capture") }}</button>
+      <a href="/admin/layout">{{ t("Capture layout") }}</a>
+      <a href="/admin/captures">{{ t("Remove captures") }}</a>
+      <button type="button" aria-haspopup="dialog" aria-controls="overlay-panel" data-admin-panel="overlay-panel">{{ t("Session photo overlay") }}</button>
+      <button type="button" aria-haspopup="dialog" aria-controls="footer-logos-panel" data-admin-panel="footer-logos-panel">{{ t("Footer logos") }}</button>
+      <button type="button" aria-haspopup="dialog" aria-controls="wifi-panel" data-admin-panel="wifi-panel">{{ t("Wi-Fi setup") }}</button>
+      <button type="button" aria-haspopup="dialog" aria-controls="selfie-panel" data-open-bluetooth-remote>{{ t("Bluetooth remote") }}</button>
+      <button type="button" aria-haspopup="dialog" aria-controls="settings-panel" data-admin-panel="settings-panel">{{ t("Persistent settings") }}</button>
+      <button type="button" aria-haspopup="dialog" aria-controls="system-panel" data-admin-panel="system-panel">{{ t("System controls") }}</button>
+    </nav>
+    <p id="message" role="status"></p>
+
+    <dialog id="sessions-panel" class="admin-panel" aria-labelledby="sessions-panel-heading">
+      <header class="panel-header">
+        <h2 id="sessions-panel-heading">{{ t("Sessions") }}</h2>
+        <form method="dialog"><button class="secondary" autofocus>{{ t("Close") }}</button></form>
+      </header>
+      <div class="panel-content">
+        <form id="event-form">
+          <input id="event-name" type="text" placeholder="{{ t("Session name") }}" aria-label="{{ t("New session name") }}" maxlength="200" required>
+          <button>{{ t("Start session") }}</button>
+        </form>
+        <p id="gallery-events-loading" role="status" hidden>{{ t("Checking the Gallery for events…") }}</p>
+        <section id="gallery-events-section" hidden>
+          <h3>{{ t("Join a Gallery event") }}</h3>
+          <div id="gallery-events" class="session-admin-list"></div>
+        </section>
+        <section id="saved-sessions-section">
+          <h3>{{ t("Saved sessions") }}</h3>
+          <div id="sessions" class="session-admin-list"></div>
+        </section>
+        <p><button id="stop-session" class="secondary" type="button" hidden>{{ t("Stop active session") }}</button></p>
+      </div>
+      <p role="status" data-admin-message></p>
+    </dialog>
+
+    <dialog id="capture-panel" class="admin-panel" aria-labelledby="capture-panel-heading">
+      <header class="panel-header">
+        <h2 id="capture-panel-heading">{{ t("Capture") }}</h2>
+        <form method="dialog"><button class="secondary" autofocus>{{ t("Close") }}</button></form>
+      </header>
+      <div class="panel-content">
+        <p class="muted">{{ t("Starts a capture for the active session using the saved countdown and shot interval.") }}</p>
+        <div class="settings">
+          <button id="capture-one" type="button">{{ t("Take one photo") }}</button>
+          <button id="capture-four" type="button">{{ t("Take four photos") }}</button>
+        </div>
+      </div>
+      <p role="status" data-admin-message></p>
+    </dialog>
+
+    <dialog id="overlay-panel" class="admin-panel" aria-labelledby="overlay-panel-heading">
+      <header class="panel-header">
+        <h2 id="overlay-panel-heading">{{ t("Session photo overlay") }}</h2>
+        <form method="dialog"><button class="secondary" autofocus>{{ t("Close") }}</button></form>
+      </header>
+      <div class="panel-content">
+        <p id="overlay-status" class="muted">{{ t("Choose a session to configure its overlay.") }}</p>
+        <form id="overlay-form">
+          <label>{{ t("Transparent PNG or WebP overlay") }}<input id="overlay-file" type="file" accept="image/png,image/webp,.png,.webp"></label>
+          <button>{{ t("Upload or replace overlay") }}</button>
+          <button id="pause-overlay" class="secondary" type="button">{{ t("Pause overlay") }}</button>
+          <button id="remove-overlay" class="secondary" type="button">{{ t("Remove overlay") }}</button>
+        </form>
+        <p class="muted">{{ t("Use a PNG or WebP with transparency where the photo should show through. The image is resized to fit each photo. Original captures and overlaid JPEGs are both saved.") }}</p>
+      </div>
+      <p role="status" data-admin-message></p>
+    </dialog>
+
+    <dialog id="footer-logos-panel" class="admin-panel" aria-labelledby="footer-logos-panel-heading">
+      <header class="panel-header">
+        <h2 id="footer-logos-panel-heading">{{ t("Footer logos") }}</h2>
+        <form method="dialog"><button class="secondary" autofocus>{{ t("Close") }}</button></form>
+      </header>
+      <div class="panel-content">
+        <p class="muted">{{ t("Activate a logo to show it beside the session name on the Photo Wall. Saved logos can be reused across sessions.") }}</p>
+        <form id="footer-logo-form">
+          <label>{{ t("Logo image") }}<input id="footer-logo-file" type="file" accept="image/png,image/jpeg,image/webp" required></label>
+          <button>{{ t("Upload logo") }}</button>
+        </form>
+        <div id="footer-logo-list" class="footer-logo-list"></div>
+        <div id="footer-logo-message" class="muted" role="status"></div>
+      </div>
+    </dialog>
+
+    <dialog id="wifi-panel" class="admin-panel" aria-labelledby="wifi-panel-heading">
+      <header class="panel-header">
+        <h2 id="wifi-panel-heading">{{ t("Wi-Fi setup") }}</h2>
+        <form method="dialog"><button class="secondary" autofocus>{{ t("Close") }}</button></form>
+      </header>
+      <div class="panel-content">
+        <p id="wifi-current" class="muted" role="status">{{ t("Checking Wi-Fi…") }}</p>
+        <p id="wifi-result" class="muted" role="status"></p>
+        <p class="muted">{{ t("Scan for nearby networks or enter a network name manually. After switching, join the same network on your device and reopen the admin page.") }}</p>
+        <fieldset id="wifi-fields" disabled>
+          <div class="wifi-scan">
+            <button id="wifi-scan" class="secondary" type="button">{{ t("Scan for networks") }}</button>
+            <label>{{ t("Nearby networks") }}<select id="wifi-networks"><option value="">{{ t("Enter a network manually") }}</option></select></label>
+          </div>
+          <form id="wifi-form">
+            <label>{{ t("Network name") }}<input name="ssid" required maxlength="32" autocomplete="off"></label>
+            <label>{{ t("Security") }}<select name="security">
+              <option value="wpa-psk">{{ t("WPA/WPA2 Personal") }}</option>
+              <option value="sae">{{ t("WPA3 Personal") }}</option>
+              <option value="open">{{ t("Open") }}</option>
+            </select></label>
+            <label id="wifi-password">{{ t("Wi-Fi password") }}<input name="password" type="password" autocomplete="new-password" required></label>
+            <label>{{ t("Admin PIN") }}<input name="pin" type="password" inputmode="numeric" autocomplete="off" required></label>
+            <label class="wifi-hidden"><input name="hidden" type="checkbox"> {{ t("Hidden network") }}</label>
+            <button type="submit">{{ t("Join network") }}</button>
+          </form>
+        </fieldset>
+        <p id="wifi-message" class="muted" role="status"></p>
+      </div>
+    </dialog>
+
+    <dialog id="selfie-panel" class="admin-panel" aria-labelledby="selfie-panel-heading" data-bluetooth-api="/api/admin/selfie-button">
+      <header class="panel-header">
+        <h2 id="selfie-panel-heading">{{ t("Bluetooth remote") }}</h2>
+        <form method="dialog"><button class="secondary" autofocus>{{ t("Close") }}</button></form>
+      </header>
+      <div class="panel-content">
+        <p class="muted">{{ t("Put your capture remote in pairing mode, scan, then select it by name or address.") }}</p>
+        <form id="selfie-form">
+          <button id="selfie-scan" class="secondary" type="button">{{ t("Scan for remotes") }}</button>
+          <label>{{ t("Bluetooth device") }}<select id="selfie-device" required disabled></select></label>
+          <button id="selfie-pair" disabled>{{ t("Pair or reconnect") }}</button>
+          <button id="selfie-forget" class="secondary" type="button" disabled>{{ t("Forget remote") }}</button>
+        </form>
+        <form id="selfie-hold-form">
+          <label>{{ t("Long press time (seconds)") }}<input id="selfie-hold-time" type="number" min="0.3" max="5" step="any" aria-describedby="selfie-hold-help" required disabled></label>
+          <button id="selfie-hold-save" type="submit" disabled>{{ t("Save long press time") }}</button>
+        </form>
+        <p id="selfie-hold-help" class="muted">{{ t("Tap for one photo. Hold for at least this long, then release for a four-photo sequence.") }}</p>
+        <p id="selfie-connection" class="muted" role="status"></p>
+        <div id="selfie-message" class="muted" role="status"></div>
+      </div>
+    </dialog>
+
+    <dialog id="settings-panel" class="admin-panel" aria-labelledby="settings-panel-heading">
+      <header class="panel-header">
+        <h2 id="settings-panel-heading">{{ t("Persistent settings") }}</h2>
+        <form method="dialog"><button class="secondary" autofocus>{{ t("Close") }}</button></form>
+      </header>
+      <div class="panel-content">
+        <form id="settings-form" novalidate>
+          <fieldset id="settings-fields" class="settings" disabled>
+            <label>{{ t("Interface language") }}
+              <select name="language">
+                {% for code, name in languages.items() %}
+                <option value="{{ code }}"{% if code == language %} selected{% endif %}>{{ t(name) }}</option>
+                {% endfor %}
+              </select>
+            </label>
+            <label>{{ t("Accent color") }}<select id="accent-color" name="accent_color" disabled></select></label>
+            <label>{{ t("Single-photo countdown seconds") }}<input name="countdown_seconds" type="number" min="0" max="30" required><small id="single-countdown-help"></small></label>
+            <label>{{ t("Between shots seconds") }}<input name="sequence_interval_seconds" type="number" min="0" max="10" step="0.1" required></label>
+            <label>{{ t("First sequence photo countdown seconds") }}<input name="sequence_countdown_seconds" type="number" min="0" max="30" required><small id="sequence-countdown-help">{{ t("The first photo always gets at least 3 seconds.") }}</small></label>
+            <label>{{ t("Camera lead (seconds)") }}<input name="capture_lead_seconds" type="number" min="0" max="5" step="0.1" required><small>{{ t("How far before zero to trigger each photo, including photos in a sequence") }}</small></label>
+            <label>{{ t("Side gallery thumbnails") }}<input name="idle_photo_wall_columns" type="number" min="1" max="12" required></label>
+            <label>{{ t("Capture aspect ratio") }}<select name="capture_aspect_ratio" required></select></label>
+            <label>{{ t("Camera command") }}<input name="camera_command" type="text"></label>
+            <label>{{ t("Save captures on camera") }}
+              <select name="save_on_camera">
+                <option value="false">{{ t("Off") }}</option>
+                <option value="true">{{ t("On") }}</option>
+              </select>
+              <small>{{ t("Keep a copy of each photo on the camera’s memory card.") }}</small>
+            </label>
+            <label>{{ t("GPIO flash") }}
+              <select name="gpio_flash_enabled">
+                <option value="false">{{ t("Off") }}</option>
+                <option value="true">{{ t("On") }}</option>
+              </select>
+              <small>{{ t("Turn this off when the camera fires the flash through its hot shoe.") }}</small>
+            </label>
+            <label>{{ t("Flash GPIO pin") }}<input name="gpio_flash_pin" type="number" min="0" max="27" required></label>
+            <label>{{ t("Flash duration seconds") }}<input name="flash_seconds" type="number" min="0" max="5" step="0.01" required></label>
+            <label>{{ t("Gallery upload endpoint") }}<input name="upload_url" type="url"><small>{{ t("Use the Gallery HTTPS URL ending in /api/uploads.") }}</small></label>
+            <label>{{ t("Gallery booth credential") }}<input name="upload_token" type="password" autocomplete="new-password" data-save-credential><small>{{ t("Use the credential from Gallery Admin → Booths. Leave blank to keep the current credential.") }}</small></label>
+            <label>{{ t("Single capture key") }}<input name="key_single" type="text" maxlength="1"></label>
+            <label>{{ t("Four shot key") }}<input name="key_sequence" type="text" maxlength="1"></label>
+          </fieldset>
+        </form>
+        <form id="settings-pin-form" method="post">
+          <label>{{ t("Current admin PIN") }}<input name="current_admin_pin" type="password" inputmode="numeric" autocomplete="off" required></label>
+          <label>{{ t("New admin PIN") }}<input name="admin_pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="new-password" required><small>{{ t("Enter four digits to change the PIN.") }}</small></label>
+          <button>{{ t("Change PIN") }}</button>
+          <div class="save-feedback" role="status"></div>
+        </form>
+      </div>
+      <p role="status" data-admin-message></p>
+    </dialog>
+
+    <dialog id="system-panel" class="admin-panel" aria-labelledby="system-panel-heading">
+      <header class="panel-header">
+        <h2 id="system-panel-heading">{{ t("System controls") }}</h2>
+        <form method="dialog"><button class="secondary" autofocus>{{ t("Close") }}</button></form>
+      </header>
+      <div class="panel-content">
+        <div class="system-actions">
+          <button id="restart" type="button">{{ t("Restart photobooth") }}</button>
+          <button id="shutdown" class="danger" type="button">{{ t("Shut down Raspberry Pi") }}</button>
+        </div>
+        <p id="shutdown-status" role="status" hidden></p>
+      </div>
+      <p role="status" data-admin-message></p>
+    </dialog>
+
+    <dialog id="shutdown-dialog" aria-labelledby="shutdown-title" aria-describedby="shutdown-description">
+      <h2 id="shutdown-title">{{ t("Shut down Raspberry Pi?") }}</h2>
+      <p id="shutdown-description">{{ t("The photobooth will be unavailable until the Raspberry Pi is powered on again.") }}</p>
+      <form method="dialog" class="dialog-actions">
+        <button class="secondary" value="cancel" autofocus>{{ t("Cancel") }}</button>
+        <button class="danger" value="shutdown">{{ t("Shut down") }}</button>
+      </form>
+    </dialog>
+  </main>
+</body>
+</html>

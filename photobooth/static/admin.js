@@ -1,9 +1,10 @@
 const $ = (selector) => document.querySelector(selector);
 const settingsForm = $("#settings-form");
 const booleanSettings = new Set(["save_on_camera", "gpio_flash_enabled"]);
-const settingsAutosave = setupSettingAutosave(settingsForm, (name, value) =>
-  api("/api/config", { [name]: booleanSettings.has(name) ? value === "true" : value })
-);
+const settingsAutosave = setupSettingAutosave(settingsForm, async (name, value) => {
+  await api("/api/config", { [name]: booleanSettings.has(name) ? value === "true" : value });
+  if (name === "language") window.location.reload();
+});
 let renderedSessions;
 let bootTime = null;
 
@@ -20,7 +21,7 @@ async function api(path, body) {
     cache: "no-store",
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
+  if (!response.ok) throw new Error(data.error || t("Request failed ({status})", { status: response.status }));
   return data;
 }
 
@@ -34,21 +35,21 @@ async function refresh() {
   const settingsVersion = settingsAutosave.version;
   try {
     const state = await api("/api/admin/state");
-    $("#status").textContent = state.status;
-    $("#admin-session").textContent = state.session?.name || "None";
+    $("#status").textContent = boothMessage(state.status);
+    $("#admin-session").textContent = state.session?.name || t("None");
     $("#admin-capture-status").textContent = state.busy
-      ? "In progress"
-      : state.phase === "result" ? "Showing result" : "Idle";
+      ? t("In progress")
+      : state.phase === "result" ? t("Showing result") : t("Idle");
     $("#admin-flash").textContent = state.config?.gpio_flash_enabled === false
-      ? "Off" : state.flash_available ? "Ready" : "Unavailable";
-    $("#admin-uploads").textContent = `${state.queued_uploads} queued`;
+      ? t("Off") : state.flash_available ? t("Ready") : t("Unavailable");
+    $("#admin-uploads").textContent = t("{count} queued", { count: state.queued_uploads.toLocaleString(boothLanguage) });
     const singleMinimum = state.minimum_single_countdown_seconds;
     settingsForm.elements.countdown_seconds.min = singleMinimum;
-    $("#single-countdown-help").textContent = `Minimum: ${singleMinimum} s based on camera timing.`;
+    $("#single-countdown-help").textContent = t("Minimum: {singleMinimum} s based on camera timing.", { singleMinimum });
     const minimum = state.minimum_sequence_countdown_seconds;
     settingsForm.elements.sequence_countdown_seconds.min = minimum;
     $("#sequence-countdown-help").textContent =
-      `Minimum setting: ${minimum} s based on camera timing. The first photo always gets at least 3 s.`;
+      t("Minimum setting: {minimum} s based on camera timing. The first photo always gets at least 3 s.", { minimum });
     if (settingsVersion === settingsAutosave.version) {
       const ratioInput = settingsForm.elements.capture_aspect_ratio;
       if (!ratioInput.options.length) {
@@ -68,16 +69,18 @@ async function refresh() {
     renderFooterLogos(state.footer_logos || [], state.active_footer_logo);
     const overlaySession = state.session;
     $("#overlay-status").textContent = overlaySession
-      ? `${overlaySession.name}: ${overlaySession.overlay ? `overlay configured (${overlaySession.overlay})` : "no overlay configured"}`
-      : "Choose or start a session to configure its overlay.";
+      ? overlaySession.overlay
+        ? t("{session}: overlay configured ({overlay})", { session: overlaySession.name, overlay: overlaySession.overlay })
+        : t("{session}: no overlay configured", { session: overlaySession.name })
+      : t("Choose or start a session to configure its overlay.");
     $("#overlay-file").disabled = !overlaySession || state.busy;
     $("#overlay-form button").disabled = !overlaySession || state.busy;
     $("#remove-overlay").disabled = !overlaySession || !overlaySession.overlay || state.busy;
-    $("#pause-overlay").textContent = overlaySession?.overlay_paused ? "Resume overlay" : "Pause overlay";
+    $("#pause-overlay").textContent = overlaySession?.overlay_paused ? t("Resume overlay") : t("Pause overlay");
     $("#pause-overlay").disabled = !overlaySession || !overlaySession.overlay || state.busy;
     renderHost(state.host_info || {});
     $("#admin-network-status").textContent = state.wifi?.hotspot
-      ? `Hotspot active · ${state.wifi.hotspot.ssid}`
+      ? t("Hotspot active · {ssid}", { ssid: state.wifi.hotspot.ssid })
       : state.wifi?.ssid || "";
     const captureDisabled = !state.session || state.busy;
     $("#capture-one").disabled = captureDisabled;
@@ -85,7 +88,7 @@ async function refresh() {
     $("#stop-session").hidden = !state.session;
     $("#stop-session").disabled = state.busy;
   } catch (error) {
-    $("#status").textContent = error.message;
+    $("#status").textContent = boothMessage(error.message);
   }
 }
 
@@ -93,7 +96,7 @@ function formatBytes(bytes) {
   if (!bytes) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];
   const index = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
-  return `${(bytes / (1024 ** index)).toFixed(index ? 1 : 0)} ${units[index]}`;
+  return `${(bytes / (1024 ** index)).toLocaleString(boothLanguage, { maximumFractionDigits: index ? 1 : 0, minimumFractionDigits: index ? 1 : 0 })} ${units[index]}`;
 }
 
 function renderHost(host) {
@@ -102,10 +105,10 @@ function renderHost(host) {
   const disk = host.disk || {};
   const percent = Math.max(0, Math.min(100, Number(disk.used_percent || 0)));
   $("#disk-chart").style.setProperty("--usage", `${percent}%`);
-  $("#disk-summary").textContent = `${percent}% used · ${formatBytes(disk.used_bytes)} of ${formatBytes(disk.total_bytes)}`;
-  $("#disk-detail").textContent = `${formatBytes(disk.free_bytes)} free · ${disk.path || "data volume"}`;
+  $("#disk-summary").textContent = t("{percent}% used · {used} of {total}", { percent, used: formatBytes(disk.used_bytes), total: formatBytes(disk.total_bytes) });
+  $("#disk-detail").textContent = t("{free} free · {path}", { free: formatBytes(disk.free_bytes), path: disk.path || t("data volume") });
   const online = !!host.internet_connected;
-  $("#admin-internet-status").textContent = online ? "Online" : "Offline";
+  $("#admin-internet-status").textContent = online ? t("Online") : t("Offline");
   $("#admin-internet-indicator").classList.toggle("online", online);
   $("#admin-internet-indicator").classList.toggle("offline", !online);
 }
@@ -122,7 +125,7 @@ function renderUptime() {
   const minutes = Math.floor(elapsed / 60) % 60;
   const seconds = elapsed % 60;
   const clock = [hours, minutes, seconds].map((part) => String(part).padStart(2, "0")).join(":");
-  const value = days ? `${days}d ${clock}` : clock;
+  const value = days ? t("{days}d {clock}", { days, clock }) : clock;
   if (counter.textContent !== value) counter.textContent = value;
 }
 
@@ -132,25 +135,25 @@ function renderSessions(sessions, active, locked) {
   renderedSessions = snapshot;
   const list = $("#sessions");
   list.replaceChildren();
-  if (!sessions.length) { list.textContent = "No saved sessions"; return; }
+  if (!sessions.length) { list.textContent = t("No saved sessions"); return; }
   sessions.forEach((session) => {
     const row = document.createElement("div"); row.className = "session-admin-row";
     const info = document.createElement("div");
     const name = document.createElement("strong"); name.textContent = session.name;
-    const detail = document.createElement("small"); detail.textContent = `${session.created_at ? new Date(session.created_at).toLocaleString() : session.id}${session.id === active?.id ? " · Active" : ""}${session.id === locked?.id ? " · Locked to display" : ""}`;
+    const detail = document.createElement("small"); detail.textContent = `${session.created_at ? new Date(session.created_at).toLocaleString(boothLanguage) : session.id}${session.id === active?.id ? t(" · Active") : ""}${session.id === locked?.id ? t(" · Locked to display") : ""}`;
     info.append(name, detail);
     const actions = document.createElement("div"); actions.className = "session-admin-actions";
-    const activate = document.createElement("button"); activate.type = "button"; activate.className = "secondary"; activate.textContent = "Use";
-    activate.addEventListener("click", async () => { try { await api("/api/session/select", { id: session.id }); say("sessions-panel", `Active session: ${session.name}`); refresh(); } catch (error) { say("sessions-panel", error.message); } });
-    const download = document.createElement("a"); download.href = `/api/admin/session-download/${encodeURIComponent(session.id)}`; download.textContent = "Download ZIP";
-    const hide = document.createElement("button"); hide.type = "button"; hide.className = "secondary"; hide.textContent = session.hidden ? "Show at startup" : "Hide at startup";
-    hide.addEventListener("click", async () => { try { await api("/api/admin/session-hidden", { session_id: session.id, hidden: !session.hidden }); say("sessions-panel", session.hidden ? "Session restored to startup list" : "Session hidden from startup list"); refresh(); } catch (error) { say("sessions-panel", error.message); } });
-    const pin = document.createElement("button"); pin.type = "button"; pin.className = "secondary"; pin.textContent = session.id === locked?.id ? "Unpin display" : "Pin display";
-    pin.addEventListener("click", async () => { try { await api("/api/admin/session-lock", { session_id: session.id === locked?.id ? null : session.id }); say("sessions-panel", session.id === locked?.id ? "Session unpinned; kiosk returned to selection" : `Display pinned to ${session.name}`); refresh(); } catch (error) { say("sessions-panel", error.message); } });
-    const remove = document.createElement("button"); remove.type = "button"; remove.className = "danger"; remove.textContent = "Delete";
+    const activate = document.createElement("button"); activate.type = "button"; activate.className = "secondary"; activate.textContent = t("Use");
+    activate.addEventListener("click", async () => { try { await api("/api/session/select", { id: session.id }); say("sessions-panel", t("Active session: {name}", { name: session.name })); refresh(); } catch (error) { say("sessions-panel", boothMessage(error.message)); } });
+    const download = document.createElement("a"); download.href = `/api/admin/session-download/${encodeURIComponent(session.id)}`; download.textContent = t("Download ZIP");
+    const hide = document.createElement("button"); hide.type = "button"; hide.className = "secondary"; hide.textContent = session.hidden ? t("Show at startup") : t("Hide at startup");
+    hide.addEventListener("click", async () => { try { await api("/api/admin/session-hidden", { session_id: session.id, hidden: !session.hidden }); say("sessions-panel", session.hidden ? t("Session restored to startup list") : t("Session hidden from startup list")); refresh(); } catch (error) { say("sessions-panel", boothMessage(error.message)); } });
+    const pin = document.createElement("button"); pin.type = "button"; pin.className = "secondary"; pin.textContent = session.id === locked?.id ? t("Unpin display") : t("Pin display");
+    pin.addEventListener("click", async () => { try { await api("/api/admin/session-lock", { session_id: session.id === locked?.id ? null : session.id }); say("sessions-panel", session.id === locked?.id ? t("Session unpinned; kiosk returned to selection") : t("Display pinned to {name}", { name: session.name })); refresh(); } catch (error) { say("sessions-panel", boothMessage(error.message)); } });
+    const remove = document.createElement("button"); remove.type = "button"; remove.className = "danger"; remove.textContent = t("Delete");
     remove.addEventListener("click", async () => {
-      if (!confirm(`Delete “${session.name}” and all of its saved captures? This cannot be undone.`)) return;
-      try { await api("/api/admin/session-delete", { session_id: session.id }); say("sessions-panel", `Deleted ${session.name} and its captures`); refresh(); } catch (error) { say("sessions-panel", error.message); }
+      if (!confirm(t("Delete “{name}” and all of its saved captures? This cannot be undone.", { name: session.name }))) return;
+      try { await api("/api/admin/session-delete", { session_id: session.id }); say("sessions-panel", t("Deleted {name} and its captures", { name: session.name })); refresh(); } catch (error) { say("sessions-panel", boothMessage(error.message)); }
     });
     actions.append(activate, download, hide, pin, remove); row.append(info, actions); list.append(row);
   });
@@ -172,19 +175,19 @@ function renderGalleryEvents(events) {
     const name = document.createElement("strong");
     name.textContent = event.name;
     const date = document.createElement("small");
-    date.textContent = new Date(event.created_at).toLocaleString();
+    date.textContent = new Date(event.created_at).toLocaleString(boothLanguage);
     info.append(name, date);
     const button = document.createElement("button");
     button.type = "button";
     button.className = "secondary";
-    button.textContent = "Join";
+    button.textContent = t("Join");
     button.addEventListener("click", async () => {
       try {
         await api("/api/session/join-gallery", { id: event.id });
-        say("sessions-panel", `Active session: ${event.name}`);
+        say("sessions-panel", t("Active session: {name}", { name: event.name }));
         refresh();
       } catch (error) {
-        say("sessions-panel", error.message);
+        say("sessions-panel", boothMessage(error.message));
       }
     });
     row.append(info, button);
@@ -202,7 +205,7 @@ async function updateFooterLogos(path, body, message) {
     await refresh();
     return true;
   } catch (error) {
-    status.textContent = error.message;
+    status.textContent = boothMessage(error.message);
     return false;
   }
 }
@@ -214,7 +217,7 @@ function renderFooterLogos(logos, activeId) {
   const list = $("#footer-logo-list");
   list.replaceChildren();
   if (!logos.length) {
-    list.textContent = "No saved logos";
+    list.textContent = t("No saved logos");
     return;
   }
   for (const { id, name } of logos) {
@@ -227,26 +230,26 @@ function renderFooterLogos(logos, activeId) {
     preview.alt = "";
     const label = document.createElement("strong");
     label.className = "footer-logo-name";
-    label.textContent = active ? `${name} (active)` : name;
+    label.textContent = active ? t("{name} (active)", { name }) : name;
 
     const actions = document.createElement("div");
     actions.className = "session-admin-actions";
     const toggle = document.createElement("button");
     toggle.type = "button";
     toggle.className = "secondary";
-    toggle.textContent = active ? "Deactivate" : "Activate";
-    toggle.setAttribute("aria-label", `${toggle.textContent} ${name}`);
+    toggle.textContent = active ? t("Deactivate") : t("Activate");
+    toggle.setAttribute("aria-label", active ? t("Deactivate {name}", { name }) : t("Activate {name}", { name }));
     toggle.addEventListener("click", () => updateFooterLogos(
-      "/active", { id: active ? null : id }, active ? "Logo deactivated" : "Logo activated"
+      "/active", { id: active ? null : id }, active ? t("Logo deactivated") : t("Logo activated")
     ));
     const remove = document.createElement("button");
     remove.type = "button";
     remove.className = "danger";
-    remove.textContent = "Remove";
-    remove.setAttribute("aria-label", `Remove ${name}`);
+    remove.textContent = t("Remove");
+    remove.setAttribute("aria-label", t("Remove {name}", { name }));
     remove.addEventListener("click", () => {
-      if (confirm(`Remove “${name}” from the footer logo library?`)) {
-        updateFooterLogos("/remove", { id }, "Logo removed");
+      if (confirm(t("Remove “{name}” from the footer logo library?", { name }))) {
+        updateFooterLogos("/remove", { id }, t("Logo removed"));
       }
     });
     actions.append(toggle, remove);
@@ -264,7 +267,7 @@ $("#footer-logo-form").addEventListener("submit", async (event) => {
   form.set("logo", file);
   button.disabled = true;
   try {
-    if (await updateFooterLogos("", form, "Logo uploaded")) $("#footer-logo-file").value = "";
+    if (await updateFooterLogos("", form, t("Logo uploaded"))) $("#footer-logo-file").value = "";
   } finally {
     button.disabled = false;
   }
@@ -273,10 +276,10 @@ $("#footer-logo-form").addEventListener("submit", async (event) => {
 $("#stop-session").addEventListener("click", async () => {
   try {
     await api("/api/admin/session-stop", {});
-    say("sessions-panel", "Active session stopped; kiosk returned to session selection");
+    say("sessions-panel", t("Active session stopped; kiosk returned to session selection"));
     refresh();
   } catch (error) {
-    say("sessions-panel", error.message);
+    say("sessions-panel", boothMessage(error.message));
   }
 });
 
@@ -285,10 +288,10 @@ $("#event-form").addEventListener("submit", async (event) => {
   try {
     await api("/api/admin/event", { name: $("#event-name").value });
     $("#event-name").value = "";
-    say("sessions-panel", "Event started");
+    say("sessions-panel", t("Event started"));
     refresh();
   } catch (error) {
-    say("sessions-panel", error.message);
+    say("sessions-panel", boothMessage(error.message));
   }
 });
 
@@ -301,15 +304,15 @@ $("#settings-pin-form").addEventListener("submit", async (event) => {
   const pins = Object.fromEntries(new FormData(form));
   button.disabled = true;
   status.dataset.state = "pending";
-  status.textContent = "Changing PIN…";
+  status.textContent = t("Changing PIN…");
   try {
     await api("/api/config", pins);
     form.reset();
     status.dataset.state = "saved";
-    status.textContent = "✓ PIN changed";
+    status.textContent = t("✓ PIN changed");
   } catch (error) {
     status.dataset.state = "error";
-    status.textContent = error.message;
+    status.textContent = boothMessage(error.message);
   } finally {
     button.disabled = false;
   }
@@ -317,38 +320,38 @@ $("#settings-pin-form").addEventListener("submit", async (event) => {
 
 async function saveOverlay(remove = false) {
   const state = await api("/api/admin/state");
-  if (!state.session) throw new Error("Choose or start a session first");
+  if (!state.session) throw new Error(t("Choose or start a session first"));
   const form = new FormData();
   if (remove) form.set("remove", "1");
   else {
     const file = $("#overlay-file").files[0];
-    if (!file) throw new Error("Choose a PNG or WebP overlay image");
+    if (!file) throw new Error(t("Choose a PNG or WebP overlay image"));
     form.set("overlay", file);
   }
   const response = await fetch(`/api/admin/session-overlay/${encodeURIComponent(state.session.id)}`, { method: "POST", body: form, cache: "no-store" });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
+  if (!response.ok) throw new Error(data.error || t("Request failed ({status})", { status: response.status }));
   $("#overlay-file").value = "";
-  say("overlay-panel", remove ? "Session overlay removed" : "Session overlay saved");
+  say("overlay-panel", remove ? t("Session overlay removed") : t("Session overlay saved"));
   refresh();
 }
 
 $("#overlay-form").addEventListener("submit", async (event) => {
   event.preventDefault();
-  try { await saveOverlay(); } catch (error) { say("overlay-panel", error.message); }
+  try { await saveOverlay(); } catch (error) { say("overlay-panel", boothMessage(error.message)); }
 });
 $("#remove-overlay").addEventListener("click", async () => {
-  try { await saveOverlay(true); } catch (error) { say("overlay-panel", error.message); }
+  try { await saveOverlay(true); } catch (error) { say("overlay-panel", boothMessage(error.message)); }
 });
 $("#pause-overlay").addEventListener("click", async () => {
   try {
     const state = await api("/api/admin/state");
-    if (!state.session?.overlay) throw new Error("Choose a session with an overlay first");
+    if (!state.session?.overlay) throw new Error(t("Choose a session with an overlay first"));
     const paused = !state.session.overlay_paused;
     await api(`/api/admin/session-overlay/${encodeURIComponent(state.session.id)}/pause`, { paused });
-    say("overlay-panel", paused ? "Overlay paused for future captures" : "Overlay resumed for future captures");
+    say("overlay-panel", paused ? t("Overlay paused for future captures") : t("Overlay resumed for future captures"));
     refresh();
-  } catch (error) { say("overlay-panel", error.message); }
+  } catch (error) { say("overlay-panel", boothMessage(error.message)); }
 });
 
 async function capture(count) {
@@ -356,10 +359,10 @@ async function capture(count) {
   $("#capture-four").disabled = true;
   try {
     await api("/api/admin/capture", { count });
-    say("capture-panel", count === 1 ? "Single photo capture started" : "Four photo capture started");
+    say("capture-panel", count === 1 ? t("Single photo capture started") : t("Four photo capture started"));
     refresh();
   } catch (error) {
-    say("capture-panel", error.message);
+    say("capture-panel", boothMessage(error.message));
     refresh();
   }
 }
@@ -367,12 +370,12 @@ async function capture(count) {
 $("#capture-one").addEventListener("click", () => capture(1));
 $("#capture-four").addEventListener("click", () => capture(4));
 $("#restart").addEventListener("click", async () => {
-  if (!confirm("Restart the photobooth service?")) return;
+  if (!confirm(t("Restart the photobooth service?"))) return;
   try {
     await api("/api/restart", {});
-    say("system-panel", "Photobooth is restarting…");
+    say("system-panel", t("Photobooth is restarting…"));
   } catch (error) {
-    say("system-panel", error.message);
+    say("system-panel", boothMessage(error.message));
   }
 });
 
@@ -387,12 +390,12 @@ shutdownDialog.addEventListener("close", async () => {
   const status = $("#shutdown-status");
   shutdownButton.disabled = true;
   status.hidden = false;
-  status.textContent = "Requesting shutdown…";
+  status.textContent = t("Requesting shutdown…");
   try {
     await api("/api/admin/shutdown", {});
-    status.textContent = "Raspberry Pi is shutting down…";
+    status.textContent = t("Raspberry Pi is shutting down…");
   } catch (error) {
-    status.textContent = error.message;
+    status.textContent = boothMessage(error.message);
     shutdownButton.disabled = false;
   }
 });
@@ -411,19 +414,20 @@ let wifiRequest = false;
 
 function renderWifi(wifi) {
   wifiFields.disabled = !wifi.available || wifi.connecting || wifiRequest;
-  let status = "Wi-Fi is unavailable.";
+  let status = t("Wi-Fi is unavailable.");
   if (wifi.hotspot) {
-    status = `Hotspot active · ${wifi.hotspot.ssid} · ${wifi.hotspot.ip}:8081`;
+    status = t("Hotspot active · {ssid} · {ip}:8081", { ssid: wifi.hotspot.ssid, ip: wifi.hotspot.ip });
   } else if (wifi.ssid) {
-    status = `Connected to ${wifi.ssid} · ${wifi.ip || wifi.hostname}:8081`;
+    status = t("Connected to {ssid} · {address}:8081", { ssid: wifi.ssid, address: wifi.ip || wifi.hostname });
   } else if (wifi.available) {
-    status = "Wi-Fi is disconnected.";
+    status = t("Wi-Fi is disconnected.");
   }
   const current = wifi.connecting
-    ? `Switching networks. Reopen this page at ${wifi.hostname}:8081 after joining the new network.`
+    ? t("Switching networks. Reopen this page at {hostname}:8081 after joining the new network.", { hostname: wifi.hostname })
     : status;
   if ($("#wifi-current").textContent !== current) $("#wifi-current").textContent = current;
-  if ($("#wifi-result").textContent !== wifi.message) $("#wifi-result").textContent = wifi.message;
+  const result = boothMessage(wifi.message);
+  if ($("#wifi-result").textContent !== result) $("#wifi-result").textContent = result;
 }
 
 function updateWifiPassword() {
@@ -436,22 +440,22 @@ function updateWifiPassword() {
 $("#wifi-scan").addEventListener("click", async () => {
   wifiRequest = true;
   wifiFields.disabled = true;
-  wifiMessage.textContent = "Scanning for Wi-Fi networks…";
+  wifiMessage.textContent = t("Scanning for Wi-Fi networks…");
   try {
     const { networks, cached } = await api("/api/admin/wifi/scan", {});
     wifiScanResults = networks;
-    wifiNetworks.replaceChildren(new Option("Enter a network manually", ""));
+    wifiNetworks.replaceChildren(new Option(t("Enter a network manually"), ""));
     networks.forEach((network, index) => {
-      const label = `${network.ssid} · ${network.security || "Open"} · ${network.signal}%`;
+      const label = `${network.ssid} · ${network.security || t("Open")} · ${network.signal}%`;
       const option = new Option(label, index);
       option.disabled = /802\.1X|OWE|WEP/.test(network.security);
       wifiNetworks.add(option);
     });
     wifiMessage.textContent = cached
-      ? "Live scanning is unavailable. Showing any recent results. You can also enter a network name."
-      : networks.length ? "Select a network or enter its name manually." : "No networks found. Enter the name manually or scan again.";
+      ? t("Live scanning is unavailable. Showing any recent results. You can also enter a network name.")
+      : networks.length ? t("Select a network or enter its name manually.") : t("No networks found. Enter the name manually or scan again.");
   } catch (error) {
-    wifiMessage.textContent = error.message;
+    wifiMessage.textContent = boothMessage(error.message);
   } finally {
     wifiRequest = false;
     wifiFields.disabled = false;
@@ -484,9 +488,9 @@ wifiForm.addEventListener("submit", async (event) => {
     await api("/api/admin/wifi/connect", values);
     wifiForm.elements.password.value = "";
     wifiForm.elements.pin.value = "";
-    wifiMessage.textContent = "Switch requested. If the page disconnects, join the new network and reopen the admin page. If the switch fails, reconnect to the previous network.";
+    wifiMessage.textContent = t("Switch requested. If the page disconnects, join the new network and reopen the admin page. If the switch fails, reconnect to the previous network.");
   } catch (error) {
-    wifiMessage.textContent = error.message;
+    wifiMessage.textContent = boothMessage(error.message);
     wifiFields.disabled = false;
   } finally {
     wifiRequest = false;

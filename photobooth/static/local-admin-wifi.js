@@ -30,32 +30,32 @@ async function api(path = "", body) {
     cache: "no-store",
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
+  if (!response.ok) throw new Error(data.error || t("Request failed ({status})", { status: response.status }));
   return data;
 }
 
 function render() {
   const open = security.value === "open";
   fields.disabled = !wifi?.available || Boolean(wifi.connecting) || requestPending;
-  ssidButton.textContent = ssid || "Enter network name";
-  passwordButton.textContent = password ? "Change Wi-Fi password" : "Enter Wi-Fi password";
+  ssidButton.textContent = ssid || t("Enter network name");
+  passwordButton.textContent = password ? t("Change Wi-Fi password") : t("Enter Wi-Fi password");
   $("#wifi-password-field").hidden = open;
   connectButton.disabled = !ssid || (!open && !password);
 
-  let status = "Wi-Fi is unavailable.";
+  let status = t("Wi-Fi is unavailable.");
   if (wifi?.connecting) {
-    status = "Switching networks…";
+    status = t("Switching networks…");
   } else if (wifi?.hotspot) {
-    status = `Hotspot active · ${wifi.hotspot.ssid} · ${wifi.hotspot.ip}`;
+    status = t("Hotspot active · {ssid} · {ip}", { ssid: wifi.hotspot.ssid, ip: wifi.hotspot.ip });
   } else if (wifi?.ssid) {
-    status = `Connected to ${wifi.ssid} · ${wifi.ip || wifi.hostname}`;
+    status = t("Connected to {ssid} · {address}", { ssid: wifi.ssid, address: wifi.ip || wifi.hostname });
   } else if (wifi?.available) {
-    status = "Wi-Fi is disconnected.";
+    status = t("Wi-Fi is disconnected.");
   }
   const statusOutput = $("#wifi-status");
   if (wifi && statusOutput.textContent !== status) statusOutput.textContent = status;
   const resultOutput = $("#wifi-result");
-  const result = wifi?.message || "";
+  const result = boothMessage(wifi?.message);
   if (resultOutput.textContent !== result) resultOutput.textContent = result;
 }
 
@@ -70,7 +70,7 @@ async function refreshStatus() {
   } catch (error) {
     if (version === requestVersion && !requestPending) {
       wifi = null;
-      $("#wifi-status").textContent = error.message;
+      $("#wifi-status").textContent = boothMessage(error.message);
       render();
     }
   } finally {
@@ -86,7 +86,7 @@ async function wifiRequest(action) {
   try {
     await action();
   } catch (error) {
-    message.textContent = error.message;
+    message.textContent = boothMessage(error.message);
   } finally {
     requestPending = false;
     render();
@@ -94,18 +94,18 @@ async function wifiRequest(action) {
 }
 
 $("#wifi-scan").addEventListener("click", () => wifiRequest(async () => {
-  message.textContent = "Scanning for Wi-Fi networks…";
+  message.textContent = t("Scanning for Wi-Fi networks…");
   const { networks: results, cached } = await api("/scan", {});
   scanResults = results;
-  networks.replaceChildren(new Option("Enter a network manually", ""));
+  networks.replaceChildren(new Option(t("Enter a network manually"), ""));
   results.forEach((network, index) => {
-    const option = new Option(`${network.ssid} · ${network.security || "Open"} · ${network.signal}%`, index);
+    const option = new Option(`${network.ssid} · ${network.security || t("Open")} · ${network.signal}%`, index);
     option.disabled = /802\.1X|OWE|WEP/.test(network.security);
     networks.add(option);
   });
   message.textContent = cached
-    ? "Live scanning is unavailable. Showing any recent results."
-    : results.length ? "" : "No networks found. Enter the name manually or scan again.";
+    ? t("Live scanning is unavailable. Showing any recent results.")
+    : results.length ? "" : t("No networks found. Enter the name manually or scan again.");
 }));
 
 networks.addEventListener("change", () => {
@@ -138,7 +138,7 @@ connectButton.addEventListener("click", () => wifiRequest(async () => {
 function openEditor(button) {
   editing = button;
   const secret = button === passwordButton;
-  $("#wifi-editor-title").textContent = secret ? "Wi-Fi password" : "Network name";
+  $("#wifi-editor-title").textContent = secret ? t("Wi-Fi password") : t("Network name");
   input.type = secret ? "password" : "text";
   input.value = secret ? password : ssid;
   editorError.textContent = "";
@@ -169,7 +169,7 @@ editorForm.addEventListener("submit", (event) => {
   event.preventDefault();
   if (editing === ssidButton) {
     if (new TextEncoder().encode(input.value).length > 32) {
-      editorError.textContent = "Enter a network name of 1–32 bytes.";
+      editorError.textContent = t("Enter a network name of 1–32 bytes.");
       input.focus();
       return;
     }
@@ -212,9 +212,9 @@ const keyRows = document.createElement("div");
 keyRows.className = "wifi-key-rows";
 const keyActions = document.createElement("div");
 keyActions.className = "wifi-key-actions";
-const capsKey = keyButton("Caps", () => { caps = !caps; renderKeys(); });
-const symbolsKey = keyButton("Symbols", () => { symbols = !symbols; renderKeys(); });
-keyActions.append(capsKey, symbolsKey, keyButton("Space", () => editText(" ")), keyButton("Backspace", () => editText("")));
+const capsKey = keyButton(t("Caps"), () => { caps = !caps; renderKeys(); });
+const symbolsKey = keyButton(t("Symbols"), () => { symbols = !symbols; renderKeys(); });
+keyActions.append(capsKey, symbolsKey, keyButton(t("Space"), () => editText(" ")), keyButton(t("Backspace"), () => editText("")));
 keyboard.append(keyRows, keyActions);
 
 function renderKeys() {

@@ -38,6 +38,7 @@ from gallery_media import (
     sync_gallery_deletions, sync_gallery_purges, sync_local_purges, upload_capture, write_job,
 )
 from wifi import Wifi
+from localization import DEFAULT_LANGUAGE, LANGUAGES, localization_context, translate
 
 BASE = Path(__file__).resolve().parent
 CONFIG_PATH = BASE / "config.json"
@@ -138,6 +139,9 @@ class PhotoboothService:
         self.config.setdefault("capture_layout", "side-gallery")
         if self.config.get("capture_aspect_ratio") not in CAPTURE_ASPECT_RATIOS:
             self.config["capture_aspect_ratio"] = DEFAULT_CAPTURE_ASPECT_RATIO
+        language = self.config.pop("prompt_language", DEFAULT_LANGUAGE)
+        language = self.config.get("language", language)
+        self.config["language"] = language if isinstance(language, str) and language in LANGUAGES else DEFAULT_LANGUAGE
         self.config.setdefault("event_font", "system")
         self.demo = demo
         self.camera_lock = threading.Lock()
@@ -869,6 +873,7 @@ class PhotoboothService:
                 "photo_wall_version": photo_wall_version,
                 "capture_layout": self.config["capture_layout"],
                 "capture_aspect_ratio": self.config["capture_aspect_ratio"],
+                "language": self.config["language"],
                 "event_font": self.config["event_font"],
                 "photo_wall_columns": photo_wall_columns,
                 "active_footer_logo": self.active_footer_logo,
@@ -943,6 +948,11 @@ class PhotoboothService:
                 if ratio not in CAPTURE_ASPECT_RATIOS:
                     raise ValueError("Choose an available capture aspect ratio")
                 config["capture_aspect_ratio"] = ratio
+            if "language" in values:
+                language = values["language"]
+                if not isinstance(language, str) or language not in LANGUAGES:
+                    raise ValueError("Choose an available interface language")
+                config["language"] = language
             for key, choices in (("capture_layout", CAPTURE_LAYOUTS), ("event_font", EVENT_FONTS)):
                 if key in values:
                     if not isinstance(values[key], str) or values[key] not in choices:
@@ -1893,6 +1903,10 @@ def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
     web.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
     web.secret_key = os.urandom(32)
 
+    @web.context_processor
+    def inject_localization():
+        return localization_context(service.config["language"])
+
     def kiosk_wifi_available():
         return (
             service.wifi.enabled
@@ -1916,7 +1930,7 @@ def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
         local_admin.add("local_admin_purge_photos")
         local_admin.update({"local_admin_wifi_page", "local_admin_wifi_status", "local_admin_wifi_scan", "local_admin_wifi_connect"})
         regular_admin.add("admin_layout")
-        local_admin.update({"local_admin_bluetooth_remote", "local_admin_layout", "local_admin_capture_ratio"})
+        local_admin.update({"local_admin_bluetooth_remote", "local_admin_layout", "local_admin_capture_ratio", "local_admin_language"})
         if request.endpoint in regular_admin and int(request.environ.get("SERVER_PORT", 0)) != admin_port:
             return jsonify({"error": f"Open the admin interface on port {admin_port}"}), 404
         if request.endpoint in local_admin and not session.get("admin_unlocked"):
@@ -1940,12 +1954,12 @@ def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
     @web.get("/")
     def index():
         if int(request.environ.get("SERVER_PORT", 0)) == admin_port:
-            return send_from_directory(BASE / "static", "admin.html")
-        return send_from_directory(BASE / "static", "index.html")
+            return render_template("admin.html")
+        return render_template("kiosk.html")
 
     @web.get("/admin")
     def admin():
-        return send_from_directory(BASE / "static", "admin.html")
+        return render_template("admin.html")
 
     @web.get("/local-admin")
     def local_admin_page():
@@ -1961,6 +1975,15 @@ def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
             return jsonify({"error": "Choose an available capture aspect ratio"}), 400
         try:
             return jsonify(service.update_config({"capture_aspect_ratio": payload["capture_aspect_ratio"]}))
+        except (ValueError, RuntimeError) as exc:
+            return jsonify({"error": str(exc)}), 400
+
+    @web.post("/api/local-admin/language")
+    def local_admin_language():
+        payload = request.get_json(silent=True)
+        language = payload.get("language") if isinstance(payload, dict) else None
+        try:
+            return jsonify(service.update_config({"language": language}))
         except (ValueError, RuntimeError) as exc:
             return jsonify({"error": str(exc)}), 400
 
@@ -1985,7 +2008,9 @@ def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
                 return jsonify({"error": "Expected a settings object."}), 400
             if "layout_token" not in session or payload.get("token") != session["layout_token"]:
                 error = "Reopen the layout picker and try again."
-                return (jsonify({"error": error}) if request.is_json else error), 403
+                if request.is_json:
+                    return jsonify({"error": error}), 403
+                return translate(service.config["language"], error), 403
             keys = ("capture_layout", "event_font")
             values = {key: payload.get(key) for key in keys if not request.is_json or key in payload}
             try:
@@ -2004,7 +2029,7 @@ def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
         return render_template(
             "capture-layout.html", local=request.endpoint == "local_admin_layout",
             layouts=CAPTURE_LAYOUTS, fonts=EVENT_FONTS, config=service.config,
-            event_name=(service.session or {}).get("name") or "Winter Social",
+            event_name=(service.session or {}).get("name"),
             error=error, saved=request.args.get("saved") == "1",
         ), 400 if error else 200
 
@@ -2042,6 +2067,7 @@ def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
         result["config"]["save_on_camera"] = service.config.get("save_on_camera") is True
         result["config"]["gpio_flash_enabled"] = service.config.get("gpio_flash_enabled", True)
         result["config"]["capture_aspect_ratio"] = result["capture_aspect_ratio"]
+        result["config"]["language"] = result["language"]
         result["capture_aspect_ratios"] = CAPTURE_ASPECT_RATIOS
         result["config"]["accent_color"] = configured_accent()
         return jsonify(result)
@@ -2381,6 +2407,7 @@ def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
         public["kiosk_wifi_available"] = kiosk_wifi_available()
         public["gallery_logo"] = state["gallery_logo"]
         public["capture_aspect_ratio"] = state["capture_aspect_ratio"]
+        public["language"] = state["language"]
         public["server_instance_id"] = SERVER_INSTANCE_ID
         public["selfie_button_configured"] = state["selfie_button_configured"]
         public["admin_pin_length"] = len(str(service.config.get("admin_pin", "1234")))

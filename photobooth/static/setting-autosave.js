@@ -23,7 +23,7 @@ function setupSettingAutosave(form, write) {
     const retry = document.createElement("button");
     retry.type = "button";
     retry.className = "secondary";
-    retry.textContent = "Retry";
+    retry.textContent = t("Retry");
     retry.hidden = true;
     feedback.append(status, retry);
     fields.set(name, { status, retry, revision: 0, queued: -1, draft: false });
@@ -46,13 +46,13 @@ function setupSettingAutosave(form, write) {
       return;
     }
     if (!input.validity.valid) {
-      report(field, input.validationMessage, "error");
+      report(field, input.validity.valueMissing ? t("Enter a value for this setting.") : t("Enter a valid value for this setting."), "error");
       return;
     }
 
     const value = input.value;
     field.queued = revision;
-    report(field, "Saving…", "pending");
+    report(field, t("Saving…"), "pending");
     pending += 1;
     queue = queue.then(async () => {
       try {
@@ -61,11 +61,11 @@ function setupSettingAutosave(form, write) {
         if (field.revision !== revision) return;
         if (credential) input.value = "";
         field.draft = false;
-        report(field, "✓ Saved", "saved");
+        report(field, t("✓ Saved"), "saved");
       } catch (error) {
         if (field.revision !== revision) return;
         field.queued = -1;
-        report(field, error.message, "error", input);
+        report(field, boothMessage(error.message), "error", input);
       } finally {
         pending -= 1;
       }

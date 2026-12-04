@@ -1,10 +1,11 @@
 <!doctype html>
-<html lang="en"{% if local %} class="hide-scrollbars"{% endif %}>
+<html lang="{{ language }}"{% if local %} class="hide-scrollbars"{% endif %}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#10191a">
-  <title>{{ "Photobooth Local Admin" if local else "Remove Captures · Photobooth Admin" }}</title>
+  <title>{{ t("Photobooth Local Admin") if local else t("Remove Captures · Photobooth Admin") }}</title>
+  {% include '_localization.html' %}
   <link rel="stylesheet" href="/static/appearance.css">
   <link rel="stylesheet" href="/static/local-admin.css">
   {% if local %}
@@ -17,26 +18,26 @@
     <header class="topbar">
       <div>
         {% if local %}
-        <span class="eyebrow">LOCAL CONTROLS</span>
-        <h1>Photobooth admin</h1>
-        <p>Manage saved photos and Raspberry Pi access.</p>
+        <span class="eyebrow">{{ t("LOCAL CONTROLS") }}</span>
+        <h1>{{ t("Photobooth admin") }}</h1>
+        <p>{{ t("Manage saved photos and Raspberry Pi access.") }}</p>
         {% else %}
-        <h1>Remove captures</h1>
+        <h1>{{ t("Remove captures") }}</h1>
         {% endif %}
       </div>
       <div class="top-actions">
         {% if local %}
-        <a id="kiosk-link" class="button secondary" href="/">Back to kiosk</a>
-        <a class="button secondary" href="/local-admin/layout">Capture layout</a>
-        <button id="open-settings" class="secondary" type="button" aria-haspopup="dialog" aria-controls="settings-panel">Persistent settings</button>
-        <a class="button secondary" href="{{ url_for('local_admin_wifi_page') }}">Wi-Fi setup</a>
-        <button class="button secondary" type="button" aria-haspopup="dialog" aria-controls="selfie-panel" data-open-bluetooth-remote>Bluetooth remote</button>
-        <button id="change-pin" class="button secondary" type="button">Change admin PIN</button>
-        <button id="exit-kiosk" class="button secondary" type="button" aria-haspopup="dialog">Exit to desktop</button>
-        <button id="reboot" class="button danger" type="button" aria-haspopup="dialog">Restart Raspberry Pi</button>
-        <button id="shutdown" class="button danger" type="button" aria-haspopup="dialog">Shut down Raspberry Pi</button>
+        <a id="kiosk-link" class="button secondary" href="/">{{ t("Back to kiosk") }}</a>
+        <a class="button secondary" href="/local-admin/layout">{{ t("Capture layout") }}</a>
+        <button id="open-settings" class="secondary" type="button" aria-haspopup="dialog" aria-controls="settings-panel">{{ t("Persistent settings") }}</button>
+        <a class="button secondary" href="{{ url_for('local_admin_wifi_page') }}">{{ t("Wi-Fi setup") }}</a>
+        <button class="button secondary" type="button" aria-haspopup="dialog" aria-controls="selfie-panel" data-open-bluetooth-remote>{{ t("Bluetooth remote") }}</button>
+        <button id="change-pin" class="button secondary" type="button">{{ t("Change admin PIN") }}</button>
+        <button id="exit-kiosk" class="button secondary" type="button" aria-haspopup="dialog">{{ t("Exit to desktop") }}</button>
+        <button id="reboot" class="button danger" type="button" aria-haspopup="dialog">{{ t("Restart Raspberry Pi") }}</button>
+        <button id="shutdown" class="button danger" type="button" aria-haspopup="dialog">{{ t("Shut down Raspberry Pi") }}</button>
         {% else %}
-        <a class="button secondary" href="{{ url_for('admin') }}">Back to admin</a>
+        <a class="button secondary" href="{{ url_for('admin') }}">{{ t("Back to admin") }}</a>
         {% endif %}
       </div>
     </header>
@@ -44,46 +45,53 @@
     <section class="card">
       <div class="photo-heading">
         <div>
-          <h2>Saved photos</h2>
-          <p class="muted">Move photos to Deleted to hide them. They remain in the session ZIP until permanently deleted.</p>
+          <h2>{{ t("Saved photos") }}</h2>
+          <p class="muted">{{ t("Move photos to Deleted to hide them. They remain in the session ZIP until permanently deleted.") }}</p>
         </div>
         <div class="photo-actions">
-          <select id="session-filter" aria-label="Filter by session"><option value="">All sessions</option></select>
-          <select id="capture-view" aria-label="Capture view">
-            <option value="active">Saved photos</option>
-            <option value="deleted">Deleted</option>
+          <select id="session-filter" aria-label="{{ t("Filter by session") }}"><option value="">{{ t("All sessions") }}</option></select>
+          <select id="capture-view" aria-label="{{ t("Capture view") }}">
+            <option value="active">{{ t("Saved photos") }}</option>
+            <option value="deleted">{{ t("Deleted") }}</option>
           </select>
-          <button id="refresh" class="secondary" type="button">Refresh</button>
-          <button id="toggle-photo-selection" class="secondary" type="button" disabled>Select all</button>
-          <button id="delete-selected" class="danger" type="button" disabled>Move selected to Deleted</button>
-          <button id="purge-selected" class="danger" type="button" disabled hidden>Delete permanently…</button>
+          <button id="refresh" class="secondary" type="button">{{ t("Refresh") }}</button>
+          <button id="toggle-photo-selection" class="secondary" type="button" disabled>{{ t("Select all") }}</button>
+          <button id="delete-selected" class="danger" type="button" disabled>{{ t("Move selected to Deleted") }}</button>
+          <button id="purge-selected" class="danger" type="button" disabled hidden>{{ t("Delete permanently…") }}</button>
         </div>
       </div>
-      <p id="photo-summary" class="muted" role="status">Loading photos…</p>
+      <p id="photo-summary" class="muted" role="status">{{ t("Loading photos…") }}</p>
       <div id="photo-grid" class="photo-grid"></div>
     </section>
 
     <div id="message" role="status" aria-live="polite"></div>
   </main>
   <dialog id="purge-confirmation" class="card system-confirmation" aria-labelledby="purge-confirmation-title">
-    <h2 id="purge-confirmation-title">Permanently delete the selected captures?</h2>
-    <p>This removes the originals, overlays and sequence shots. The Gallery removes its copies when the booth connects. This cannot be undone.</p>
+    <h2 id="purge-confirmation-title">{{ t("Permanently delete the selected captures?") }}</h2>
+    <p>{{ t("This removes the originals, overlays and sequence shots. The Gallery removes its copies when the booth connects. This cannot be undone.") }}</p>
     <form method="dialog">
-      <button class="secondary" value="cancel" autofocus>Cancel</button>
+      <button class="secondary" value="cancel" autofocus>{{ t("Cancel") }}</button>
       {% if not local %}
-      <label>Booth admin PIN <input name="pin" type="password" inputmode="numeric" autocomplete="off"></label>
+      <label>{{ t("Booth admin PIN") }} <input name="pin" type="password" inputmode="numeric" autocomplete="off"></label>
       {% endif %}
-      <button class="danger" id="confirm-purge" value="confirm">Delete permanently</button>
+      <button class="danger" id="confirm-purge" value="confirm">{{ t("Delete permanently") }}</button>
     </form>
   </dialog>
   {% if local %}
   <dialog id="settings-panel" class="card system-confirmation" aria-labelledby="settings-panel-heading">
     <header class="topbar">
-      <h2 id="settings-panel-heading">Persistent settings</h2>
-      <form method="dialog"><button class="secondary" autofocus>Close</button></form>
+      <h2 id="settings-panel-heading">{{ t("Persistent settings") }}</h2>
+      <form method="dialog"><button class="secondary" autofocus>{{ t("Close") }}</button></form>
     </header>
     <form id="capture-settings-form">
-      <label>Capture aspect ratio
+      <label>{{ t("Interface language") }}
+        <select name="language">
+          {% for code, name in languages.items() %}
+          <option value="{{ code }}"{% if code == language %} selected{% endif %}>{{ t(name) }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>{{ t("Capture aspect ratio") }}
         <select name="capture_aspect_ratio" required>
           {% for ratio in capture_aspect_ratios %}
           <option value="{{ ratio }}"{% if ratio == capture_aspect_ratio %} selected{% endif %}>{{ ratio }}</option>
@@ -96,38 +104,38 @@
     <h2 id="system-confirmation-title"></h2>
     <p id="system-confirmation-description"></p>
     <form method="dialog">
-      <button class="secondary" value="cancel" autofocus>Cancel</button>
+      <button class="secondary" value="cancel" autofocus>{{ t("Cancel") }}</button>
       <button id="confirm-system-action" value="confirm"></button>
     </form>
   </dialog>
   <dialog id="selfie-panel" class="card bluetooth-remote-dialog" aria-labelledby="selfie-panel-heading" data-bluetooth-api="{{ url_for('local_admin_bluetooth_remote') }}">
     <header class="topbar">
-      <h2 id="selfie-panel-heading">Bluetooth remote</h2>
-      <form method="dialog"><button class="secondary" autofocus>Close</button></form>
+      <h2 id="selfie-panel-heading">{{ t("Bluetooth remote") }}</h2>
+      <form method="dialog"><button class="secondary" autofocus>{{ t("Close") }}</button></form>
     </header>
-    <p class="muted">Put your capture remote in pairing mode, scan, then select it by name or address.</p>
+    <p class="muted">{{ t("Put your capture remote in pairing mode, scan, then select it by name or address.") }}</p>
     <form id="selfie-form" class="bluetooth-remote-controls">
-      <button id="selfie-scan" class="secondary" type="button">Scan for remotes</button>
-      <label for="selfie-device">Bluetooth device</label>
+      <button id="selfie-scan" class="secondary" type="button">{{ t("Scan for remotes") }}</button>
+      <label for="selfie-device">{{ t("Bluetooth device") }}</label>
       <select id="selfie-device" required disabled></select>
-      <button id="selfie-pair" disabled>Pair or reconnect</button>
-      <button id="selfie-forget" class="secondary" type="button" disabled>Forget remote</button>
+      <button id="selfie-pair" disabled>{{ t("Pair or reconnect") }}</button>
+      <button id="selfie-forget" class="secondary" type="button" disabled>{{ t("Forget remote") }}</button>
     </form>
     <form id="selfie-hold-form" class="bluetooth-remote-controls">
-      <label for="selfie-hold-time">Long press time (seconds)</label>
+      <label for="selfie-hold-time">{{ t("Long press time (seconds)") }}</label>
       <input id="selfie-hold-time" type="number" min="0.3" max="5" step="any" aria-describedby="selfie-hold-help" required disabled>
-      <button id="selfie-hold-save" type="submit" disabled>Save long press time</button>
+      <button id="selfie-hold-save" type="submit" disabled>{{ t("Save long press time") }}</button>
     </form>
-    <p id="selfie-hold-help" class="muted">Tap for one photo. Hold for at least this long, then release for a four-photo sequence.</p>
+    <p id="selfie-hold-help" class="muted">{{ t("Tap for one photo. Hold for at least this long, then release for a four-photo sequence.") }}</p>
     <p id="selfie-connection" class="muted" role="status"></p>
     <div id="selfie-message" class="muted" role="status"></div>
   </dialog>
   <dialog id="change-pin-dialog" class="admin-pin-card" aria-labelledby="change-pin-title">
     <form>
-      <h1 id="change-pin-title">Enter new PIN</h1>
-      <p>Choose a four-digit admin PIN.</p>
+      <h1 id="change-pin-title">{{ t("Enter new PIN") }}</h1>
+      <p>{{ t("Choose a four-digit admin PIN.") }}</p>
       <input id="new-pin" type="password" inputmode="numeric" autocomplete="new-password" aria-labelledby="change-pin-title">
-      <div class="admin-pin-pad" aria-label="PIN keypad">
+      <div class="admin-pin-pad" aria-label="{{ t("PIN keypad") }}">
         <button type="button" data-digit="1">1</button>
         <button type="button" data-digit="2">2</button>
         <button type="button" data-digit="3">3</button>
@@ -138,10 +146,10 @@
         <button type="button" data-digit="8">8</button>
         <button type="button" data-digit="9">9</button>
         <button type="button" data-digit="0">0</button>
-        <button type="button" data-backspace aria-label="Backspace">⌫</button>
+        <button type="button" data-backspace aria-label="{{ t("Backspace") }}">⌫</button>
       </div>
       <div class="admin-pin-error" role="status"></div>
-      <div class="admin-pin-actions"><button id="cancel-pin-change" type="button">Cancel</button></div>
+      <div class="admin-pin-actions"><button id="cancel-pin-change" type="button">{{ t("Cancel") }}</button></div>
     </form>
   </dialog>
   <script src="/static/pin-keypad.js" defer></script>

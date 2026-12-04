@@ -73,15 +73,21 @@ async function api(path, body) {
     cache: "no-store",
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
+  if (!response.ok) throw new Error(data.error || t("Request failed ({status})", { status: response.status }));
   return data;
 }
 
 function render(current) {
+  if (current.language && current.language !== boothLanguage) {
+    window.location.reload();
+    return;
+  }
   state = current;
   const cameraFailed = !current.demo && !current.camera_available;
   $("#camera-error").classList.toggle("hidden", !cameraFailed);
-  $("#camera-error-detail").textContent = current.camera_error || "The camera is not responding.";
+  const cameraDetail = $("#camera-error-detail");
+  const cameraMessage = boothMessage(current.camera_error || "The camera is not responding.");
+  if (cameraDetail.textContent !== cameraMessage) cameraDetail.textContent = cameraMessage;
   $("#event").textContent = current.session?.name || "";
   const logo = $("#footer-logo");
   const logoUrl = current.gallery_logo
@@ -94,15 +100,15 @@ function render(current) {
   }
   logo.classList.toggle("hidden", !logoUrl);
   $("#event-footer").classList.toggle("hidden", !current.session);
-  $("#capture-count").textContent = Number(current.capture_count || 0).toLocaleString();
+  $("#capture-count").textContent = Number(current.capture_count || 0).toLocaleString(boothLanguage);
   const queuedUploads = Number(current.queued_uploads || 0);
   const galleryUploadConfigured = !!current.gallery_upload_configured;
   $("#upload-indicator").classList.toggle("pending", queuedUploads > 0);
-  const uploadOffLabel = current.capture_layout === "event-sidebar" ? "UPLOAD" : "GALLERY UPLOAD OFF";
+  const uploadOffLabel = current.capture_layout === "event-sidebar" ? t("UPLOAD") : t("GALLERY UPLOAD OFF");
   $("#upload-status").textContent = !galleryUploadConfigured
     ? uploadOffLabel
-    : queuedUploads > 0 ? "GALLERY UPLOADS PENDING" : "GALLERY UP TO DATE";
-  $("#upload-count").textContent = queuedUploads > 0 ? `${queuedUploads} queued` : "";
+    : queuedUploads > 0 ? t("GALLERY UPLOADS PENDING") : t("GALLERY UP TO DATE");
+  $("#upload-count").textContent = queuedUploads > 0 ? t("{count} queued", { count: queuedUploads.toLocaleString(boothLanguage) }) : "";
   const selfieStatus = current.selfie_button_status;
   const showSelfieWakePrompt = current.session && current.phase === "idle" &&
     !cameraFailed && current.selfie_button_configured && selfieStatus !== "connected";
@@ -110,20 +116,20 @@ function render(current) {
   $("#selfie-stat").classList.toggle("hidden", !selfieStatus);
   $("#selfie-stat").toggleAttribute("data-connected", selfieStatus === "connected");
   $("#selfie-divider").classList.toggle("hidden", !selfieStatus);
-  const selfieLabel = selfieStatus ? selfieStatus.toUpperCase() : "";
+  const selfieLabel = selfieStatus === "connected" ? t("CONNECTED") : selfieStatus === "disconnected" ? t("DISCONNECTED") : "";
   if ($("#selfie-status").textContent !== selfieLabel) $("#selfie-status").textContent = selfieLabel;
   const online = !!current.host_info?.internet_connected;
   const hotspot = current.host_info?.hotspot;
   const wifiSetupAvailable = canOpenWifiSetup();
   $("#picker-hotspot").classList.toggle("hidden", !hotspot || wifiSetupAvailable);
-  $("#picker-hotspot").textContent = hotspot ? `Hotspot active · ${hotspot.ssid} · ${hotspot.ip}:8081` : "";
+  $("#picker-hotspot").textContent = hotspot ? t("Hotspot active · {ssid} · {ip}:8081", { ssid: hotspot.ssid, ip: hotspot.ip }) : "";
   $("#picker-wifi-setup").classList.toggle("hidden", !wifiSetupAvailable);
-  $("#internet-status").textContent = hotspot ? "HOTSPOT ACTIVE" : online ? "ONLINE" : "OFFLINE";
-  const networkLabel = current.capture_layout === "event-sidebar" ? "" : "INTERNET";
-  $("#network-detail").textContent = wifiSetupAvailable ? "WI-FI SETUP" : hotspot ? hotspot.ssid : networkLabel;
+  $("#internet-status").textContent = hotspot ? t("HOTSPOT ACTIVE") : online ? t("ONLINE") : t("OFFLINE");
+  const networkLabel = current.capture_layout === "event-sidebar" ? "" : t("INTERNET");
+  $("#network-detail").textContent = wifiSetupAvailable ? t("WI-FI SETUP") : hotspot ? hotspot.ssid : networkLabel;
   $("#admin-access").setAttribute("aria-label", wifiSetupAvailable
-    ? "Open Wi-Fi setup, or hold to open the local admin panel"
-    : "Hold to open the local admin panel");
+    ? t("Open Wi-Fi setup, or hold to open the local admin panel")
+    : t("Hold to open the local admin panel"));
   $("#internet-indicator").classList.toggle("offline", !hotspot && !online);
 
   if (gallerySession !== current.session?.id) {
@@ -149,7 +155,7 @@ function render(current) {
   $("#photo-position").classList.toggle("hidden",
     finishingSequence || current.phase === "result" || current.photo_total < 2 || current.photo_number < 1);
   $("#photo-position").textContent = current.photo_total > 1 && current.photo_number > 0
-    ? `PHOTO ${current.photo_number} / ${current.photo_total}`
+    ? t("PHOTO {photo_number} / {photo_total}", { photo_number: current.photo_number, photo_total: current.photo_total })
     : "";
   const showingCapture = current.phase === "capturing";
   const preparing = capturing && current.prepare_elapsed != null;
@@ -165,11 +171,11 @@ function render(current) {
   $("#countdown").textContent = capturing ? current.countdown : "";
   detail.classList.toggle("hidden", !showProgress && !showingCapture);
   detail.classList.toggle("sequence-finish", finishingSequence);
-  detail.textContent = downloading ? "Downloading four photos…"
-    : preparingCollage ? "Preparing collage…"
-    : current.photo_total === 4 ? "Taking photo…"
-    : "Preparing your photo…";
-  $("#error").textContent = current.status.startsWith("Capture failed") ? current.status : "";
+  detail.textContent = downloading ? t("Downloading four photos…")
+    : preparingCollage ? t("Preparing collage…")
+    : current.photo_total === 4 ? t("Taking photo…")
+    : t("Preparing your photo…");
+  $("#error").textContent = current.status.startsWith("Capture failed") ? boothMessage(current.status) : "";
   if (!current.session && !current.locked_session) {
     showSessionPicker(current.sessions || [], current.gallery_events || [], current.gallery_events_loading);
   }
@@ -193,7 +199,7 @@ function showSessionPicker(sessions, galleryEvents, galleryLoading) {
     const empty = document.createElement("p");
     empty.className = "session-empty";
     empty.setAttribute("role", "status");
-    empty.textContent = galleryLoading ? "Checking the Gallery for events…" : "No saved sessions or shared events yet.";
+    empty.textContent = galleryLoading ? t("Checking the Gallery for events…") : t("No saved sessions or shared events yet.");
     list.append(empty);
     return;
   }
@@ -207,14 +213,14 @@ function showSessionPicker(sessions, galleryEvents, galleryLoading) {
     button.className = "session-choice";
     button.innerHTML = `<strong></strong><span></span>`;
     button.querySelector("strong").textContent = session.name;
-    const date = session.created_at ? new Date(session.created_at).toLocaleString() : "";
-    button.querySelector("span").textContent = [shared ? "Join Gallery event" : "Saved session", date].filter(Boolean).join(" · ");
+    const date = session.created_at ? new Date(session.created_at).toLocaleString(boothLanguage) : "";
+    button.querySelector("span").textContent = [shared ? t("Join Gallery event") : t("Saved session"), date].filter(Boolean).join(" · ");
     button.addEventListener("click", async () => {
       try {
         await api(shared ? "/api/session/join-gallery" : "/api/session/select", { id: session.id });
         closeSessionPicker();
         await refresh();
-      } catch (error) { $("#picker-error").textContent = error.message; }
+      } catch (error) { $("#picker-error").textContent = boothMessage(error.message); }
     });
     list.append(button);
   });
@@ -251,10 +257,10 @@ function renderKeyboard() {
   });
   const row = document.createElement("div"); row.className = "keyboard-row";
   const caps = document.createElement("button");
-  caps.type = "button"; caps.className = `key-button wide${capsLock ? " selected" : ""}`; caps.textContent = "⇧ Caps"; caps.setAttribute("aria-pressed", String(capsLock));
+  caps.type = "button"; caps.className = `key-button wide${capsLock ? " selected" : ""}`; caps.textContent = t("⇧ Caps"); caps.setAttribute("aria-pressed", String(capsLock));
   caps.addEventListener("click", () => { capsLock = !capsLock; renderKeyboard(); });
   row.append(caps);
-  [["⌫", "wide", () => { const input = $("#session-input"); input.value = input.value.slice(0, -1); syncPickerName(); }], ["Space", "space", () => insertPickerText(" ")], ["Clear", "wide", () => { $("#session-input").value = ""; syncPickerName(); }]].forEach(([label, size, action]) => {
+  [["⌫", "wide", () => { const input = $("#session-input"); input.value = input.value.slice(0, -1); syncPickerName(); }], [t("Space"), "space", () => insertPickerText(" ")], [t("Clear"), "wide", () => { $("#session-input").value = ""; syncPickerName(); }]].forEach(([label, size, action]) => {
     const key = document.createElement("button"); key.type = "button"; key.className = `key-button ${size}`; key.textContent = label;
     key.addEventListener("click", () => { action(); syncPickerName(); }); row.append(key);
   }); keyboard.append(row);
@@ -275,7 +281,7 @@ async function createSession() {
   try {
     await api("/api/session", { name: $("#session-input").value });
     closeSessionPicker(); await refresh();
-  } catch (error) { $("#picker-error").textContent = error.message; }
+  } catch (error) { $("#picker-error").textContent = boothMessage(error.message); }
 }
 
 function setConnectionStatus(isConnected) {
@@ -356,7 +362,7 @@ function renderPhotoWall() {
       frame.style.setProperty("--contact-sheet-row", Math.ceil(position / 2));
       frame.style.setProperty("--contact-sheet-column", position % 2 ? 2 : 3);
     }
-    image.alt = lead ? "Latest capture" : `Previous capture ${position}`;
+    image.alt = lead ? t("Latest capture") : t("Previous capture {position}", { position });
   });
   for (const frame of existing.values()) frame.remove();
   if (capturing && oldLead?.isConnected && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -384,7 +390,7 @@ async function updatePhotoWall() {
       renderPhotoWall();
     }
   } catch (error) {
-    $("#error").textContent = error.message;
+    $("#error").textContent = boothMessage(error.message);
   } finally {
     photoWallRequest = false;
   }
@@ -405,7 +411,7 @@ async function refresh() {
     updatePhotoWall();
   } catch (error) {
     setConnectionStatus(false);
-    $("#error").textContent = error.message;
+    $("#error").textContent = boothMessage(error.message);
   } finally {
     refreshPending = false;
   }
@@ -418,7 +424,7 @@ async function capture(count) {
     await refresh();
   } catch (error) {
     if (error instanceof TypeError) setConnectionStatus(false);
-    $("#error").textContent = error.message;
+    $("#error").textContent = boothMessage(error.message);
   }
 }
 
@@ -470,7 +476,7 @@ const adminPinKeypad = setupPinKeypad($("#admin-pin-form"), async (pin) => {
     openAdminPanel();
   } catch (error) {
     adminPinKeypad.reset(state?.admin_pin_length ?? 4);
-    if (error.message === "Invalid PIN") throw new Error("Incorrect PIN. Try again.");
+    if (error.message === "Invalid PIN") throw new Error(t("Incorrect PIN. Try again."));
     throw error;
   }
 });
