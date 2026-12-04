@@ -173,6 +173,11 @@
           <button id="selfie-pair" disabled>Pair or reconnect</button>
           <button id="selfie-forget" class="secondary" type="button" disabled>Forget remote</button>
         </form>
+        <form id="selfie-hold-form">
+          <label>Long press time (seconds)<input id="selfie-hold-time" type="number" min="0.3" max="5" step="any" aria-describedby="selfie-hold-help" required disabled></label>
+          <button id="selfie-hold-save" type="submit" disabled>Save long press time</button>
+        </form>
+        <p id="selfie-hold-help" class="muted">Tap for one photo. Hold for at least this long, then release for a four-photo sequence.</p>
         <p id="selfie-connection" class="muted" role="status"></p>
         <div id="selfie-message" class="muted" role="status"></div>
       </div>

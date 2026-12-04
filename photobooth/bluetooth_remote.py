@@ -20,11 +20,12 @@ RECONNECT_INTERVAL = 5
 
 
 class BluetoothRemote:
-    def __init__(self, marker, stop_event, on_connection, on_press, enabled):
+    def __init__(self, marker, stop_event, on_connection, on_press, long_press_time, enabled):
         self.marker = marker
         self.stop_event = stop_event
         self.on_connection = on_connection
         self.on_press = on_press
+        self.long_press_time = long_press_time
         self.bluetoothctl = shutil.which("bluetoothctl") if enabled and evdev else None
         self.setup_lock = threading.Lock()
         self.scan_process = None
@@ -145,14 +146,15 @@ class BluetoothRemote:
                 self.setup_lock.release()
 
     def monitor(self):
-        keyboard_keys = {evdev.ecodes.KEY_A, evdev.ecodes.KEY_B}
         captures = {
             evdev.ecodes.KEY_A: 1,
             evdev.ecodes.KEY_B: 4,
-            evdev.ecodes.KEY_VOLUMEUP: 1,
-            evdev.ecodes.KEY_VOLUMEDOWN: 1,
         }
+        keyboard_keys = captures.keys()
+        volume_keys = {evdev.ecodes.KEY_VOLUMEUP, evdev.ecodes.KEY_VOLUMEDOWN}
+        supported_keys = keyboard_keys | volume_keys
         devices = {}
+        volume_presses = {}
         address = ""
         connected = False
         next_search = 0.0
@@ -165,6 +167,7 @@ class BluetoothRemote:
                     for device in devices.values():
                         device.close()
                     devices.clear()
+                    volume_presses.clear()
                     address = selected_address
                     next_search = 0.0
                     last_press = float("-inf")
@@ -182,13 +185,13 @@ class BluetoothRemote:
                             if device.info.bustype != BLUETOOTH_BUS:
                                 continue
                             keys = set(device.capabilities().get(evdev.ecodes.EV_KEY, []))
-                            if captures.keys().isdisjoint(keys):
+                            if supported_keys.isdisjoint(keys):
                                 continue
-                            if (address and (device.uniq or "").upper() == address
-                                    and keyboard_keys.intersection(keys)):
+                            if address and (device.uniq or "").upper() == address and keyboard_keys & keys:
                                 # Only take exclusive access to the keyboard selected in Admin.
                                 device.grab()
                             devices[path] = device
+                            volume_presses[path] = {}
                         except OSError:
                             pass
                         finally:
@@ -198,16 +201,30 @@ class BluetoothRemote:
                 for path, device in list(devices.items()):
                     try:
                         for event in device.read():
-                            # Linux reports releases as 0 and auto-repeat as 2.
-                            if (event.type == evdev.ecodes.EV_KEY and event.code in captures
-                                    and event.value == 1 and now - last_press >= 0.3):
+                            if event.type != evdev.ecodes.EV_KEY:
+                                continue
+                            count = None
+                            if event.code in volume_keys:
+                                held = volume_presses[path]
+                                if event.value == 1 and event.code not in held:
+                                    held[event.code] = (event.timestamp(), self.long_press_time())
+                                # Decide on release so each gesture starts at most one capture.
+                                elif event.value == 0:
+                                    press = held.pop(event.code, None)
+                                    if press is not None:
+                                        started, threshold = press
+                                        count = 4 if event.timestamp() - started >= threshold else 1
+                            elif event.value == 1:
+                                count = captures.get(event.code)
+                            if count is not None and now - last_press >= 0.3:
                                 last_press = now
-                                self.on_press(captures[event.code])
+                                self.on_press(count)
                     except BlockingIOError:
                         pass
                     except OSError:
                         device.close()
                         del devices[path]
+                        del volume_presses[path]
                         next_search = 0.0
                 self.ready_address = address if address and any(
                     (device.uniq or "").upper() == address for device in devices.values()

@@ -132,6 +132,7 @@ class PhotoboothService:
     def __init__(self, demo=False, manage_wifi=False):
         self.config = read_config()
         self.config.setdefault("capture_lead_seconds", 1.2)
+        self.config.setdefault("selfie_long_press_seconds", 1.0)
         self.config.setdefault("admin_pin", "1234")
         self.config.setdefault("idle_photo_wall_columns", 3)
         self.config.setdefault("capture_layout", "side-gallery")
@@ -200,7 +201,8 @@ class PhotoboothService:
         }, SERVER_INSTANCE_ID)
         self.bluetooth_remote = BluetoothRemote(
             DATA / ".selfie-button", self.stop_event, self.set_selfie_connection,
-            self.capture_from_remote, enabled=not self.demo,
+            self.capture_from_remote, lambda: self.config["selfie_long_press_seconds"],
+            enabled=not self.demo,
         )
         self._init_gpio()
         self.gallery_admin.start()
@@ -919,6 +921,10 @@ class PhotoboothService:
         for key, label in boolean_settings.items():
             if key in values and not isinstance(values[key], bool):
                 raise ValueError(f"{label} must be true or false")
+        if "selfie_long_press_seconds" in values:
+            seconds = values["selfie_long_press_seconds"]
+            if type(seconds) not in (int, float) or not 0.3 <= seconds <= 5:
+                raise ValueError("Long press time must be between 0.3 and 5 seconds.")
         allowed = {"countdown_seconds": (0, 30, int), "sequence_countdown_seconds": (0, 30, int), "capture_lead_seconds": (0, 5, float), "sequence_interval_seconds": (0, 10, float), "idle_photo_wall_columns": (1, 12, int), "result_timeout_seconds": (1, 300, int), "gpio_flash_pin": (0, 27, int), "flash_seconds": (0, 5, float)}
         with self.state_lock:
             if self.busy:
@@ -930,6 +936,8 @@ class PhotoboothService:
             ):
                 raise ValueError("The current admin PIN is incorrect.")
             config = self.config.copy()
+            if "selfie_long_press_seconds" in values:
+                config["selfie_long_press_seconds"] = float(seconds)
             if "capture_aspect_ratio" in values:
                 ratio = values["capture_aspect_ratio"]
                 if ratio not in CAPTURE_ASPECT_RATIOS:
@@ -2306,8 +2314,12 @@ def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
                 with service.state_lock:
                     result["configured"] = bool(remote.address)
                     result["connected"] = service.selfie_connected
+                    result["selfie_long_press_seconds"] = service.config["selfie_long_press_seconds"]
                 return jsonify(result)
             payload = request.get_json()
+            if isinstance(payload, dict) and "selfie_long_press_seconds" in payload:
+                key = "selfie_long_press_seconds"
+                return jsonify(service.update_config({key: payload[key]}))
             if isinstance(payload, dict) and payload.get("forget") is True:
                 remote.forget()
                 return jsonify({"forgotten": True})
