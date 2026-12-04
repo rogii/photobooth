@@ -16,6 +16,7 @@ except ImportError:
 
 ADDRESS = r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}"
 BLUETOOTH_BUS = 0x05
+RECONNECT_INTERVAL = 5
 
 
 class BluetoothRemote:
@@ -27,6 +28,7 @@ class BluetoothRemote:
         self.bluetoothctl = shutil.which("bluetoothctl") if enabled and evdev else None
         self.setup_lock = threading.Lock()
         self.scan_process = None
+        self.ready_address = ""
         try:
             self.address = marker.read_text().strip().upper()
         except OSError:
@@ -35,6 +37,7 @@ class BluetoothRemote:
             self.address = ""
         if self.bluetoothctl:
             threading.Thread(target=self.monitor, daemon=True, name="bluetooth-remote").start()
+            threading.Thread(target=self.reconnect, daemon=True, name="bluetooth-reconnect").start()
 
     def command(self, *args, timeout=5):
         if not self.bluetoothctl:
@@ -120,6 +123,27 @@ class BluetoothRemote:
             self.marker.unlink(missing_ok=True)
             self.address = ""
 
+    def reconnect(self):
+        # A sleeping shutter may miss BlueZ's own reconnect window. Keep trying
+        # the saved pairing without blocking the input reader.
+        while not self.stop_event.wait(RECONNECT_INTERVAL):
+            if not self.setup_lock.acquire(blocking=False):
+                continue
+            try:
+                address = self.address
+                if not address or address == self.ready_address:
+                    continue
+                info = self.command("info", address)
+                if (re.search(r"^\s*Paired: yes\s*$", info, re.MULTILINE)
+                        and not re.search(r"^\s*Connected: yes\s*$", info, re.MULTILINE)
+                        and not self.stop_event.is_set() and address != self.ready_address):
+                    self.command("connect", address)
+            except RuntimeError:
+                # The shutter may still be asleep or out of range.
+                pass
+            finally:
+                self.setup_lock.release()
+
     def monitor(self):
         keyboard_keys = {evdev.ecodes.KEY_A, evdev.ecodes.KEY_B}
         captures = {
@@ -146,7 +170,7 @@ class BluetoothRemote:
                     last_press = float("-inf")
 
                 if now >= next_search:
-                    next_search = now + 1
+                    next_search = now + (0.25 if address and not self.ready_address else 1)
                     for path in evdev.list_devices():
                         if path in devices:
                             continue
@@ -184,11 +208,17 @@ class BluetoothRemote:
                     except OSError:
                         device.close()
                         del devices[path]
-                if bool(devices) != connected:
-                    connected = bool(devices)
+                        next_search = 0.0
+                self.ready_address = address if address and any(
+                    (device.uniq or "").upper() == address for device in devices.values()
+                ) else ""
+                input_ready = bool(self.ready_address) if address else bool(devices)
+                if input_ready != connected:
+                    connected = input_ready
                     self.on_connection(connected)
                 self.stop_event.wait(0.1)
         finally:
+            self.ready_address = ""
             for device in devices.values():
                 device.close()
             if connected:
