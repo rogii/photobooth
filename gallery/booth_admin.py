@@ -20,10 +20,11 @@ SETTINGS = {
     "accent_color": ("Accent color", "choice"),
     "countdown_seconds": ("Single-photo countdown (seconds)", "int", 0, 30),
     "sequence_countdown_seconds": ("Sequence countdown (seconds)", "int", 0, 30),
-    "capture_lead_seconds": ("Initial camera lead (seconds)", "float", 0, 5),
+    "capture_lead_seconds": ("Camera lead (seconds)", "float", 0, 5),
     "sequence_interval_seconds": ("Between shots (seconds)", "float", 0, 10),
     "idle_photo_wall_columns": ("Side gallery thumbnails", "int", 1, 12),
     "result_timeout_seconds": ("Result duration (seconds)", "int", 1, 300),
+    "gpio_flash_enabled": ("GPIO flash", "bool"),
     "gpio_flash_pin": ("Flash GPIO pin", "int", 0, 27),
     "flash_seconds": ("Flash duration (seconds)", "float", 0, 5),
     "key_single": ("Single capture key", "key"),
@@ -94,7 +95,8 @@ def display_stats(system):
         "uploads": system.get("queued_uploads", "—"),
         "camera": flag("camera_ready", "Ready", system.get("camera_error") or "Unavailable"),
         "booth": flag("busy", "Capturing", "Idle"),
-        "flash": flag("flash_ready", "Ready", "Unavailable"),
+        "flash": "Off" if system.get("gpio_flash_enabled") is False
+                 else flag("flash_ready", "Ready", "Unavailable"),
         "wifi": "Connecting" if system.get("wifi_connecting") else "Setup hotspot" if system.get("hotspot")
                 else system.get("wifi_ssid") or "—",
         "wifi_message": system.get("wifi_message") or "",

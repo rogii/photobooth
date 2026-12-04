@@ -1,7 +1,8 @@
 const $ = (selector) => document.querySelector(selector);
 const settingsForm = $("#settings-form");
+const booleanSettings = new Set(["save_on_camera", "gpio_flash_enabled"]);
 const settingsAutosave = setupSettingAutosave(settingsForm, (name, value) =>
-  api("/api/config", { [name]: name === "save_on_camera" ? value === "true" : value })
+  api("/api/config", { [name]: booleanSettings.has(name) ? value === "true" : value })
 );
 let renderedSessions;
 let bootTime = null;
@@ -38,7 +39,8 @@ async function refresh() {
     $("#admin-capture-status").textContent = state.busy
       ? "In progress"
       : state.phase === "result" ? "Showing result" : "Idle";
-    $("#admin-flash").textContent = state.flash_available ? "Ready" : "Unavailable";
+    $("#admin-flash").textContent = state.config?.gpio_flash_enabled === false
+      ? "Off" : state.flash_available ? "Ready" : "Unavailable";
     $("#admin-uploads").textContent = `${state.queued_uploads} queued`;
     const singleMinimum = state.minimum_single_countdown_seconds;
     settingsForm.elements.countdown_seconds.min = singleMinimum;
