@@ -6,7 +6,7 @@ Photobooth Gallery collects and shares photos from one or more camera-connected 
 - **Photobooth** runs on a camera-connected Raspberry Pi with Raspberry Pi OS Desktop. It provides the Chromium kiosk, local admin, gPhoto2 capture, four-photo collages, and the upload queue. [Booth installation and operation](photobooth/README.md)
 - **TV Display** is the planned Raspberry Pi Zero client for an assigned event slideshow. Pairing, voting, reporting, and moderation are planned. [TV Display design](tv-display/README.md)
 
-The [Photobooth Remote](remote/README.md) is a battery-powered Bluetooth keyboard with two capture buttons. Its documentation includes the wiring guide and firmware.
+The booth offers single-photo and four-shot collage modes. Tap a Bluetooth selfie shutter for one photo or hold and release it for a sequence. The battery-powered nRF52840 Photobooth Remote has a dedicated button for each mode. [Capture modes and controls](photobooth/README.md#capture-modes) · [Remote wiring and firmware](remote/README.md)
 
 ## Information flow
 

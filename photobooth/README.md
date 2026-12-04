@@ -138,13 +138,24 @@ With a session active, run these commands from the repository root. Each command
 
 The default target is the local kiosk on port 8080. From a development computer, pass the Pi’s kiosk URL, for example `./photobooth/capture --url http://photobooth.local:8080`. The command uses Python 3’s standard library and also works with a booth running in demo mode.
 
+## Capture modes
+
+**Single photo** takes one picture. **Four-shot sequence** takes four pictures and combines them into a collage. Each capture starts in the mode selected by the button or gesture.
+
+| Control | Single photo | Four-shot sequence |
+| --- | --- | --- |
+| Bluetooth selfie shutter | Tap and release the shutter button. | Hold the shutter button for at least 1 second, then release it. |
+| [nRF52840 Photobooth Remote](../remote/README.md) | Press the single-photo button (SW1, sends `A`). | Press the sequence button (SW2, sends `B`). |
+
+Change the selfie shutter threshold under **Bluetooth remote → Long press time (seconds)** in local admin or remote admin on port 8081. The default is 1 second.
+
 ## Bluetooth capture remote
 
 1. Run `./install.sh` on the Pi to install BlueZ and Linux input support. Reboot after the installer adds the user to the Bluetooth input group.
 2. On the booth screen, unlock local admin with the admin PIN. Put the remote in pairing mode, then use **Bluetooth remote → Scan for remotes**. The same controls are available on port 8081 and in Gallery Admin when the booth is online.
 3. Choose the remote by name or Bluetooth address and select **Pair or reconnect**. Wait for **Bluetooth remote connected**, then test it with a photo session active.
 
-A selfie shutter that sends volume-up or volume-down takes one photo on a tap or starts a four-photo sequence when you hold it for at least one second and release. Adjust **Long press time (seconds)** in the **Bluetooth remote** dialog on the booth or in remote admin on port 8081. A HID keyboard such as the [nRF52840 remote](../remote/README.md) can send `A` for one photo or `B` for a four-shot sequence. Photobooth listens for these keys on all connected Bluetooth HID devices, including those paired through Raspberry Pi OS. Capture works regardless of browser focus, and monitoring resumes automatically when a device reconnects with a different input ID. Photobooth takes exclusive keyboard access only for the remote saved in Admin. Other Bluetooth keyboards continue to send their keystrokes to desktop applications as well.
+Photobooth listens for volume-up and volume-down from selfie shutters and for `A` and `B` from Bluetooth HID keyboards, including devices paired through Raspberry Pi OS. Capture works regardless of browser focus, and monitoring resumes automatically when a device reconnects with a different input ID. Photobooth takes exclusive keyboard access only for the remote saved in Admin. Other Bluetooth keyboards continue to send their keystrokes to desktop applications as well.
 
 On Raspberry Pi OS desktops using `wf-panel-pi`, the installer removes the Bluetooth widget from the kiosk user's panel so it cannot open a connection dialog over the kiosk. Pairing is available in Photobooth Admin. Restart the desktop session if it was already running during installation.
 
