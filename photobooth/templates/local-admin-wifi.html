@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Wi-Fi setup · Photobooth Local Admin</title>
+  <title>Wi-Fi setup · {{ "Photobooth" if kiosk else "Photobooth Local Admin" }}</title>
   <link rel="stylesheet" href="/static/appearance.css">
   <link rel="stylesheet" href="/static/local-admin.css">
   <link rel="stylesheet" href="/static/local-admin-wifi.css">
@@ -12,10 +12,11 @@
 </head>
 <body>
   <main class="wrap wifi-wrap">
-    <section id="wifi-setup" aria-labelledby="wifi-title">
+    <section id="wifi-setup" aria-labelledby="wifi-title"
+             data-api="{{ url_for('kiosk_wifi_status' if kiosk else 'local_admin_wifi_status') }}">
       <header class="topbar">
         <h1 id="wifi-title">Wi-Fi setup</h1>
-        <a class="button secondary" href="{{ url_for('local_admin_page') }}">Back to local admin</a>
+        {% if not kiosk %}<a class="button secondary" href="{{ url_for('local_admin_page') }}">Back to local admin</a>{% endif %}
       </header>
       <div class="card">
         <p id="wifi-status" role="status">Checking Wi-Fi…</p>

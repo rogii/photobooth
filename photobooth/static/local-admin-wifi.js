@@ -23,7 +23,7 @@ let caps = false;
 let symbols = false;
 
 async function api(path = "", body) {
-  const response = await fetch(`/api/local-admin/wifi${path}`, {
+  const response = await fetch(`${setup.dataset.api}${path}`, {
     method: body === undefined ? "GET" : "POST",
     headers: body === undefined ? {} : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),

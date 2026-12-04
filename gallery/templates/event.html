@@ -49,6 +49,15 @@
                 <input type="hidden" name="view" value="{{ view }}">
                 <button class="quiet" type="submit">{{ 'Move sequence to Deleted' if view == 'sequence' else 'Move to Deleted' }}</button>
               </form>
+            {% else %}
+              <details class="capture-purge">
+                <summary>Delete permanently…</summary>
+                <form method="post" action="{{ url_for('purge_gallery_capture', event_id=event.id, photo_id=photo.id) }}">
+                  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+                  <p>This removes the capture and its originals, overlay, and sequence shots. The booth removes its copies when it connects. This cannot be undone.</p>
+                  <button class="quiet" type="submit" name="confirm" value="1">Delete permanently</button>
+                </form>
+              </details>
             {% endif %}
           {% endif %}
         </li>

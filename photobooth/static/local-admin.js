@@ -21,6 +21,8 @@ function say(message, isError = false) {
 const photoApi = $("[data-photo-api]").dataset.photoApi;
 const photoGrid = $("#photo-grid");
 const togglePhotoSelection = $("#toggle-photo-selection");
+const captureView = $("#capture-view");
+const purgeDialog = $("#purge-confirmation");
 const captureSettingsForm = $("#capture-settings-form");
 const captureSettings = captureSettingsForm && setupSettingAutosave(captureSettingsForm, async (name, value) => {
   const config = await api("/api/local-admin/capture-aspect-ratio", { [name]: value });
@@ -42,8 +44,9 @@ async function refreshPhotos() {
   $("#photo-summary").textContent = "Loading photos…";
   try {
     const sessionId = $("#session-filter").value;
-    const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : "";
-    const data = await api(`${photoApi}/photos${query}`);
+    const query = new URLSearchParams({ view: captureView.value });
+    if (sessionId) query.set("session_id", sessionId);
+    const data = await api(`${photoApi}/photos?${query}`);
     if (requestId !== photoRequestId) return;
     if (settingsVersion === captureSettings?.version) {
       setPhotoAspectRatio(data.capture_aspect_ratio);
@@ -108,10 +111,15 @@ function updatePhotoActions() {
     ? "Unselect all"
     : "Select all";
   $("#delete-selected").disabled = movingPhotos || selected === 0;
+  const deletedView = captureView.value === "deleted";
+  $("#delete-selected").hidden = deletedView;
+  $("#purge-selected").hidden = !deletedView;
+  $("#purge-selected").disabled = movingPhotos || selected === 0;
   $("#delete-selected").textContent = selected ? `Move ${selected} selected to Deleted` : "Move selected to Deleted";
 }
 
 $("#session-filter").addEventListener("change", refreshPhotos);
+captureView.addEventListener("change", refreshPhotos);
 $("#refresh").addEventListener("click", refreshPhotos);
 togglePhotoSelection.addEventListener("click", () => {
   const selectAll = Boolean(photoGrid.querySelector('.photo-card[aria-pressed="false"]'));
@@ -120,15 +128,26 @@ togglePhotoSelection.addEventListener("click", () => {
   });
   updatePhotoActions();
 });
-$("#delete-selected").addEventListener("click", async () => {
-  const selected = [...photoGrid.querySelectorAll('.photo-card[aria-pressed="true"]')];
-  if (movingPhotos || !selected.length) return;
+function selectedPhotos() {
+  return [...photoGrid.querySelectorAll('.photo-card[aria-pressed="true"]')].map((card) => ({
+    session_id: card.dataset.sessionId,
+    relative_path: card.dataset.relativePath,
+  }));
+}
+
+async function removePhotos(permanently, pin = "") {
+  const photos = selectedPhotos();
+  if (movingPhotos || !photos.length) return;
   movingPhotos = true;
   updatePhotoActions();
   try {
-    const photos = selected.map((card) => ({ session_id: card.dataset.sessionId, relative_path: card.dataset.relativePath }));
-    const result = await api(`${photoApi}/delete-photos`, { photos });
-    say(`Moved ${result.moved} photo${result.moved === 1 ? "" : "s"} into Deleted. They remain in session ZIP downloads.`);
+    if (permanently) {
+      const { purged } = await api(`${photoApi}/purge-photos`, { photos, confirm: true, pin });
+      say(`Permanently deleted ${purged} capture${purged === 1 ? "" : "s"}.`);
+    } else {
+      const { moved } = await api(`${photoApi}/delete-photos`, { photos });
+      say(`Moved ${moved} capture${moved === 1 ? "" : "s"} to Deleted.`);
+    }
     await refreshPhotos();
   } catch (error) {
     say(error.message, true);
@@ -136,7 +155,17 @@ $("#delete-selected").addEventListener("click", async () => {
     movingPhotos = false;
     updatePhotoActions();
   }
+}
+
+$("#delete-selected").addEventListener("click", () => removePhotos(false));
+$("#purge-selected").addEventListener("click", () => purgeDialog.showModal());
+purgeDialog.querySelector("form").addEventListener("submit", (event) => {
+  if (event.submitter === $("#confirm-purge")) {
+    const pin = new FormData(event.currentTarget).get("pin") || "";
+    removePhotos(true, pin);
+  }
 });
+purgeDialog.addEventListener("close", () => purgeDialog.querySelector("form").reset());
 
 if ($("#kiosk-link")) {
   $("#open-settings").addEventListener("click", () => $("#settings-panel").showModal());

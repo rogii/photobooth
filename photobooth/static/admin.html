@@ -66,11 +66,14 @@
           <input id="event-name" type="text" placeholder="Session name" aria-label="New session name" maxlength="200" required>
           <button>Start session</button>
         </form>
-        <h3>Saved sessions</h3>
-        <div id="sessions" class="session-admin-list"></div>
+        <p id="gallery-events-loading" role="status" hidden>Checking the Gallery for events…</p>
         <section id="gallery-events-section" hidden>
           <h3>Join a Gallery event</h3>
           <div id="gallery-events" class="session-admin-list"></div>
+        </section>
+        <section id="saved-sessions-section">
+          <h3>Saved sessions</h3>
+          <div id="sessions" class="session-admin-list"></div>
         </section>
         <p><button id="stop-session" class="secondary" type="button" hidden>Stop active session</button></p>
       </div>

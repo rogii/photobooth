@@ -17,6 +17,22 @@ let pickerOpen = false;
 let capsLock = false;
 let adminHoldTimer = null;
 let adminHoldTarget = null;
+const wifiDialog = $("#kiosk-wifi-dialog");
+const wifiFrame = $("#kiosk-wifi-frame");
+
+function canOpenWifiSetup() {
+  return Boolean(state?.kiosk_wifi_available && state.host_info?.hotspot);
+}
+
+function openWifiSetup() {
+  if (!canOpenWifiSetup() || wifiDialog.open || !adminPinDialog.classList.contains("hidden")) return;
+  cancelAdminHold();
+  wifiFrame.src = "/kiosk/wifi";
+  wifiDialog.showModal();
+}
+
+$("#picker-wifi-setup").addEventListener("click", openWifiSetup);
+wifiDialog.addEventListener("close", () => wifiFrame.removeAttribute("src"));
 
 function showAdminPin() {
   const trigger = adminHoldTarget;
@@ -98,11 +114,16 @@ function render(current) {
   if ($("#selfie-status").textContent !== selfieLabel) $("#selfie-status").textContent = selfieLabel;
   const online = !!current.host_info?.internet_connected;
   const hotspot = current.host_info?.hotspot;
-  $("#picker-hotspot").classList.toggle("hidden", !hotspot);
+  const wifiSetupAvailable = canOpenWifiSetup();
+  $("#picker-hotspot").classList.toggle("hidden", !hotspot || wifiSetupAvailable);
   $("#picker-hotspot").textContent = hotspot ? `Hotspot active · ${hotspot.ssid} · ${hotspot.ip}:8081` : "";
+  $("#picker-wifi-setup").classList.toggle("hidden", !wifiSetupAvailable);
   $("#internet-status").textContent = hotspot ? "HOTSPOT ACTIVE" : online ? "ONLINE" : "OFFLINE";
   const networkLabel = current.capture_layout === "event-sidebar" ? "" : "INTERNET";
-  $("#network-detail").textContent = hotspot ? hotspot.ssid : networkLabel;
+  $("#network-detail").textContent = wifiSetupAvailable ? "WI-FI SETUP" : hotspot ? hotspot.ssid : networkLabel;
+  $("#admin-access").setAttribute("aria-label", wifiSetupAvailable
+    ? "Open Wi-Fi setup, or hold to open the local admin panel"
+    : "Hold to open the local admin panel");
   $("#internet-indicator").classList.toggle("offline", !hotspot && !online);
 
   if (gallerySession !== current.session?.id) {
@@ -149,11 +170,13 @@ function render(current) {
     : current.photo_total === 4 ? `Taking photo ${current.photo_number} of 4…`
     : "Preparing your photo…";
   $("#error").textContent = current.status.startsWith("Capture failed") ? current.status : "";
-  if (!current.session && !current.locked_session) showSessionPicker(current.sessions || [], current.gallery_events || []);
+  if (!current.session && !current.locked_session) {
+    showSessionPicker(current.sessions || [], current.gallery_events || [], current.gallery_events_loading);
+  }
   if (current.session) closeSessionPicker();
 }
 
-function showSessionPicker(sessions, galleryEvents) {
+function showSessionPicker(sessions, galleryEvents, galleryLoading) {
   const dialog = $("#session-dialog");
   if (!pickerOpen) {
     pickerOpen = true;
@@ -162,19 +185,21 @@ function showSessionPicker(sessions, galleryEvents) {
     $("#new-session-form").classList.add("hidden");
   }
   const list = $("#session-list");
-  const signature = JSON.stringify([sessions.map(({id, name}) => [id, name]), galleryEvents]);
+  const signature = JSON.stringify([galleryLoading, sessions.map(({id, name}) => [id, name]), galleryEvents]);
   if (list.dataset.signature === signature) return;
   list.dataset.signature = signature;
   list.replaceChildren();
-  if (!sessions.length && !galleryEvents.length) {
+  if (galleryLoading || (!sessions.length && !galleryEvents.length)) {
     const empty = document.createElement("p");
     empty.className = "session-empty";
-    empty.textContent = "No saved sessions or shared events yet.";
+    empty.setAttribute("role", "status");
+    empty.textContent = galleryLoading ? "Checking the Gallery for events…" : "No saved sessions or shared events yet.";
     list.append(empty);
+    return;
   }
   const choices = [
-    ...sessions.map((session) => ({session, shared: false})),
     ...galleryEvents.map((session) => ({session, shared: true})),
+    ...sessions.map((session) => ({session, shared: false})),
   ];
   choices.forEach(({session, shared}) => {
     const button = document.createElement("button");
@@ -398,7 +423,7 @@ async function capture(count) {
 }
 
 document.addEventListener("keydown", (event) => {
-  if (!connected || !$("#admin-pin-dialog").classList.contains("hidden")) return;
+  if (!connected || wifiDialog.open || !$("#admin-pin-dialog").classList.contains("hidden")) return;
   if (event.key.toLowerCase() === (state?.keys?.single || "a").toLowerCase()) capture(1);
   if (event.key.toLowerCase() === (state?.keys?.sequence || "b").toLowerCase()) capture(4);
 });
@@ -411,6 +436,11 @@ $("#back-to-sessions").addEventListener("click", returnToSessionOptions);
 $("#create-session").addEventListener("click", createSession);
 setInterval(refresh, 250);
 const adminPinDialog = $("#admin-pin-dialog");
+const networkStatus = $("#admin-access");
+networkStatus.addEventListener("click", openWifiSetup);
+networkStatus.addEventListener("keyup", (event) => {
+  if ((event.key === "Enter" || event.key === " ") && adminHoldTarget === networkStatus) openWifiSetup();
+});
 for (const trigger of [$("#admin-access"), $("#camera-admin-access"), $("#selfie-admin-access")]) {
   trigger.addEventListener("pointerdown", (event) => {
     if (!event.isPrimary || (event.pointerType === "mouse" && event.button !== 0)) return;

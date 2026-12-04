@@ -6,7 +6,6 @@ Photobooth Gallery is a separately hosted web app for browsing photos uploaded b
 
 ## Planned capabilities
 
-- List active events for visitors who have access.
 - Provide a full-screen slideshow web experience for paired TV display devices.
 - Let a browser client upvote each photo once. A database uniqueness rule should prevent duplicate votes from the same client identifier.
 - Let a paired TV upvote the photo currently on screen, once for each automatic slideshow appearance. A later automatic appearance makes that TV eligible to vote for the photo again.
@@ -100,10 +99,16 @@ Replace the example address and hostname, then reload Caddy. Direct browser requ
 1. Open `https://gallery.example.com/admin` using the Gallery's real hostname. Retrieve the administrator password on the Pi with `sudo sed -n 's/^GALLERY_ADMIN_PASSWORD=//p' /etc/photobooth-gallery.env`.
 2. In **Booths**, register each installation with a distinct name and copy its one-time credential. Configure that booth's **Persistent settings** with the Gallery upload endpoint (for example `https://gallery.example.com/api/uploads`) and its own **Gallery booth credential**. Check any existing upload queue before enabling delivery. It will try to send queued photos as well as future captures.
 3. Start a new session on one booth. Its event appears in Gallery **Manage events** once the booth syncs, even before its first capture. On another registered booth, choose the same event from the kiosk session picker or from **Sessions → Join a Gallery event** in remote admin. Both booths then upload to that event. Identical session names remain separate when the booths start them independently.
-4. Give the event a guest password in Gallery **Manage events** before sharing its link. Changing the password or disabling guest access closes existing guest sessions for that event. The Gallery shows the booths linked to each event.
+4. Choose how to share the event under **Manage events**. Keep it unlisted and set a guest password before sharing its link, or make it public to list it on the Gallery home page. The Gallery shows the booths linked to each event.
 5. Rotate or revoke credentials through **Booths**. Rotation keeps a booth's identity and event memberships. The CLI equivalents are `galleryctl add-booth`, `rotate-booth-token`, and `revoke-booth` run as `photobooth_gallery`.
 
-Event sync runs in the background. A booth can start a session offline and publish it when it reconnects. A booth discovers shared events when it connects. Each booth stores its own photos and capture settings. Stopping or hiding a session affects that booth's capture workflow. Existing Gallery links and uploads remain valid, and a registered booth can join an existing Gallery event.
+Event sync runs in the background. Booths check the Gallery for shared events at startup and list them above saved sessions. If the check fails, the booth offers its saved sessions, including events it has already joined. A booth can start a session offline and publish it when it reconnects. Each booth stores its own photos and capture settings. Stopping or hiding a session affects that booth's capture workflow. Existing Gallery links and uploads remain valid, and a registered booth can join an existing Gallery event.
+
+### Publish an event to the Gallery home page
+
+Set **Visibility** to **Public** when preparing an event or under **Manage events → Edit event and branding**. Visitors can open public events and their slideshows from the home page without a password. Each listing shows up to three randomly selected active captures when photos are available. Deleted captures are hidden.
+
+Existing and newly created events default to **Unlisted**. Unlisted events with a guest password require their direct link and password. Switching a public event back to unlisted removes it from the home page and restores any previously configured guest password. If no guest password is configured, only administrators can open the event. Changing or disabling an unlisted event's password revokes its existing guest sessions.
 
 ### Manage a registered booth
 
@@ -121,9 +126,13 @@ Registered booths can join the prepared event immediately. The booth downloads t
 
 ### Play an event slideshow
 
-Open **Slideshow** from the event's photo grid. Use **Previous**, **Next**, or the left and right arrow keys to step through the photos. **Play** advances automatically and loops at the end. **Shuffle** switches to a randomized order that Previous and Next follow consistently.
+Open **Slideshow** from the event's photo grid. Use **Previous**, **Next**, or the left and right arrow keys to step through the photos. **Play** advances automatically and loops at the end. Each step refreshes the photo list and total. **Shuffle** mixes new photos into the upcoming order and preserves the history used by **Previous**.
 
-Set the default seconds per photo in **Manage events → Edit event and branding**. The default is five seconds. Viewers can change the interval from 1–120 seconds for the current player. The slideshow refreshes its photo list as the event changes and shows active captures only. The photo grid and slideshow preserve the captured aspect ratio.
+Turn on **Live** to check for uploads every second. New captures appear in front of the current slide, which blurs behind them. Each stays on screen for the event's **Live capture duration**, then playback resumes where it left off. When several captures arrive together, the slideshow shows each in turn. **Live** can also show new captures while playback is paused.
+
+Choose **Full screen** to use the whole display. The controls fade out after three seconds of inactivity. Move the pointer, tap the photo, or press a key to show them again. Choose **Exit full screen** or press Escape to return to the page.
+
+In **Manage events → Edit event and branding → Slideshow**, choose **Instant**, **Fade**, **Slide**, or **Zoom**. Instant is the default. Set the regular interval and the Live capture duration independently, from 1–120 seconds. Their defaults are five seconds and ten seconds, respectively. Viewers can adjust the regular interval in the player. The slideshow shows active captures only and preserves their aspect ratio.
 
 ### Download or delete captures
 
@@ -132,6 +141,8 @@ The admin event grid opens in **All captures**, showing active finished photos a
 Gallery administrators can download the original unoverlaid photo or collage, the available overlay version, and each sequence frame from the event's photo grid. **Download event ZIP** collects those files by originating booth. The ZIP also includes captures marked Deleted in a separate folder. Original downloads and the ZIP require a Gallery administrator session.
 
 Photos moved to **Deleted** at the booth still upload as a complete capture group. Guests see active captures only. Admins see deleted captures with a label that identifies where the deletion started. **Move to Deleted** in the Gallery hides the capture immediately and asks the booth that took it to move its local files into **Deleted** at its next check-in. The Gallery shows when the booth has acknowledged the request. Each booth's photo wall shows its own captures from the shared event.
+
+To erase a capture, open **Deleted**, expand **Delete permanently…** on the capture, and confirm. This removes the Gallery's files, including the original, overlay and sequence shots. The originating booth erases its copies when it next connects. A permanent deletion initiated on a booth also syncs to the Gallery. Permanently deleted captures are excluded from future ZIP downloads. Copies already in backups, downloaded ZIPs, or on a camera card are outside this action.
 
 ### Configure off-device backups
 

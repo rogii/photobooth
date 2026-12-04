@@ -59,6 +59,8 @@ async function refresh() {
       $("#settings-fields").disabled = false;
     }
     renderSessions(state.sessions || [], state.session, state.locked_session);
+    $("#gallery-events-loading").hidden = !state.gallery_events_loading;
+    $("#saved-sessions-section").hidden = !!state.gallery_events_loading;
     renderGalleryEvents(state.gallery_events || []);
     renderWifi(state.wifi);
     renderFooterLogos(state.footer_logos || [], state.active_footer_logo);

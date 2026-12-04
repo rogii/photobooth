@@ -45,13 +45,18 @@
       <div class="photo-heading">
         <div>
           <h2>Saved photos</h2>
-          <p class="muted">Moved photos leave the Photo Wall and capture count. They remain in their session ZIP.</p>
+          <p class="muted">Move photos to Deleted to hide them. They remain in the session ZIP until permanently deleted.</p>
         </div>
         <div class="photo-actions">
           <select id="session-filter" aria-label="Filter by session"><option value="">All sessions</option></select>
+          <select id="capture-view" aria-label="Capture view">
+            <option value="active">Saved photos</option>
+            <option value="deleted">Deleted</option>
+          </select>
           <button id="refresh" class="secondary" type="button">Refresh</button>
           <button id="toggle-photo-selection" class="secondary" type="button" disabled>Select all</button>
           <button id="delete-selected" class="danger" type="button" disabled>Move selected to Deleted</button>
+          <button id="purge-selected" class="danger" type="button" disabled hidden>Delete permanently…</button>
         </div>
       </div>
       <p id="photo-summary" class="muted" role="status">Loading photos…</p>
@@ -60,6 +65,17 @@
 
     <div id="message" role="status" aria-live="polite"></div>
   </main>
+  <dialog id="purge-confirmation" class="card system-confirmation" aria-labelledby="purge-confirmation-title">
+    <h2 id="purge-confirmation-title">Permanently delete the selected captures?</h2>
+    <p>This removes the originals, overlays and sequence shots. The Gallery removes its copies when the booth connects. This cannot be undone.</p>
+    <form method="dialog">
+      <button class="secondary" value="cancel" autofocus>Cancel</button>
+      {% if not local %}
+      <label>Booth admin PIN <input name="pin" type="password" inputmode="numeric" autocomplete="off"></label>
+      {% endif %}
+      <button class="danger" id="confirm-purge" value="confirm">Delete permanently</button>
+    </form>
+  </dialog>
   {% if local %}
   <dialog id="settings-panel" class="card system-confirmation" aria-labelledby="settings-panel-heading">
     <header class="topbar">

@@ -33,7 +33,10 @@ from PIL import Image, ImageDraw, ImageOps
 
 from bluetooth_remote import BluetoothRemote
 from gallery_admin import GalleryAdmin
-from gallery_media import capture_receipt, queue_deleted_capture, sync_gallery_deletions, upload_capture, write_job
+from gallery_media import (
+    capture_assets, capture_receipt, capture_sha256, capture_variant_paths, queue_deleted_capture,
+    sync_gallery_deletions, sync_gallery_purges, sync_local_purges, upload_capture, write_job,
+)
 from wifi import Wifi
 
 BASE = Path(__file__).resolve().parent
@@ -42,6 +45,8 @@ DATA = Path(os.environ.get("PHOTOBOOTH_DATA", Path.home() / "Photobooth"))
 SESSIONS = DATA / "sessions"
 UPLOAD_QUEUE = DATA / "upload-queue"
 GALLERY_BRANDING = DATA / ".gallery-branding"
+CAPTURE_PURGES = DATA / ".capture-purges"
+GALLERY_CATALOG_WAIT_SECONDS = 5
 LAST_SESSION = DATA / "last-session.json"
 DISPLAY_FILE = DATA / "latest-display.jpg"
 NEXT_DISPLAY_FILE = DATA / "latest-display-next.jpg"
@@ -138,6 +143,7 @@ class PhotoboothService:
         self.gallery_wakeup = threading.Event()
         self.upload_wakeup = threading.Event()
         self.gallery_catalog = (None, [])
+        self.gallery_catalog_deadline = time.monotonic() + GALLERY_CATALOG_WAIT_SECONDS
         self.wifi = Wifi(self.stop_event, enabled=manage_wifi and not demo)
         self.busy = False
         self.status = "Choose or create a session"
@@ -492,7 +498,7 @@ class PhotoboothService:
     def session_photo_dir(self, session):
         directory = session.get("photo_dir", "")
         candidate = DATA / directory if directory and Path(directory).name == directory and directory not in (".", "..") else None
-        reserved = {DATA.resolve(), SESSIONS.resolve(), UPLOAD_QUEUE.resolve()}
+        reserved = {DATA.resolve(), SESSIONS.resolve(), UPLOAD_QUEUE.resolve(), CAPTURE_PURGES.resolve()}
         if candidate and candidate.resolve().parent == DATA.resolve() and candidate.resolve() not in reserved:
             return candidate
         legacy_name = self.safe_event_name(session["name"])
@@ -560,13 +566,16 @@ class PhotoboothService:
             if folder.is_dir():
                 for photo in sorted(folder.rglob("*")):
                     if photo.is_file() and photo.suffix.lower() in (".jpg", ".jpeg"):
-                        zipped.write(photo, event_root / photo.relative_to(folder))
+                        try:
+                            zipped.write(photo, event_root / photo.relative_to(folder))
+                        except FileNotFoundError:
+                            continue
             if timings.is_file():
                 zipped.write(timings, event_root / timings.name)
         archive.seek(0)
         return item, archive
 
-    def local_admin_photos(self, session_id=None):
+    def local_admin_photos(self, session_id=None, *, deleted=False):
         photos = []
         sessions = self.list_sessions(include_hidden=True)
         for item in sessions:
@@ -575,11 +584,14 @@ class PhotoboothService:
             folder = self.session_photo_dir(item)
             if not folder.is_dir() or folder.is_symlink():
                 continue
-            for photo in folder.rglob("*"):
+            search_folder = folder / "deleted" if deleted else folder
+            if search_folder.is_symlink():
+                continue
+            for photo in search_folder.rglob("*"):
                 if photo.is_symlink() or not photo.is_file() or photo.suffix.lower() not in (".jpg", ".jpeg"):
                     continue
                 relative = photo.relative_to(folder)
-                if {part.lower() for part in relative.parts} & {"deleted", "overlay", "overlays", "sequence"}:
+                if {part.lower() for part in photo.relative_to(search_folder).parts} & {"deleted", "overlay", "overlays", "sequence"}:
                     continue
                 try:
                     modified = photo.stat().st_mtime
@@ -595,18 +607,21 @@ class PhotoboothService:
         photos.sort(key=lambda photo: photo["modified"], reverse=True)
         return sessions, photos
 
-    def local_admin_photo_path(self, session_id, relative_path):
+    def local_admin_photo_path(self, session_id, relative_path, *, allow_deleted=False):
         if not session_id or Path(session_id).name != session_id:
             raise ValueError("Photo not found")
         item = next((entry for entry in self.list_sessions(include_hidden=True) if entry["id"] == session_id), None)
         if not item:
             raise ValueError("Photo not found")
         relative = Path(relative_path)
-        if relative.is_absolute() or not relative.parts or ".." in relative.parts or "deleted" in {part.lower() for part in relative.parts}:
+        if relative.is_absolute() or not relative.parts or ".." in relative.parts:
+            raise ValueError("Photo not found")
+        if "deleted" in {part.lower() for part in relative.parts} and not (allow_deleted and relative.parts[0] == "deleted"):
             raise ValueError("Photo not found")
         root = self.session_photo_dir(item).resolve()
-        target = (root / relative).resolve()
-        if root not in target.parents or not target.is_file() or target.suffix.lower() not in (".jpg", ".jpeg"):
+        target = root / relative
+        if (target.resolve() != target or not target.is_file()
+                or target.suffix.lower() not in (".jpg", ".jpeg")):
             raise ValueError("Photo not found")
         return root, target, relative
 
@@ -632,10 +647,14 @@ class PhotoboothService:
                 })
                 group["paths"].update((relative, group_relative))
                 if len(group_relative.parts) == 1 and group_relative.suffix.lower() in (".jpg", ".jpeg"):
-                    overlay_relative = Path("overlay") / f"{group_relative.stem}_overlay.jpg"
-                    overlay_path = root / overlay_relative
-                    if overlay_path.is_file() and not overlay_path.is_symlink():
-                        group["paths"].add(overlay_relative)
+                    original = root / group_relative
+                    for role, variant in capture_variant_paths(original, original):
+                        if variant.is_file() and not variant.is_symlink():
+                            group["paths"].add(variant.relative_to(root))
+                            if role == "overlay":
+                                marker = variant.with_suffix(variant.suffix + ".overlay.json")
+                                if marker.is_file() and not marker.is_symlink():
+                                    group["paths"].add(marker.relative_to(root))
                     sequence_dir = root / "sequence"
                     if sequence_dir.is_dir():
                         for candidate in sequence_dir.glob(f"{group_relative.stem}_*.jpg"):
@@ -647,27 +666,28 @@ class PhotoboothService:
             sessions = {item["id"]: item for item in self.list_sessions(include_hidden=True)} if notify_gallery else {}
             for (session_id, _), group in groups.items():
                 root = group["root"]
+                deleted_root = root / "deleted"
+                if deleted_root.resolve() != deleted_root:
+                    raise ValueError("Invalid deleted photo path")
+                index = 0
+                destinations = {relative: deleted_root / relative for relative in group["paths"]}
+                while any(path.exists() or path.is_symlink() for path in destinations.values()):
+                    index += 1
+                    destinations = {
+                        relative: deleted_root / relative.with_name(f"{relative.stem}__{index}{relative.suffix}")
+                        for relative in group["paths"]
+                    }
                 group_moved = False
                 deleted_primary = None
-                for relative in group["paths"]:
+                for relative, destination in destinations.items():
                     source = root / relative
                     if not source.is_file() or source.is_symlink():
                         continue
                     if root not in source.resolve().parents:
                         raise ValueError("Invalid photo path")
-                    deleted_root = root / "deleted"
-                    destination = deleted_root / relative
-                    destination.parent.mkdir(parents=True, exist_ok=True)
-                    if deleted_root.resolve() != root / "deleted" or root not in destination.parent.resolve().parents:
+                    if destination.resolve() != destination:
                         raise ValueError("Invalid deleted photo path")
-                    if destination.exists():
-                        index = 1
-                        while True:
-                            candidate = destination.with_name(f"{destination.stem}__{index}{destination.suffix}")
-                            if not candidate.exists():
-                                destination = candidate
-                                break
-                            index += 1
+                    destination.parent.mkdir(parents=True, exist_ok=True)
                     shutil.move(str(source), str(destination))
                     if relative == group["primary"]:
                         deleted_primary = (source, destination)
@@ -680,11 +700,106 @@ class PhotoboothService:
                     if (self.session or {}).get("id") == session_id and self.recent_photo_version == source.name:
                         self.recent_photo = None
                         self.recent_photo_version = ""
+                        DISPLAY_FILE.unlink(missing_ok=True)
                 if group_moved:
                     moved += 1
             if moved:
                 self.photo_wall_revision += 1
         return moved
+
+    def purge_local_admin_photos(self, photos, *, notify_gallery=True):
+        purged = 0
+        with self.state_lock:
+            if self.busy:
+                raise RuntimeError("Wait for the current capture to finish")
+            sessions = {item["id"]: item for item in self.list_sessions(include_hidden=True)}
+            captures = {}
+            for entry in photos:
+                session_id = str(entry.get("session_id", ""))
+                relative_path = str(entry.get("relative_path", ""))
+                root, primary, relative = self.local_admin_photo_path(session_id, relative_path, allow_deleted=True)
+                if notify_gallery and relative.parts[0] != "deleted":
+                    raise ValueError("Move the capture to Deleted first.")
+                if any(part.lower() in {"overlay", "overlays", "sequence"} for part in relative.parts[:-1]):
+                    raise ValueError("Select the finished capture to delete the entire capture.")
+                captures[primary] = (sessions[session_id], root, relative)
+            for primary, (session, root, relative) in captures.items():
+                self.journal_capture_purge(session, root, primary, relative, notify_gallery)
+                purged += 1
+            if purged:
+                self.photo_wall_revision += 1
+                self.gallery_wakeup.set()
+        return purged
+
+    def journal_capture_purge(self, session, root, primary, relative, notify_gallery):
+        session_id = session["id"]
+        deleted = relative.parts[0] == "deleted"
+        original = root.joinpath(*(relative.parts[1:] if deleted else relative.parts))
+        receipt = capture_receipt(SESSIONS, session_id, original.name)
+        pending = UPLOAD_QUEUE / f"{session_id}-{original.name}.json"
+        metadata = {}
+        candidates = [receipt, pending]
+        if deleted and re.search(r"__\d+$", primary.stem):
+            name = re.sub(r"__\d+$", "", primary.stem) + primary.suffix
+            candidates.insert(0, capture_receipt(SESSIONS, session_id, name))
+        for candidate in candidates:
+            if candidate.is_file():
+                current = json.loads(candidate.read_text())
+                if candidate != receipt and candidate != pending and current.get("deleted_file") != str(primary):
+                    continue
+                metadata = current
+                original = Path(metadata["file"]).resolve()
+                if root not in original.parents:
+                    raise ValueError("Invalid original capture path")
+                receipt = capture_receipt(SESSIONS, session_id, original.name)
+                pending = UPLOAD_QUEUE / f"{session_id}-{original.name}.json"
+                break
+        assets = list(capture_assets(original, primary))
+        remaining_variants = deleted and primary.name == original.name and not original.exists()
+        if remaining_variants:
+            assets.extend(capture_assets(original, original))
+        digests = [capture_sha256(primary)]
+        if overlay := next((path for role, path in assets if role == "overlay"), None):
+            digests.append(capture_sha256(overlay))
+        paths = {primary, receipt, pending, pending.with_name(f"deleted-{pending.name}")}
+        variants = list(capture_variant_paths(original, primary))
+        if remaining_variants:
+            variants.extend(capture_variant_paths(original, original))
+        for role, path in variants:
+            paths.add(path)
+            if role == "overlay":
+                paths.add(path.with_suffix(path.suffix + ".overlay.json"))
+        data_root = DATA.resolve()
+        paths = {data_root / path.relative_to(DATA) if DATA in path.parents else path for path in paths}
+        paths = {path for path in paths if path.is_file() or path.is_symlink()}
+        if any(path.resolve() != path or data_root not in path.parents for path in paths):
+            raise ValueError("Invalid capture bundle")
+        job = CAPTURE_PURGES / f"{uuid.uuid4()}.json"
+        record = {
+            "session_id": session_id, "session_name": session["name"],
+            "event_id": session.get("gallery_event_id"), "filename": original.name, "digests": digests,
+            "upload_key": metadata.get("idempotency_key") or uuid.uuid4().hex,
+            "legacy_lookup": not metadata.get("idempotency_key") or bool(metadata.get("legacy_lookup")),
+            "paths": sorted(map(str, paths)), "notify_gallery": notify_gallery,
+        }
+        write_job(self, job, record)
+        self.finish_capture_purge(record)
+        if notify_gallery:
+            write_job(self, job, record)
+        else:
+            job.unlink(missing_ok=True)
+
+    def finish_capture_purge(self, record):
+        for filename in record["paths"]:
+            Path(filename).unlink(missing_ok=True)
+        record["paths"] = []
+        if not self.recent_photo_version or (
+            (self.session or {}).get("id") == record["session_id"] and self.recent_photo_version == record["filename"]
+        ):
+            DISPLAY_FILE.unlink(missing_ok=True)
+            NEXT_DISPLAY_FILE.unlink(missing_ok=True)
+            self.recent_photo = None
+            self.recent_photo_version = ""
 
     def _init_gpio(self):
         if self.demo:
@@ -716,11 +831,16 @@ class PhotoboothService:
             selfie_connected = self.selfie_connected
             sessions = self.list_sessions(include_hidden=True)
             gallery_logo = self.gallery_asset_path(session, "logo")
+            gallery_target = self.gallery_target()
             return {
                 "session": session,
                 "last_session": dict(self.last_session) if self.last_session else None,
                 "sessions": [item for item in sessions if not item["hidden"]],
                 "gallery_events": self.gallery_join_choices(sessions),
+                "gallery_events_loading": (
+                    all(gallery_target) and self.gallery_catalog[0] != gallery_target
+                    and time.monotonic() < self.gallery_catalog_deadline
+                ),
                 "locked_session": dict(self.locked_session) if self.locked_session else None,
                 "busy": self.busy,
                 "status": self.status,
@@ -837,7 +957,11 @@ class PhotoboothService:
                 if key in values and config[key] < minimum:
                     raise ValueError(f"{label} countdown must be at least {minimum} seconds for the camera lead.")
             previous_gpio_pin = self.config.get("gpio_flash_pin", 17)
+            previous_gallery_target = self.gallery_target()
             self.save_config(config)
+            if self.gallery_target() != previous_gallery_target:
+                self.gallery_catalog = (None, [])
+                self.gallery_catalog_deadline = time.monotonic() + GALLERY_CATALOG_WAIT_SECONDS
             if {"upload_url", "upload_token"} & values.keys():
                 self.gallery_wakeup.set()
                 self.upload_wakeup.set()
@@ -1671,12 +1795,16 @@ class PhotoboothService:
                     setattr(self, attr, dict(selected))
 
     def sync_gallery(self, endpoint, token):
+        target = (endpoint, token)
         api = self.gallery_api(endpoint)
         if not api or not token:
             return
-        target = (endpoint, token)
         events = self.gallery_request(f"{api}/events", token)["events"]
+        if not isinstance(events, list):
+            raise ValueError("Gallery returned an invalid event list")
         with self.state_lock:
+            if target != self.gallery_target():
+                return
             self.gallery_catalog = (target, events)
             local_sessions = self.list_sessions(include_hidden=True)
         bindings = {event["session_id"]: event for event in events if event["session_id"]}
@@ -1704,21 +1832,32 @@ class PhotoboothService:
     def gallery_worker(self):
         while not self.stop_event.is_set():
             self.gallery_wakeup.clear()
-            endpoint, token = self.gallery_target()
-            if endpoint:
+            target = self.gallery_target()
+            endpoint, token = target
+            try:
+                sync_local_purges(self, CAPTURE_PURGES, endpoint, token)
+            except (OSError, ValueError, KeyError, RuntimeError) as error:
+                print(f"Gallery purge pending: {error}")
+            if endpoint and token:
                 try:
                     self.sync_gallery(endpoint, token)
                     api = self.gallery_api(endpoint)
                     if api and token:
+                        sync_gallery_purges(self, api, token, SESSIONS)
                         sync_gallery_deletions(self, api, token)
                 except urllib.error.HTTPError as error:
                     if error.code in {401, 403, 404}:
                         with self.state_lock:
-                            self.gallery_catalog = ((endpoint, token), [])
+                            if target == self.gallery_target():
+                                self.gallery_catalog = (target, [])
                     else:
                         print(f"Gallery sync pending: {error}")
                 except (OSError, ValueError, KeyError, RuntimeError) as error:
                     print(f"Gallery sync pending: {error}")
+                finally:
+                    with self.state_lock:
+                        if target == self.gallery_target() and self.gallery_catalog[0] != target:
+                            self.gallery_catalog = (target, [])
             self.gallery_wakeup.wait(10)
 
     def upload_worker(self):
@@ -1747,17 +1886,32 @@ class PhotoboothService:
             self.camera_lock.release()
 
 
-def create_app(service, admin_port=ADMIN_PORT):
+def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
     web = Flask(__name__, static_folder="static", static_url_path="/static")
     web.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
     web.secret_key = os.urandom(32)
 
+    def kiosk_wifi_available():
+        return (
+            service.wifi.enabled
+            and request.remote_addr in {"127.0.0.1", "::1"}
+            and urllib.parse.urlsplit(request.host_url).hostname in {"localhost", "127.0.0.1", "::1"}
+            and int(request.environ.get("SERVER_PORT", 0)) == kiosk_port
+        )
+
     @web.before_request
     def admin_routes():
+        if request.endpoint in {"kiosk_wifi_page", "kiosk_wifi_status", "kiosk_wifi_scan", "kiosk_wifi_connect"}:
+            if not kiosk_wifi_available():
+                return jsonify({"error": "Open Wi-Fi setup on the booth display."}), 403
+            if request.method == "POST" and request.headers.get("Origin") != request.host_url.rstrip("/"):
+                return jsonify({"error": "Open Wi-Fi setup from the kiosk."}), 403
         regular_admin = {"admin", "save_config", "admin_event", "admin_session_lock", "admin_session_stop", "admin_session_hidden", "admin_session_delete", "admin_session_download", "admin_session_overlay", "admin_session_overlay_pause", "admin_capture", "restart_app", "get_admin_state"}
         local_admin = {"local_admin_page", "local_admin_photos", "local_admin_photo", "local_admin_delete_photos", "local_admin_shutdown", "local_admin_reboot", "local_admin_change_pin", "local_admin_exit_kiosk"}
         regular_admin.update({"admin_selfie_button", "admin_footer_logos", "admin_activate_footer_logo", "admin_remove_footer_logo", "admin_photos_page", "admin_photos", "admin_photo", "admin_delete_photos", "admin_shutdown"})
         regular_admin.update({"admin_wifi_scan", "admin_wifi_connect"})
+        regular_admin.add("admin_purge_photos")
+        local_admin.add("local_admin_purge_photos")
         local_admin.update({"local_admin_wifi_page", "local_admin_wifi_status", "local_admin_wifi_scan", "local_admin_wifi_connect"})
         regular_admin.add("admin_layout")
         local_admin.update({"local_admin_bluetooth_remote", "local_admin_layout", "local_admin_capture_ratio"})
@@ -1811,6 +1965,13 @@ def create_app(service, admin_port=ADMIN_PORT):
     @web.get("/local-admin/wifi")
     def local_admin_wifi_page():
         return render_template("local-admin-wifi.html")
+
+    @web.get("/kiosk/wifi")
+    def kiosk_wifi_page():
+        return render_template("local-admin-wifi.html", kiosk=True), 200, {
+            "X-Frame-Options": "SAMEORIGIN",
+            "Cache-Control": "no-store",
+        }
 
     @web.route("/admin/layout", methods=["GET", "POST"], endpoint="admin_layout")
     @web.route("/local-admin/layout", methods=["GET", "POST"], endpoint="local_admin_layout")
@@ -1883,12 +2044,14 @@ def create_app(service, admin_port=ADMIN_PORT):
         return jsonify(result)
 
     @web.get("/api/local-admin/wifi")
+    @web.get("/api/kiosk/wifi", endpoint="kiosk_wifi_status")
     def local_admin_wifi_status():
         response = jsonify(service.wifi.details())
         response.headers["Cache-Control"] = "no-store"
         return response
 
     @web.post("/api/local-admin/wifi/scan", endpoint="local_admin_wifi_scan")
+    @web.post("/api/kiosk/wifi/scan", endpoint="kiosk_wifi_scan")
     @web.post("/api/admin/wifi/scan")
     def admin_wifi_scan():
         try:
@@ -1897,6 +2060,7 @@ def create_app(service, admin_port=ADMIN_PORT):
             return jsonify({"error": "Wi-Fi scan unavailable. Enter the network name manually or try again."}), 503
 
     @web.post("/api/local-admin/wifi/connect", endpoint="local_admin_wifi_connect")
+    @web.post("/api/kiosk/wifi/connect", endpoint="kiosk_wifi_connect")
     @web.post("/api/admin/wifi/connect")
     def admin_wifi_connect():
         payload = request.get_json(silent=True)
@@ -1919,7 +2083,9 @@ def create_app(service, admin_port=ADMIN_PORT):
     @web.get("/api/admin/photos", endpoint="admin_photos")
     @web.get("/api/local-admin/photos")
     def local_admin_photos():
-        sessions, photos = service.local_admin_photos(request.args.get("session_id"))
+        sessions, photos = service.local_admin_photos(
+            request.args.get("session_id"), deleted=request.args.get("view") == "deleted",
+        )
         return jsonify({
             "sessions": sessions, "photos": photos,
             "capture_aspect_ratio": service.config["capture_aspect_ratio"],
@@ -1929,7 +2095,7 @@ def create_app(service, admin_port=ADMIN_PORT):
     @web.get("/api/local-admin/photo/<session_id>/<path:relative_path>")
     def local_admin_photo(session_id, relative_path):
         try:
-            _, photo, _ = service.local_admin_photo_path(session_id, relative_path)
+            _, photo, _ = service.local_admin_photo_path(session_id, relative_path, allow_deleted=True)
             return send_file(service.photo_display_path(photo), mimetype="image/jpeg", max_age=0)
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 404
@@ -1944,6 +2110,22 @@ def create_app(service, admin_port=ADMIN_PORT):
         try:
             moved = service.move_local_admin_photos(photos)
             return jsonify({"moved": moved})
+        except (ValueError, RuntimeError, OSError) as exc:
+            return jsonify({"error": str(exc)}), 400
+
+    @web.post("/api/admin/purge-photos", endpoint="admin_purge_photos")
+    @web.post("/api/local-admin/purge-photos")
+    def local_admin_purge_photos():
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict) or payload.get("confirm") is not True:
+            return jsonify({"error": "Confirm permanent deletion."}), 400
+        if request.endpoint == "admin_purge_photos" and not valid_admin_pin(payload.get("pin")):
+            return jsonify({"error": "Invalid admin PIN"}), 401
+        photos = payload.get("photos")
+        if not isinstance(photos, list) or not photos or not all(isinstance(photo, dict) for photo in photos):
+            return jsonify({"error": "Select at least one photo from Deleted."}), 400
+        try:
+            return jsonify({"purged": service.purge_local_admin_photos(photos)})
         except (ValueError, RuntimeError, OSError) as exc:
             return jsonify({"error": str(exc)}), 400
 
@@ -2188,6 +2370,8 @@ def create_app(service, admin_port=ADMIN_PORT):
         state = service.state()
         public = {key: state[key] for key in ("session", "busy", "status", "countdown", "prepare_elapsed", "prepare_estimate", "photo_number", "photo_total", "recent_photo", "recent_photo_version", "result_duration_seconds", "result_remaining_seconds", "phase", "photo_wall_version", "photo_wall_columns", "capture_layout", "event_font", "active_footer_logo", "capture_count", "queued_uploads", "gallery_upload_configured", "sessions", "locked_session", "host_info", "camera_available", "camera_error", "selfie_button_status")}
         public["gallery_events"] = state["gallery_events"]
+        public["gallery_events_loading"] = state["gallery_events_loading"]
+        public["kiosk_wifi_available"] = kiosk_wifi_available()
         public["gallery_logo"] = state["gallery_logo"]
         public["capture_aspect_ratio"] = state["capture_aspect_ratio"]
         public["server_instance_id"] = SERVER_INSTANCE_ID
@@ -2278,7 +2462,7 @@ def main():
     args = parser.parse_args()
     service = PhotoboothService(demo=args.demo, manage_wifi=args.manage_wifi)
     from werkzeug.serving import make_server
-    web = create_app(service, args.admin_port)
+    web = create_app(service, args.admin_port, args.port)
     server = make_server(args.host, args.port, web, threaded=True)
     admin_server = make_server(args.host, args.admin_port, web, threaded=True)
     web.config["shutdown_server"] = server.shutdown

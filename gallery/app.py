@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import io
 import os
+import re
 import secrets
 import shutil
 import tempfile
@@ -24,10 +25,11 @@ from backup import register_backup
 from booth_admin import booth_status_rows, register_booth_admin
 from capture_media import (
     CAPTURE_VIEWS, capture_files, capture_page, capture_tags, decode_jpeg,
-    find_legacy_upload, register_capture_media, save_previews,
+    find_capture_by_digest, find_legacy_upload, purge_capture, register_capture_media, save_previews,
 )
 
 PAGE_SIZE = 48
+SLIDESHOW_TRANSITIONS = {"instant": "Instant", "fade": "Fade", "slide": "Slide", "zoom": "Zoom"}
 
 
 def database():
@@ -58,7 +60,7 @@ def is_admin():
 
 
 def can_view(event):
-    if is_admin():
+    if event["is_public"] or is_admin():
         return True
     return bool(
         event["guest_password_hash"]
@@ -277,7 +279,18 @@ def create_app():
 
     @app.get("/")
     def index():
-        return render_template("index.html")
+        events = database().execute(
+            """
+            SELECT event.id, event.name, ARRAY(
+                SELECT photo.id FROM photos AS photo
+                WHERE photo.event_id = event.id AND NOT photo.booth_deleted AND photo.deleted_at IS NULL
+                ORDER BY random() LIMIT 3
+            ) AS sample_photo_ids
+            FROM events AS event WHERE event.is_public
+            ORDER BY event.created_at DESC, event.id DESC
+            """
+        ).fetchall()
+        return render_template("index.html", events=events)
 
     @app.get("/healthz")
     def health():
@@ -362,10 +375,15 @@ def create_app():
                     legacy_id = find_legacy_upload(connection, event_id, booth_id, filename, image.stream)
             if legacy_id:
                 photo_id = legacy_id
-                connection.execute(
-                    "UPDATE photos SET source_filename = %s, booth_deleted = booth_deleted OR %s WHERE id = %s",
+                updated = connection.execute(
+                    """
+                    UPDATE photos SET source_filename = %s, booth_deleted = booth_deleted OR %s
+                    WHERE id = %s AND purged_at IS NULL
+                    """,
                     (filename, deleted, photo_id),
                 )
+                if not updated.rowcount:
+                    abort(410)
                 created = False
             else:
                 photo_id = uuid.uuid5(event_id, f"{booth_id}:{upload_key}")
@@ -384,23 +402,73 @@ def create_app():
                     ).fetchone()
                     save_photo(image, app.config["MEDIA_ROOT"], photo_id, overlay["png"] if overlay else None)
                 else:
-                    photo_id = connection.execute(
+                    updated = connection.execute(
                         """
                         UPDATE photos SET source_filename = COALESCE(source_filename, %s),
                             booth_deleted = booth_deleted OR %s
-                        WHERE event_id = %s AND booth_id = %s AND upload_key = %s RETURNING id
+                        WHERE event_id = %s AND booth_id = %s AND upload_key = %s AND purged_at IS NULL
+                        RETURNING id
                         """,
                         (filename, deleted, event_id, booth_id, upload_key),
-                    ).fetchone()["id"]
+                    ).fetchone()
+                    if not updated:
+                        abort(410)
+                    photo_id = updated["id"]
         return jsonify(photo_id=photo_id, capture_assets=True), 201 if created else 200
+
+    @app.put("/api/booth/sessions/<source_id>/purges/<uuid:upload_key>")
+    def booth_purge_capture(source_id, upload_key):
+        source_id = booth_session_id(source_id)
+        payload = request.get_json()
+        if not isinstance(payload, dict):
+            abort(400)
+        name = event_name(payload.get("session_name"))
+        requested_event = parse_event_id(payload.get("event_id"))
+        filename = payload.get("filename")
+        digests = payload.get("digests")
+        if (not isinstance(filename, str) or not 1 <= len(filename) <= 250
+                or any(char in filename for char in ("/", "\\", "\x00"))
+                or not isinstance(digests, list) or not 1 <= len(digests) <= 2
+                or not all(isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) for value in digests)):
+            abort(400, description="Supply a capture filename and its digest.")
+        connection = database()
+        with connection.transaction():
+            booth_id = authenticated_booth(connection)
+            event_id = bind_event(connection, booth_id, source_id, name, requested_event)
+            new_id = uuid.uuid5(event_id, f"{booth_id}:{upload_key}")
+            matching_id = (
+                find_capture_by_digest(connection, event_id, booth_id, filename, digests)
+                if payload.get("legacy_lookup") is True else None
+            )
+            photo = connection.execute(
+                """
+                INSERT INTO photos (id, event_id, booth_id, upload_key, source_filename,
+                                    deleted_at, purged_at, purge_sha256, purge_ack_at)
+                VALUES (%s, %s, %s, %s, %s, now(), now(), %s, now())
+                ON CONFLICT (event_id, booth_id, upload_key) DO UPDATE SET upload_key = EXCLUDED.upload_key
+                RETURNING id
+                """, (new_id, event_id, booth_id, upload_key, filename, digests[0]),
+            ).fetchone()
+            ids = {photo["id"]}
+            if matching_id:
+                ids.add(matching_id)
+            for record in connection.execute(
+                "SELECT * FROM photos WHERE id = ANY(%s) ORDER BY id FOR UPDATE", (list(ids),)
+            ).fetchall():
+                purge_capture(connection, record, app.config["MEDIA_ROOT"])
+                connection.execute("UPDATE photos SET purge_ack_at = now() WHERE id = %s", (record["id"],))
+        return jsonify(saved=True)
 
     @app.route("/events/<uuid:event_id>", methods=["GET", "POST"])
     def browse(event_id):
         event = event_record(event_id)
-        if not event["guest_password_hash"] and not is_admin():
+        if not event["is_public"] and not event["guest_password_hash"] and not is_admin():
             abort(404)
         if request.method == "POST":
             check_csrf()
+            page = "slideshow" if request.args.get("view") == "slideshow" else "browse"
+            if event["is_public"]:
+                return redirect(url_for(page, event_id=event_id))
             if not login_allowed(f"guest:{event_id}:{request.remote_addr}"):
                 return render_template("login.html", event=event, error="Too many attempts. Try again later."), 429
             password = request.form.get("password", "")
@@ -410,7 +478,6 @@ def create_app():
                 grants[str(event_id)] = guest_grant(event)
                 session["events"] = dict(list(grants.items())[-12:])
                 session.permanent = True
-                page = "slideshow" if request.args.get("view") == "slideshow" else "browse"
                 return redirect(url_for(page, event_id=event_id))
             return render_template("login.html", event=event, error="Incorrect event password."), 401
         if not can_view(event):
@@ -455,17 +522,24 @@ def create_app():
             ORDER BY created_at, id
             """, (event_id,),
         )
-        return jsonify(photos=[
-            url_for("photo", event_id=event_id, photo_id=photo["id"], variant="display")
-            for photo in photos
-        ])
+        photo_ids = [photo["id"] for photo in photos]
+        revision = hashlib.sha256(b"".join(photo_id.bytes for photo_id in photo_ids)).hexdigest()
+        if request.if_none_match.contains_weak(revision):
+            response = app.response_class(status=304)
+        else:
+            response = jsonify(photos=[
+                url_for("photo", event_id=event_id, photo_id=photo_id, variant="display")
+                for photo_id in photo_ids
+            ])
+        response.set_etag(revision)
+        return response
 
     @app.get("/events/<uuid:event_id>/photos/<uuid:photo_id>/<variant>")
     def photo(event_id, photo_id, variant):
         if variant not in {"thumb", "display"} or not can_view(event_record(event_id)):
             abort(404)
         photo = database().execute(
-            """SELECT id FROM photos WHERE id = %s AND event_id = %s
+            """SELECT id FROM photos WHERE id = %s AND event_id = %s AND purged_at IS NULL
                AND (%s OR (NOT booth_deleted AND deleted_at IS NULL))""", (photo_id, event_id, is_admin()),
         ).fetchone()
         if not photo:
@@ -489,10 +563,10 @@ def create_app():
             return render_template("login.html")
         events = database().execute(
             """
-            SELECT events.id, events.name, events.guest_password_hash IS NOT NULL AS enabled,
+            SELECT events.id, events.name, events.is_public, events.guest_password_hash IS NOT NULL AS enabled,
                    ARRAY(SELECT booths.name FROM event_booths JOIN booths ON booths.id = event_booths.booth_id
                          WHERE event_booths.event_id = events.id ORDER BY booths.name) AS booth_names,
-                   (SELECT count(*) FROM photos WHERE event_id = events.id) AS photo_count
+                   (SELECT count(*) FROM photos WHERE event_id = events.id AND purged_at IS NULL) AS photo_count
             FROM events
             ORDER BY events.created_at DESC
             """
@@ -507,21 +581,30 @@ def create_app():
         connection = database()
         event = event_record(event_id) if event_id else None
         assets = event_assets(connection, event_id) if event_id else {}
-        default_seconds = event["slideshow_seconds"] if event else 5
+        defaults = {"slideshow_seconds": 5, "slideshow_transition": "instant", "slideshow_live_seconds": 10}
+        settings = {key: event[key] if event else default for key, default in defaults.items()}
+        is_public = event["is_public"] if event else False
         if request.method == "GET":
-            return render_template("prepare-event.html", event=event, assets=assets, slideshow_seconds=default_seconds)
+            return render_template(
+                "prepare-event.html", event=event, assets=assets,
+                is_public=is_public, transitions=SLIDESHOW_TRANSITIONS, **settings,
+            )
         check_csrf()
         name = request.form.get("name", "").strip()
-        slideshow_seconds = default_seconds
+        settings = {key: request.form.get(key, value) for key, value in settings.items()}
+        is_public = request.form.get("visibility", "public" if is_public else "unlisted") == "public"
         changes = {}
         try:
-            if "slideshow_seconds" in request.form:
+            for key, label in (("slideshow_seconds", "slideshow interval"), ("slideshow_live_seconds", "Live duration")):
                 try:
-                    slideshow_seconds = int(request.form["slideshow_seconds"])
+                    seconds = int(settings[key])
                 except ValueError:
-                    raise ValueError("Enter a slideshow interval of 1–120 whole seconds.") from None
-            if not 1 <= slideshow_seconds <= 120:
-                raise ValueError("Enter a slideshow interval of 1–120 whole seconds.")
+                    seconds = 0
+                if not 1 <= seconds <= 120:
+                    raise ValueError(f"Enter a {label} of 1–120 whole seconds.")
+                settings[key] = seconds
+            if settings["slideshow_transition"] not in SLIDESHOW_TRANSITIONS:
+                raise ValueError("Choose an available slideshow transition.")
             if not 1 <= len(name) <= 200 or "\x00" in name:
                 raise ValueError("Enter an event name of up to 200 characters.")
             for kind in ("overlay", "logo"):
@@ -533,19 +616,25 @@ def create_app():
         except ValueError as exc:
             return render_template(
                 "prepare-event.html", event=event, assets=assets, name=name,
-                slideshow_seconds=request.form.get("slideshow_seconds", default_seconds), error=str(exc),
+                is_public=is_public, transitions=SLIDESHOW_TRANSITIONS, error=str(exc), **settings,
             ), 400
+        values = (name, is_public, settings["slideshow_seconds"], settings["slideshow_transition"],
+                  settings["slideshow_live_seconds"])
         with connection.transaction():
             if event_id:
                 connection.execute(
-                    "UPDATE events SET name = %s, slideshow_seconds = %s WHERE id = %s",
-                    (name, slideshow_seconds, event_id),
+                    """
+                    UPDATE events SET name = %s, is_public = %s, slideshow_seconds = %s,
+                        slideshow_transition = %s, slideshow_live_seconds = %s WHERE id = %s
+                    """, (*values, event_id),
                 )
             else:
                 event_id = uuid.uuid4()
                 connection.execute(
-                    "INSERT INTO events (id, name, slideshow_seconds) VALUES (%s, %s, %s)",
-                    (event_id, name, slideshow_seconds),
+                    """
+                    INSERT INTO events (name, is_public, slideshow_seconds, slideshow_transition, slideshow_live_seconds, id)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                    """, (*values, event_id),
                 )
             for kind, png in changes.items():
                 if png is None:
