@@ -24,7 +24,7 @@ import urllib.parse
 import urllib.request
 import uuid
 import zipfile
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -124,6 +124,10 @@ def read_config():
         return {}
 
 
+class CameraCommandError(RuntimeError):
+    """gPhoto2 rejected a command and returned control to the shell."""
+
+
 class PhotoboothService:
     def __init__(self, demo=False, manage_wifi=False):
         self.config = read_config()
@@ -136,6 +140,8 @@ class PhotoboothService:
         self.config.setdefault("event_font", "system")
         self.demo = demo
         self.camera_lock = threading.Lock()
+        self.camera_process = None
+        self.camera_options = None
         self.state_lock = threading.Lock()
         self.camera_available = bool(demo)
         self.camera_error = "" if demo else "Checking camera connection…"
@@ -219,29 +225,20 @@ class PhotoboothService:
     def camera_health_worker(self):
         """Keep checking the camera so the kiosk can recover after USB reconnects."""
         while not self.stop_event.is_set():
-            command = self.config.get("camera_command", "gphoto2")
-            available = False
-            error = ""
-            if not shutil.which(command):
-                error = f"Cannot find {command}; install gPhoto2."
-            elif self.camera_lock.acquire(timeout=0.2):
-                try:
-                    result = subprocess.run(
-                        [command, "--summary"], capture_output=True, text=True, timeout=8
-                    )
-                    available = result.returncode == 0
-                    if not available:
-                        error = (result.stderr or result.stdout or "Camera did not respond.").strip()[-400:]
-                except (OSError, subprocess.TimeoutExpired) as exc:
-                    error = str(exc) or "Camera did not respond."
-                finally:
-                    self.camera_lock.release()
-            else:
-                self.stop_event.wait(2)
+            if self.busy or not self.camera_lock.acquire(timeout=0.2):
+                self.stop_event.wait(1)
                 continue
+            error = ""
+            try:
+                with self.open_camera() as camera:
+                    self.sequence_command(camera, "summary", timeout=8)
+            except (OSError, RuntimeError) as exc:
+                error = str(exc)
+            finally:
+                self.camera_lock.release()
             with self.state_lock:
-                self.camera_available = available
-                self.camera_error = "" if available else error
+                self.camera_available = not error
+                self.camera_error = error
             self.stop_event.wait(3)
 
     def _read_last_session(self):
@@ -802,7 +799,7 @@ class PhotoboothService:
             self.recent_photo_version = ""
 
     def _init_gpio(self):
-        if self.demo:
+        if self.demo or not self.config.get("gpio_flash_enabled", True):
             return
         try:
             from gpiozero import DigitalOutputDevice
@@ -863,8 +860,8 @@ class PhotoboothService:
                 "phase": self.phase,
                 "prepare_elapsed": time.monotonic() - self.prepare_started if self.prepare_started is not None else None,
                 "prepare_estimate": self.timing_estimate(self.timing_key(self.photo_total), statistics.mean),
-                "minimum_single_countdown_seconds": math.ceil(self.single_capture_lead(self.config)),
-                "minimum_sequence_countdown_seconds": self.minimum_sequence_countdown(),
+                "minimum_single_countdown_seconds": math.ceil(self.capture_lead(self.config)),
+                "minimum_sequence_countdown_seconds": math.ceil(self.capture_lead(self.config)),
                 "photo_number": self.photo_number,
                 "photo_total": self.photo_total,
                 "photo_wall_version": photo_wall_version,
@@ -915,8 +912,13 @@ class PhotoboothService:
             admin_pin = str(values["admin_pin"]).strip()
             if len(admin_pin) != 4 or not admin_pin.isascii() or not admin_pin.isdigit():
                 raise ValueError("Admin PIN must contain exactly four digits")
-        if "save_on_camera" in values and not isinstance(values["save_on_camera"], bool):
-            raise ValueError("Save captures on camera must be true or false")
+        boolean_settings = {
+            "save_on_camera": "Save captures on camera",
+            "gpio_flash_enabled": "GPIO flash",
+        }
+        for key, label in boolean_settings.items():
+            if key in values and not isinstance(values[key], bool):
+                raise ValueError(f"{label} must be true or false")
         allowed = {"countdown_seconds": (0, 30, int), "sequence_countdown_seconds": (0, 30, int), "capture_lead_seconds": (0, 5, float), "sequence_interval_seconds": (0, 10, float), "idle_photo_wall_columns": (1, 12, int), "result_timeout_seconds": (1, 300, int), "gpio_flash_pin": (0, 27, int), "flash_seconds": (0, 5, float)}
         with self.state_lock:
             if self.busy:
@@ -948,15 +950,17 @@ class PhotoboothService:
                 config["admin_pin"] = admin_pin
             if "accent_color" in values:
                 config["accent_color"] = accent
-            if "save_on_camera" in values:
-                config["save_on_camera"] = values["save_on_camera"]
-            for key, label, minimum in (
-                ("countdown_seconds", "Single-photo", math.ceil(self.single_capture_lead(config))),
-                ("sequence_countdown_seconds", "Sequence", self.minimum_sequence_countdown()),
+            for key in boolean_settings.keys() & values.keys():
+                config[key] = values[key]
+            minimum = math.ceil(self.capture_lead(config))
+            for key, label in (
+                ("countdown_seconds", "Single-photo"),
+                ("sequence_countdown_seconds", "Sequence"),
             ):
                 if key in values and config[key] < minimum:
                     raise ValueError(f"{label} countdown must be at least {minimum} seconds for the camera lead.")
-            previous_gpio_pin = self.config.get("gpio_flash_pin", 17)
+            previous_flash = (self.config.get("gpio_flash_enabled", True),
+                              self.config.get("gpio_flash_pin", 17))
             previous_gallery_target = self.gallery_target()
             self.save_config(config)
             if self.gallery_target() != previous_gallery_target:
@@ -965,7 +969,7 @@ class PhotoboothService:
             if {"upload_url", "upload_token"} & values.keys():
                 self.gallery_wakeup.set()
                 self.upload_wakeup.set()
-            if config.get("gpio_flash_pin", 17) != previous_gpio_pin:
+            if (config.get("gpio_flash_enabled", True), config.get("gpio_flash_pin", 17)) != previous_flash:
                 if self.flash:
                     self.flash.close()
                 self.flash = None
@@ -974,7 +978,7 @@ class PhotoboothService:
             return {key: config.get(key) for key in values if key != "upload_token"}
 
     def save_config(self, config):
-        # Call with state_lock held so learned timings and admin edits stay in sync.
+        # Call with state_lock held so capture timing history and admin edits stay in sync.
         try:
             with tempfile.TemporaryDirectory(dir=CONFIG_PATH.parent) as temp_dir:
                 pending_config = Path(temp_dir) / CONFIG_PATH.name
@@ -1015,17 +1019,9 @@ class PhotoboothService:
             pending.write_text(json.dumps(self.session_timings, indent=2) + "\n")
             pending.replace(path)
 
-    def single_capture_lead(self, config):
-        fallback = float(config.get("capture_lead_seconds", 1.2))
-        lead = self.timing_estimate("single_capture_lead_seconds", statistics.median, fallback)
-        return max(0.0, min(5.0, lead))
-
-    def sequence_capture_lead(self):
-        lead = self.timing_estimate("sequence_capture_lead_seconds", statistics.median, 0.5)
-        return max(0.0, min(5.0, lead))
-
-    def minimum_sequence_countdown(self):
-        return math.ceil(self.sequence_capture_lead())
+    @staticmethod
+    def capture_lead(config):
+        return max(0.0, min(5.0, float(config.get("capture_lead_seconds", 1.2))))
 
     def timing_key(self, count):
         mode = "single"
@@ -1219,9 +1215,9 @@ class PhotoboothService:
             self.photo_total = count
             sequence_delay = delay if sequence_delay is None else sequence_delay
             if count == 4:
-                sequence_delay = max(sequence_delay, self.minimum_sequence_countdown())
+                sequence_delay = max(sequence_delay, math.ceil(self.capture_lead(self.config)))
             else:
-                delay = max(delay, math.ceil(self.single_capture_lead(self.config)))
+                delay = max(delay, math.ceil(self.capture_lead(self.config)))
             first_delay = delay if count == 1 else max(3, sequence_delay)
             self.countdown = str(first_delay) if first_delay else ""
         threading.Thread(
@@ -1233,25 +1229,21 @@ class PhotoboothService:
 
     def capture_flow(self, count, delay, interval, sequence_delay, generation):
         result_ready = False
-        camera_session = ExitStack()
         try:
             files = []
             camera_frames = []
-            trigger_windows = []
-            exposure_times = []
-            camera_clock_offset = None
-            learned_lead = None
-            single_lead = self.single_capture_lead(self.config)
+            previous_capture_target = None
+            capture_lead = self.capture_lead(self.config)
             batch = False
             setup_error = None
             previous_capture = None
 
             def prepare_camera():
-                nonlocal batch, camera, setup_error
+                nonlocal batch, previous_capture_target, setup_error
                 try:
-                    batch = not self.demo and self.has_sequence_card()
-                    if batch:
-                        camera = camera_session.enter_context(self.camera_connection(use_card=True))
+                    if not self.demo:
+                        previous_capture_target = self.prepare_sequence_card()
+                        batch = previous_capture_target is not None
                     with self.state_lock:
                         self.batch_sequence = batch
                 except Exception as exc:
@@ -1267,17 +1259,11 @@ class PhotoboothService:
                     if photo in camera_frames:
                         raise RuntimeError("Camera reported a duplicate frame. Check the memory card.")
                     camera_frames.append(photo)
-                    trigger_windows.append((result["started"], result["finished"]))
                 else:
-                    if not self.demo:
-                        if count == 1:
-                            exposure_times.append(self.exposure_timestamp(photo))
-                            trigger_windows.append((result["started"], result["finished"]))
                     if not self.demo or self.config["capture_aspect_ratio"] != DEFAULT_CAPTURE_ASPECT_RATIO:
                         self.normalize_photo(photo)
                     files.append(photo)
 
-            camera = None
             setup_thread = None
             if count == 4:
                 setup_thread = threading.Thread(target=prepare_camera, name="sequence-camera-setup")
@@ -1301,15 +1287,13 @@ class PhotoboothService:
 
                     def capture_in_background(result=capture_result):
                         try:
-                            result["started"] = time.monotonic()
                             if self.flash:
                                 self.flash.on()
                                 time.sleep(float(self.config.get("flash_seconds", 0.18)))
                             if batch:
-                                result["photo"] = self.capture_to_card(camera)
+                                result["photo"] = self.capture_to_card()
                             else:
                                 result["photo"] = self.capture_one(sequence_frame=(count == 4))
-                            result["finished"] = time.monotonic()
                         except Exception as exc:
                             result["error"] = exc
                         finally:
@@ -1323,8 +1307,6 @@ class PhotoboothService:
                     )
                     capture_thread.start()
 
-                manual_lead = max(0.0, min(5.0, float(self.config.get("capture_lead_seconds", 1.2))))
-                sequence_lead = self.sequence_capture_lead()
                 countdown_start = time.monotonic()
                 zero_at = countdown_start + photo_delay
                 for remaining in range(photo_delay, 0, -1):
@@ -1338,7 +1320,6 @@ class PhotoboothService:
                         now = time.monotonic()
                         setup_ready = setup_thread is None or not setup_thread.is_alive()
                         previous_ready = previous_capture is None or not previous_capture[0].is_alive()
-                        capture_lead = sequence_lead if batch else single_lead if count == 1 else manual_lead
                         if capture_thread is None and setup_ready and previous_ready and now >= zero_at - capture_lead:
                             if setup_error:
                                 raise setup_error
@@ -1347,7 +1328,7 @@ class PhotoboothService:
                                 previous_capture = None
                             start_camera_capture()
                             # If the camera was busy at the scheduled trigger, preserve
-                            # the learned lead before advancing to the next pose.
+                            # the configured lead before advancing to the next pose.
                             extension = max(0, now + capture_lead - zero_at)
                             countdown_start += extension
                             zero_at += extension
@@ -1367,8 +1348,8 @@ class PhotoboothService:
                     previous_capture = None
                 if capture_thread is None:
                     start_camera_capture()
-                    if batch and photo_delay and sequence_lead:
-                        time.sleep(sequence_lead)
+                    if batch and photo_delay and capture_lead:
+                        time.sleep(capture_lead)
 
                 if batch and index + 1 < count:
                     previous_capture = (capture_thread, capture_result)
@@ -1383,27 +1364,8 @@ class PhotoboothService:
                     collect_capture((capture_thread, capture_result))
                 if index + 1 < count and interval:
                     time.sleep(interval)
-            try:
-                if batch:
-                    camera_clock_offset = self.camera_clock_offset(camera)
-                elif count == 1 and exposure_times and exposure_times[0] is not None:
-                    with self.camera_connection() as clock_camera:
-                        camera_clock_offset = self.camera_clock_offset(clock_camera)
-            except (OSError, RuntimeError) as exc:
-                print(f"Capture saved on camera or disk; shutter calibration skipped: {exc}", flush=True)
-            camera_session.close()
             if batch:
-                files = self.download_sequence(camera_frames, exposure_times)
-            if camera_clock_offset is not None:
-                delays = []
-                for exposure, (started, finished) in zip(exposure_times, trigger_windows):
-                    if exposure is None:
-                        continue
-                    shutter = exposure + camera_clock_offset
-                    if started - 0.15 <= shutter <= finished + 0.15 and shutter - started <= 5:
-                        delays.append(max(0, shutter - started))
-                if len(delays) >= (3 if batch else 1):
-                    learned_lead = statistics.median(delays)
+                files = self.download_sequence(camera_frames)
             if count == 4:
                 self.set_status("Preparing collage")
             result = self.make_result(files)
@@ -1447,9 +1409,6 @@ class PhotoboothService:
                 self.photo_total = 0
                 result_ready = True
                 samples = {self.timing_key(count): self.recent_photo_time - self.prepare_started}
-                if learned_lead is not None:
-                    lead_key = "sequence_capture_lead_seconds" if batch else "single_capture_lead_seconds"
-                    samples[lead_key] = learned_lead
                 try:
                     self.record_capture_timings(samples)
                 except OSError as exc:
@@ -1460,7 +1419,12 @@ class PhotoboothService:
                 self.camera_error = str(exc)
             self.set_status(f"Capture failed · {exc}")
         finally:
-            camera_session.close()
+            if previous_capture_target == "Internal RAM":
+                try:
+                    with self.camera_connection() as camera:
+                        self.sequence_command(camera, "set-config-index capturetarget=0", timeout=5)
+                except (OSError, RuntimeError) as exc:
+                    print(f"Could not restore the camera capture target: {exc}", flush=True)
             if self.flash:
                 self.flash.off()
             self.set_countdown("")
@@ -1475,54 +1439,73 @@ class PhotoboothService:
                     self.photo_number = 0
                     self.photo_total = 0
 
-    def camera_command(self, *arguments):
-        command = self.config.get("camera_command", "gphoto2")
-        with self.camera_lock:
-            result = subprocess.run(
-                [command, *arguments], capture_output=True, text=True, timeout=90,
-                env={**os.environ, "LC_ALL": "C"},
-            )
-        if result.returncode:
-            raise RuntimeError((result.stderr or result.stdout or "Camera command failed").strip()[-400:])
-        return result.stdout
-
-    def has_sequence_card(self):
+    def prepare_sequence_card(self):
         try:
-            info = self.camera_command("--get-config", "capturetarget", "--storage-info")
-        except (OSError, RuntimeError, subprocess.TimeoutExpired):
-            return False
-        return ("Choice: 1 Memory card" in info and "Readonly: 0" in info
-                and any("access=0 Read-Write" in storage and
-                        re.search(r"^free=[1-9]\d* KB", storage, re.MULTILINE)
-                        for storage in info.split("[Storage ")[1:]))
+            with self.camera_connection() as camera:
+                settings = self.sequence_command(camera, "get-config capturetarget")
+                storage = self.sequence_command(camera, "storage-info")
+                target = re.search(r"^Current: (Internal RAM|Memory card)$", settings, re.MULTILINE)
+                if (not target or "Choice: 1 Memory card" not in settings
+                        or "Readonly: 0" not in settings
+                        or not any("access=0 Read-Write" in section
+                                   and re.search(r"^free=[1-9]\d* KB", section, re.MULTILINE)
+                                   for section in storage.split("[Storage ")[1:])):
+                    return None
+                if target[1] == "Internal RAM":
+                    self.sequence_command(camera, "set-config-index capturetarget=1")
+                return target[1]
+        except (OSError, RuntimeError):
+            return None
+
+    def close_camera(self):
+        camera = self.camera_process
+        self.camera_process = None
+        if camera is not None:
+            try:
+                camera.communicate(b"exit\n", timeout=1)
+            except subprocess.TimeoutExpired:
+                camera.kill()
+                camera.communicate()
+            except (OSError, ValueError):
+                if camera.poll() is None:
+                    camera.kill()
+                camera.wait()
 
     @contextmanager
-    def camera_connection(self, use_card=False):
+    def open_camera(self):
+        """Use the camera process while holding camera_lock."""
         command = self.config.get("camera_command", "gphoto2")
-        options = ["--set-config-index", "capturetarget=1"] if use_card else []
-        with self.camera_lock, subprocess.Popen(
-            ["stdbuf", "-oL", command, "--quiet", *options, "--shell"],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            env={**os.environ, "LC_ALL": "C"},
-        ) as camera:
-            try:
-                if use_card:
-                    settings = self.sequence_command(camera, "get-config capturetarget")
-                    if "Current: Memory card" not in settings:
-                        raise RuntimeError("Camera did not select its memory card for the sequence.")
-                yield camera
-            finally:
-                try:
-                    camera.communicate(b"exit\n", timeout=5)
-                except subprocess.TimeoutExpired:
-                    camera.kill()
-                    camera.communicate()
+        keep = self.config.get("save_on_camera") is True
+        options = (command, keep)
+        try:
+            if (self.camera_process is None or self.camera_process.poll() is not None
+                    or self.camera_options != options):
+                self.close_camera()
+                if not shutil.which(command):
+                    raise RuntimeError(f"Cannot find {command}; install gPhoto2")
+                flags = ["--set-config-index", "capturetarget=1", "--keep"] if keep else ["--no-keep"]
+                self.camera_process = subprocess.Popen(
+                    ["stdbuf", "-oL", command, "--quiet", *flags, "--shell"],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    env={**os.environ, "LC_ALL": "C"},
+                )
+                self.camera_options = options
+            yield self.camera_process
+        except (OSError, RuntimeError):
+            self.close_camera()
+            raise
+
+    @contextmanager
+    def camera_connection(self):
+        with self.camera_lock, self.open_camera() as camera:
+            yield camera
 
     @staticmethod
-    def sequence_command(camera, command, timeout=90):
-        # The shell keeps the camera open. A local-only directory command marks
-        # the end of each response, including when the camera rejects a shot.
-        camera.stdin.write(f"{command}\nlcd /\n".encode())
+    def sequence_command(camera, *commands, timeout=90):
+        # A local-only command marks the response boundary and resets the shell's working directory.
+        if any("\n" in command or "\r" in command for command in commands):
+            raise RuntimeError("The camera command contains an invalid path.")
+        camera.stdin.write("\n".join((*commands, "lcd /", "")).encode())
         camera.stdin.flush()
         output = bytearray()
         deadline = time.monotonic() + timeout
@@ -1534,69 +1517,82 @@ class PhotoboothService:
             if not chunk:
                 raise RuntimeError("Camera connection closed.")
             output.extend(chunk)
-        return output.decode(errors="replace")
+        result = output.decode(errors="replace")
+        error = (re.search(r"^\*\*\* Error.*", result, re.MULTILINE)
+                 or re.search(r"^ERROR:.*", result, re.MULTILINE))
+        if error:
+            raise CameraCommandError(error[0])
+        return result
 
-    def camera_clock_offset(self, camera):
-        # The first command on a fresh connection can include camera startup.
-        self.sequence_command(camera, "get-config datetime", timeout=5)
-        # Bound a camera-clock second rollover with two monotonic samples.
-        previous = None
-        deadline = time.monotonic() + 1.6
-        while time.monotonic() < deadline:
-            started = time.monotonic()
-            output = self.sequence_command(camera, "get-config datetime", timeout=2)
-            finished = time.monotonic()
-            match = re.search(r"^Current: (\d+)\s*$", output, re.MULTILINE)
-            if not match:
-                return None
-            second = int(match[1])
-            if previous and second == previous[0] + 1 and finished - previous[1] <= 0.25:
-                return (previous[1] + finished) / 2 - second
-            previous = (second, started)
-            time.sleep(0.04)
-        return None
-
-    @staticmethod
-    def exposure_timestamp(path):
+    def trigger_single_jpeg(self, camera):
+        """Trigger one frame when the camera reports a known JPEG-only setting."""
         try:
-            with Image.open(path) as image:
-                exif = image.getexif().get_ifd(34665)
-                fraction = str(exif.get(37521, "")).strip()
-                if not fraction.isascii() or not fraction.isdecimal():
-                    return None
-                second = datetime.strptime(exif.get(36867, ""), "%Y:%m:%d %H:%M:%S")
-                return second.timestamp() + float(f"0.{fraction}")
-        except (OSError, TypeError, ValueError, OverflowError):
-            return None
+            settings = self.sequence_command(camera, "get-config imageformat", timeout=5)
+        except CameraCommandError:
+            return False
+        current = re.search(r"^Current: (.+)$", settings, re.MULTILINE)
+        if not current:
+            return False
+        words = re.findall(r"[a-z0-9]+", current[1].lower())
+        jpeg_extensions = {"jpeg", "jpg"}
+        jpeg_options = {"large", "medium", "small", "fine", "normal", "basic", "extra", "super",
+                        "standard", "low", "high", "l", "m", "s", "1", "2", "3"}
+        if (sum(word in jpeg_extensions for word in words) != 1
+                or not set(words) <= jpeg_extensions | jpeg_options):
+            return False
+        try:
+            # Discard pending events before requesting a fresh shutter release.
+            self.sequence_command(camera, "wait-event 1ms", timeout=5)
+        except CameraCommandError:
+            return False
+        try:
+            self.sequence_command(camera, "trigger-capture")
+        except CameraCommandError as exc:
+            if "(-6:" not in str(exc):
+                raise
+            return False
+        return True
 
-    def capture_to_card(self, camera):
-        output = self.sequence_command(camera, "capture-image")
-        frames = [Path(line.strip()) for line in output.splitlines()
-                  if line.startswith("/") and Path(line.strip()).suffix.lower() in {".jpg", ".jpeg"}]
-        if len(frames) != 1 or ".." in frames[0].parts:
+    def capture_to_card(self):
+        with self.camera_connection() as camera:
+            if self.trigger_single_jpeg(camera):
+                output = self.sequence_command(camera, "wait-event 1f")
+                frames = [Path(folder) / name for name, folder in
+                          re.findall(r"^FILEADDED (\S+) (/.+)$", output, re.MULTILINE)]
+            else:
+                output = self.sequence_command(camera, "capture-image")
+                frames = [Path(line.strip()) for line in output.splitlines() if line.startswith("/")]
+        frames = [frame for frame in frames if frame.suffix.lower() in {".jpg", ".jpeg"}]
+        if (len(frames) != 1 or frames[0].suffix.lower() not in {".jpg", ".jpeg"}
+                or ".." in frames[0].parts):
             raise RuntimeError("Camera did not identify one captured JPEG. Check the memory card.")
         return frames[0]
 
-    def download_sequence(self, camera_frames, exposure_times):
+    def download_sequence(self, camera_frames):
         folder = self.session_photo_dir(self.session) / "sequence"
         folder.mkdir(parents=True, exist_ok=True)
         files = []
         with tempfile.TemporaryDirectory(dir=folder) as staging:
-            for index, frame in enumerate(camera_frames):
-                path = Path(staging) / f"{index}.jpg"
-                self.camera_command("--folder", str(frame.parent), "--filename", str(path),
-                                    "--get-file", frame.name)
-                files.append(path)
+            with self.camera_connection() as camera:
+                for index, frame in enumerate(camera_frames):
+                    destination = Path(staging) / str(index)
+                    destination.mkdir()
+                    self.sequence_command(camera, f"lcd {destination}", f"get {frame}")
+                    path = destination / frame.name
+                    if not path.is_file():
+                        raise RuntimeError(f"Camera did not download {frame.name}.")
+                    files.append(path)
             for path in files:
-                exposure_times.append(self.exposure_timestamp(path))
                 self.normalize_photo(path)
             prefix = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-            saved = [path.replace(folder / f"{prefix}-{path.name}") for path in files]
+            saved = [path.replace(folder / f"{prefix}-{index}.jpg")
+                     for index, path in enumerate(files)]
         if self.config.get("save_on_camera") is not True:
             for frame in camera_frames:
                 try:
-                    self.camera_command("--folder", str(frame.parent), "--delete-file", frame.name)
-                except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
+                    with self.camera_connection() as camera:
+                        self.sequence_command(camera, f"delete {frame}")
+                except (RuntimeError, OSError) as exc:
                     print(f"Sequence downloaded; could not remove {frame} from camera: {exc}", flush=True)
         return saved
 
@@ -1610,22 +1606,16 @@ class PhotoboothService:
         if self.demo:
             self.make_demo_image(path, "DEMO CAPTURE")
             return path
-        command = self.config.get("camera_command", "gphoto2")
-        if not shutil.which(command):
-            raise RuntimeError(f"Cannot find {command}; install gPhoto2")
-        if self.config.get("save_on_camera") is True:
-            camera_options = ["--set-config-index", "capturetarget=1", "--keep"]
-        else:
-            camera_options = ["--no-keep"]
-        with self.camera_lock:
-            result = subprocess.run(
-                [command, *camera_options, "--capture-image-and-download", "--filename", str(path)],
-                capture_output=True,
-                text=True,
-                timeout=90,
-            )
-        if result.returncode != 0 or not path.exists():
-            raise RuntimeError((result.stderr or result.stdout or "Camera returned no photo").strip()[-400:])
+        with tempfile.TemporaryDirectory(dir=folder) as staging:
+            with self.camera_connection() as camera:
+                command = ("wait-event-and-download 1f" if self.trigger_single_jpeg(camera)
+                           else "capture-image-and-download")
+                self.sequence_command(camera, f"lcd {staging}", command)
+            photos = [photo for photo in Path(staging).iterdir()
+                      if photo.is_file() and photo.suffix.lower() in {".jpg", ".jpeg"}]
+            if len(photos) != 1:
+                raise RuntimeError("Camera did not return one JPEG. Check the image format.")
+            photos[0].replace(path)
         return path
 
     def capture_ratio_dimensions(self):
@@ -1883,7 +1873,10 @@ class PhotoboothService:
             self.flash.off()
             self.flash.close()
         if self.camera_lock.acquire(timeout=20):
-            self.camera_lock.release()
+            try:
+                self.close_camera()
+            finally:
+                self.camera_lock.release()
 
 
 def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
@@ -2038,6 +2031,7 @@ def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
             minimum, min(30, int(service.config.get("sequence_countdown_seconds", 2)))
         )
         result["config"]["save_on_camera"] = service.config.get("save_on_camera") is True
+        result["config"]["gpio_flash_enabled"] = service.config.get("gpio_flash_enabled", True)
         result["config"]["capture_aspect_ratio"] = result["capture_aspect_ratio"]
         result["capture_aspect_ratios"] = CAPTURE_ASPECT_RATIOS
         result["config"]["accent_color"] = configured_accent()

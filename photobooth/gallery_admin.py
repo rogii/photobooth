@@ -25,6 +25,7 @@ SETTING_DEFAULTS = {
     "sequence_interval_seconds": 0.0,
     "idle_photo_wall_columns": 3,
     "result_timeout_seconds": 8,
+    "gpio_flash_enabled": True,
     "gpio_flash_pin": 17,
     "flash_seconds": 0.18,
     "key_single": "a",
@@ -89,13 +90,14 @@ class GalleryAdmin:
             disk = None
         clock = getattr(time, "CLOCK_BOOTTIME", None)
         with booth.state_lock:
+            minimum_countdown = math.ceil(booth.capture_lead(booth.config))
             return {
                 "revision": self.revision(booth.config),
                 "settings": self.settings(booth.config),
                 "choices": self.choices,
                 "limits": {
-                    "countdown_seconds": math.ceil(booth.single_capture_lead(booth.config)),
-                    "sequence_countdown_seconds": booth.minimum_sequence_countdown(),
+                    "countdown_seconds": minimum_countdown,
+                    "sequence_countdown_seconds": minimum_countdown,
                 },
                 "system": {
                     "hostname": socket.gethostname(),
@@ -111,6 +113,7 @@ class GalleryAdmin:
                     "camera_ready": booth.camera_available,
                     "camera_error": booth.camera_error,
                     "busy": booth.busy,
+                    "gpio_flash_enabled": booth.config.get("gpio_flash_enabled", True),
                     "flash_ready": booth.flash_available,
                     "demo": booth.demo,
                     "wifi_ssid": wifi.get("ssid"),
