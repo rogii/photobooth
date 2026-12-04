@@ -10,6 +10,7 @@
   "countdown_seconds": 3,
   "capture_lead_seconds": 1.2,
   "sequence_interval_seconds": 0,
+  "selfie_long_press_seconds": 1.0,
   "flash_seconds": 0.18,
   "key_single": "a",
   "key_sequence": "b",

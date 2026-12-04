@@ -5,6 +5,8 @@ function setupBluetoothRemote(api) {
   const device = dialog.querySelector("#selfie-device");
   const pair = dialog.querySelector("#selfie-pair");
   const forget = dialog.querySelector("#selfie-forget");
+  const holdTime = dialog.querySelector("#selfie-hold-time");
+  const holdSave = dialog.querySelector("#selfie-hold-save");
   const connection = dialog.querySelector("#selfie-connection");
   const message = dialog.querySelector("#selfie-message");
   let busy = false;
@@ -19,6 +21,8 @@ function setupBluetoothRemote(api) {
     device.disabled = busy || device.options.length <= 1;
     pair.disabled = busy || !device.value;
     forget.disabled = busy || !configured;
+    holdTime.disabled = busy || holdTime.defaultValue === "";
+    holdSave.disabled = holdTime.disabled || holdTime.value === holdTime.defaultValue;
   }
 
   function updateOptions(devices) {
@@ -50,6 +54,8 @@ function setupBluetoothRemote(api) {
       const state = await api(scanning ? path : `${path}?status_only=1`);
       if (currentRevision !== revision || !dialog.open) return;
       configured = state.configured;
+      if (holdTime.value === holdTime.defaultValue) holdTime.value = state.selfie_long_press_seconds;
+      holdTime.defaultValue = state.selfie_long_press_seconds;
       showConnection(state.connected ? "Bluetooth remote connected"
         : "No Bluetooth capture device connected");
       if (scanning) {
@@ -80,7 +86,11 @@ function setupBluetoothRemote(api) {
     syncControls();
     message.textContent = pending;
     try {
-      await api(path, body);
+      const state = await api(path, body);
+      if (body.selfie_long_press_seconds !== undefined) {
+        holdTime.value = state.selfie_long_press_seconds;
+        holdTime.defaultValue = holdTime.value;
+      }
       if (body.scan) scanDeadline = Date.now() + 43000;
       if (body.forget) {
         configured = false;
@@ -97,12 +107,22 @@ function setupBluetoothRemote(api) {
   }
 
   document.querySelector("[data-open-bluetooth-remote]").addEventListener("click", () => {
+    holdTime.value = holdTime.defaultValue;
+    syncControls();
     dialog.showModal();
     poll();
   });
   dialog.addEventListener("close", stopPolling);
   scan.addEventListener("click", () => update({ scan: true }, "Scanning for Bluetooth devices…"));
   device.addEventListener("change", syncControls);
+  holdTime.addEventListener("input", syncControls);
+  dialog.querySelector("#selfie-hold-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (!holdSave.disabled) {
+      update({ selfie_long_press_seconds: holdTime.valueAsNumber }, "Saving long press time…",
+        "Long press time saved.");
+    }
+  });
   dialog.querySelector("#selfie-form").addEventListener("submit", (event) => {
     event.preventDefault();
     if (device.value) {
