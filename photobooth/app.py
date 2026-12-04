@@ -298,6 +298,7 @@ class PhotoboothService:
                 "hidden": bool(metadata.get("hidden", False)),
                 "gallery_event_id": metadata.get("gallery_event_id"),
                 "gallery_sync": bool(metadata.get("gallery_sync")),
+                "origin": metadata.get("origin") or ("gallery" if folder.name.startswith("gallery-") else "local"),
                 "active": bool(self.session and self.session.get("id") == folder.name),
             })
         sessions.sort(key=lambda item: item["sort_time"], reverse=True)
@@ -330,7 +331,11 @@ class PhotoboothService:
 
     @staticmethod
     def session_from_item(item):
-        return {key: item[key] for key in ("id", "name", "created_at", "hidden", "photo_dir", "overlay", "overlay_paused", "gallery_event_id", "gallery_sync") if key in item}
+        keys = (
+            "id", "name", "created_at", "hidden", "photo_dir", "overlay", "overlay_paused",
+            "gallery_event_id", "gallery_sync", "origin",
+        )
+        return {key: item[key] for key in keys if key in item}
 
     def footer_logo_path(self, filename):
         if not isinstance(filename, str) or Path(filename).name != filename or not filename.endswith(".png"):
@@ -1065,6 +1070,7 @@ class PhotoboothService:
         selected = {
             "id": session_id, "name": name, "created_at": created_at,
             "hidden": False, "gallery_sync": True,
+            "origin": "gallery" if event_id else "local",
         }
         if event_id:
             selected["gallery_event_id"] = event_id

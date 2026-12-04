@@ -191,7 +191,8 @@ function showSessionPicker(sessions, galleryEvents, galleryLoading) {
     $("#new-session-form").classList.add("hidden");
   }
   const list = $("#session-list");
-  const signature = JSON.stringify([galleryLoading, sessions.map(({id, name}) => [id, name]), galleryEvents]);
+  const savedChoices = sessions.map(({ id, name, created_at, origin }) => ({ id, name, created_at, origin }));
+  const signature = JSON.stringify([galleryLoading, savedChoices, galleryEvents]);
   if (list.dataset.signature === signature) return;
   list.dataset.signature = signature;
   list.replaceChildren();
@@ -205,16 +206,28 @@ function showSessionPicker(sessions, galleryEvents, galleryLoading) {
   }
   const choices = [
     ...galleryEvents.map((session) => ({session, shared: true})),
-    ...sessions.map((session) => ({session, shared: false})),
+    ...savedChoices.map((session) => ({session, shared: false})),
   ];
   choices.forEach(({session, shared}) => {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "session-choice";
-    button.innerHTML = `<strong></strong><span></span>`;
+    button.dataset.origin = shared || session.origin === "gallery" ? "gallery" : "local";
+    button.innerHTML = `
+      <strong></strong>
+      <small class="session-choice-meta"><span class="session-origin"></span><time hidden></time></small>
+    `;
     button.querySelector("strong").textContent = session.name;
-    const date = session.created_at ? new Date(session.created_at).toLocaleString(boothLanguage) : "";
-    button.querySelector("span").textContent = [shared ? t("Join Gallery event") : t("Saved session"), date].filter(Boolean).join(" · ");
+    button.querySelector(".session-origin").textContent = shared
+      ? t("Join Gallery event")
+      : button.dataset.origin === "gallery" ? t("From Gallery") : t("Created locally");
+    const date = new Date(session.created_at);
+    if (session.created_at && !Number.isNaN(date.getTime())) {
+      const timestamp = button.querySelector("time");
+      timestamp.dateTime = session.created_at;
+      timestamp.textContent = date.toLocaleString(boothLanguage);
+      timestamp.hidden = false;
+    }
     button.addEventListener("click", async () => {
       try {
         await api(shared ? "/api/session/join-gallery" : "/api/session/select", { id: session.id });
