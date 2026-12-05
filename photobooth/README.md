@@ -14,6 +14,14 @@ python3 -m venv .venv
 
 Open the kiosk at `localhost:8080` and the regular admin panel at `localhost:8081`. Demo mode creates sample photos without a camera or GPIO.
 
+## Interface languages
+
+Set **Interface language** under **Persistent settings** in either admin panel. The setting applies to the kiosk, both admin panels, the layout picker, and Wi-Fi setup.
+
+English source messages serve as the message IDs and fallback. Flask templates and browser scripts use `t("Message")` with the same catalogs. Use named placeholders such as `{name}` for dynamic values and `boothPlural()` for counted messages. Application messages received as formatted strings from an existing API use the catalog's `patterns` section. Keep user-entered names and filenames as supplied.
+
+To add a language, register its language tag in `localization.py` and add a matching JSON catalog under `locales/`. Run `python3 check-localization.py` to check coverage of marked UI strings and validate placeholders.
+
 ## Install on Raspberry Pi
 
 Use Raspberry Pi OS Desktop. Enable automatic desktop login if the kiosk should start after reboot. Run these commands from the project directory:

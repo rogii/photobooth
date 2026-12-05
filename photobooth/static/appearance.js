@@ -15,7 +15,7 @@
       }
       if (selector && selector.disabled) {
         for (const name of Object.keys(colors)) {
-          selector.add(new Option(name[0].toUpperCase() + name.slice(1), name));
+          selector.add(new Option(t(name[0].toUpperCase() + name.slice(1)), name));
         }
         selector.value = color;
         selector.disabled = false;

@@ -1,14 +1,15 @@
 <!doctype html>
-<html lang="en"{% if local %} class="hide-scrollbars"{% endif %}>
+<html lang="{{ language }}"{% if local %} class="hide-scrollbars"{% endif %}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Capture layout · Photobooth</title>
+  <title>{{ t("Capture layout · Photobooth") }}</title>
   <link rel="stylesheet" href="/static/appearance.css">
   <link rel="stylesheet" href="/static/local-admin.css">
   <link rel="stylesheet" href="/static/event-fonts.css">
   <link rel="stylesheet" href="/static/layout-picker.css">
   <link rel="stylesheet" href="/static/setting-autosave.css">
+  {% include '_localization.html' %}
   <script src="/static/appearance.js" defer></script>
   <script src="/static/setting-autosave.js" defer></script>
   <script src="/static/layout-picker.js" defer></script>
@@ -16,33 +17,33 @@
 <body>
   <main class="wrap">
     <header class="topbar">
-      <h1>Capture layout</h1>
-      <a id="back-to-admin" class="button secondary" href="{{ '/local-admin' if local else '/admin' }}">Back to admin</a>
+      <h1>{{ t("Capture layout") }}</h1>
+      <a id="back-to-admin" class="button secondary" href="{{ '/local-admin' if local else '/admin' }}">{{ t("Back to admin") }}</a>
     </header>
     <form id="layout-form" method="post" action="{{ request.path }}">
       <input type="hidden" name="token" value="{{ session.layout_token }}">
       <fieldset class="layout-options">
-        <legend>Choose a layout</legend>
+        <legend>{{ t("Choose a layout") }}</legend>
         {% for key, name in layouts.items() %}
         <label class="layout-option">
           <img src="/static/layout-previews/{{ key }}.jpg" alt="">
-          <span><input type="radio" name="capture_layout" value="{{ key }}" required {% if config.capture_layout == key %}checked{% endif %}> {{ name }}</span>
+          <span><input type="radio" name="capture_layout" value="{{ key }}" required {% if config.capture_layout == key %}checked{% endif %}> {{ t(name) }}</span>
         </label>
         {% endfor %}
       </fieldset>
       <div data-save-status="capture_layout"></div>
       <div class="font-picker">
-        <label for="event-font">Event name font</label>
+        <label for="event-font">{{ t("Event name font") }}</label>
         <select id="event-font" name="event_font">
           {% for key, name in fonts.items() %}
-          <option value="{{ key }}" {% if config.event_font == key %}selected{% endif %}>{{ name }}</option>
+          <option value="{{ key }}" {% if config.event_font == key %}selected{% endif %}>{{ t(name) }}</option>
           {% endfor %}
         </select>
         <div data-save-status="event_font"></div>
-        <strong id="sample" data-font="{{ config.event_font }}"><span class="event-name">{{ event_name }}</span></strong>
+        <strong id="sample" data-font="{{ config.event_font }}"><span class="event-name">{{ event_name or t("Winter Social") }}</span></strong>
       </div>
-      <noscript><button>Save changes</button></noscript>
-      {% if error or saved %}<span role="status">{{ error or 'Changes saved.' }}</span>{% endif %}
+      <noscript><button>{{ t("Save changes") }}</button></noscript>
+      {% if error or saved %}<span role="status">{{ t(error) if error else t("Changes saved.") }}</span>{% endif %}
     </form>
   </main>
 </body>

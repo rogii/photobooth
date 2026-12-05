@@ -11,3 +11,7 @@ If fetching is blocked because the session cannot write Git metadata such as `.g
 ## Local deployment
 
 For deployment tasks, consult `LAB_SETUP.local.md` if present.
+
+## Chromium on Raspberry Pi
+
+Include `--password-store=basic` whenever launching Chromium on a Raspberry Pi, including for headless tests and screenshots. This prevents Chromium from opening a desktop keyring prompt.

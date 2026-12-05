@@ -2,6 +2,7 @@
   "accent_color": "green",
   "camera_command": "gphoto2",
   "capture_aspect_ratio": "16:9",
+  "language": "en",
   "save_on_camera": false,
   "upload_url": "",
   "upload_token": "",

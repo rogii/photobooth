@@ -8,7 +8,7 @@ async function api(path, body) {
     cache: "no-store",
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
+  if (!response.ok) throw new Error(data.error || t("Request failed ({status})", { status: response.status }));
   return data;
 }
 
@@ -25,6 +25,11 @@ const captureView = $("#capture-view");
 const purgeDialog = $("#purge-confirmation");
 const captureSettingsForm = $("#capture-settings-form");
 const captureSettings = captureSettingsForm && setupSettingAutosave(captureSettingsForm, async (name, value) => {
+  if (name === "language") {
+    await api("/api/local-admin/language", { language: value });
+    window.location.reload();
+    return;
+  }
   const config = await api("/api/local-admin/capture-aspect-ratio", { [name]: value });
   setPhotoAspectRatio(config.capture_aspect_ratio);
 });
@@ -41,7 +46,7 @@ async function refreshPhotos() {
   const settingsVersion = captureSettings?.version;
   photoGrid.replaceChildren();
   updatePhotoActions();
-  $("#photo-summary").textContent = "Loading photos…";
+  $("#photo-summary").textContent = t("Loading photos…");
   try {
     const sessionId = $("#session-filter").value;
     const query = new URLSearchParams({ view: captureView.value });
@@ -56,15 +61,15 @@ async function refreshPhotos() {
     }
     const filter = $("#session-filter");
     const selected = filter.value;
-    filter.replaceChildren(new Option("All sessions", ""));
+    filter.replaceChildren(new Option(t("All sessions"), ""));
     data.sessions.forEach((item) => filter.add(new Option(item.name, item.id)));
     filter.value = data.sessions.some((item) => item.id === selected) ? selected : "";
 
-    $("#photo-summary").textContent = `${data.photos.length} photo${data.photos.length === 1 ? "" : "s"}`;
+    $("#photo-summary").textContent = boothPlural("{count} photo", "{count} photos", data.photos.length);
     if (!data.photos.length) {
       const empty = document.createElement("div");
       empty.className = "empty";
-      empty.textContent = "No photos found for this selection.";
+      empty.textContent = t("No photos found for this selection.");
       photoGrid.append(empty);
     }
     data.photos.forEach((photo) => {
@@ -98,8 +103,8 @@ async function refreshPhotos() {
     updatePhotoActions();
   } catch (error) {
     if (requestId !== photoRequestId) return;
-    $("#photo-summary").textContent = error.message;
-    say(error.message, true);
+    $("#photo-summary").textContent = boothMessage(error.message);
+    say(boothMessage(error.message), true);
   }
 }
 
@@ -108,14 +113,14 @@ function updatePhotoActions() {
   const selected = photoGrid.querySelectorAll('.photo-card[aria-pressed="true"]').length;
   togglePhotoSelection.disabled = movingPhotos || photos.length === 0;
   togglePhotoSelection.textContent = photos.length > 0 && selected === photos.length
-    ? "Unselect all"
-    : "Select all";
+    ? t("Unselect all")
+    : t("Select all");
   $("#delete-selected").disabled = movingPhotos || selected === 0;
   const deletedView = captureView.value === "deleted";
   $("#delete-selected").hidden = deletedView;
   $("#purge-selected").hidden = !deletedView;
   $("#purge-selected").disabled = movingPhotos || selected === 0;
-  $("#delete-selected").textContent = selected ? `Move ${selected} selected to Deleted` : "Move selected to Deleted";
+  $("#delete-selected").textContent = selected ? t("Move {selected} selected to Deleted", { selected }) : t("Move selected to Deleted");
 }
 
 $("#session-filter").addEventListener("change", refreshPhotos);
@@ -143,14 +148,14 @@ async function removePhotos(permanently, pin = "") {
   try {
     if (permanently) {
       const { purged } = await api(`${photoApi}/purge-photos`, { photos, confirm: true, pin });
-      say(`Permanently deleted ${purged} capture${purged === 1 ? "" : "s"}.`);
+      say(boothPlural("Permanently deleted {count} capture.", "Permanently deleted {count} captures.", purged));
     } else {
       const { moved } = await api(`${photoApi}/delete-photos`, { photos });
-      say(`Moved ${moved} capture${moved === 1 ? "" : "s"} to Deleted.`);
+      say(boothPlural("Moved {count} capture to Deleted.", "Moved {count} captures to Deleted.", moved));
     }
     await refreshPhotos();
   } catch (error) {
-    say(error.message, true);
+    say(boothMessage(error.message), true);
   } finally {
     movingPhotos = false;
     updatePhotoActions();
@@ -184,25 +189,25 @@ if ($("#kiosk-link")) {
 
   function startPinChange() {
     newPin = "";
-    pinTitle.textContent = "Enter new PIN";
-    pinInstructions.textContent = "Choose a four-digit admin PIN.";
+    pinTitle.textContent = t("Enter new PIN");
+    pinInstructions.textContent = t("Choose a four-digit admin PIN.");
     changePinKeypad.reset(4);
   }
 
   const changePinKeypad = setupPinKeypad(pinDialog.querySelector("form"), async (pin) => {
     if (!newPin) {
       newPin = pin;
-      pinTitle.textContent = "Confirm new PIN";
-      pinInstructions.textContent = "Enter the same PIN again.";
+      pinTitle.textContent = t("Confirm new PIN");
+      pinInstructions.textContent = t("Enter the same PIN again.");
       return;
     }
     if (newPin !== pin) {
       startPinChange();
-      throw new Error("The PINs did not match. Choose a new PIN and try again.");
+      throw new Error(t("The PINs did not match. Choose a new PIN and try again."));
     }
     await api("/api/local-admin/pin", { admin_pin: newPin, confirm_pin: pin });
     pinDialog.close();
-    say("Admin PIN updated.");
+    say(t("Admin PIN updated."));
   });
 
   $("#change-pin").addEventListener("click", () => {
@@ -216,9 +221,9 @@ if ($("#kiosk-link")) {
   pinDialog.addEventListener("close", () => { newPin = ""; });
 
   const systemActions = [
-    { id: "exit-kiosk", label: "Exit to desktop", description: "The kiosk browser will close and the photobooth service will keep running.", message: "Closing the kiosk browser…" },
-    { id: "reboot", label: "Restart", description: "The photobooth will be unavailable while the Raspberry Pi restarts.", message: "Raspberry Pi is restarting…" },
-    { id: "shutdown", label: "Shut down", description: "The photobooth will be unavailable until the Raspberry Pi is powered on again.", message: "Raspberry Pi is shutting down…" },
+    { id: "exit-kiosk", label: t("Exit to desktop"), description: t("The kiosk browser will close and the photobooth service will keep running."), message: t("Closing the kiosk browser…") },
+    { id: "reboot", label: t("Restart"), description: t("The photobooth will be unavailable while the Raspberry Pi restarts."), message: t("Raspberry Pi is restarting…") },
+    { id: "shutdown", label: t("Shut down"), description: t("The photobooth will be unavailable until the Raspberry Pi is powered on again."), message: t("Raspberry Pi is shutting down…") },
   ];
   const confirmation = $("#system-confirmation");
   const confirmButton = $("#confirm-system-action");
@@ -229,7 +234,7 @@ if ($("#kiosk-link")) {
     const button = systemButtons[index];
     button.addEventListener("click", () => {
       selectedAction = action;
-      $("#system-confirmation-title").textContent = `${button.textContent}?`;
+      $("#system-confirmation-title").textContent = t("{action}?", { action: button.textContent });
       $("#system-confirmation-description").textContent = action.description;
       confirmButton.textContent = action.label;
       confirmButton.classList.toggle("danger", button.classList.contains("danger"));
@@ -246,7 +251,7 @@ if ($("#kiosk-link")) {
     try {
       await api(`/api/local-admin/${id}`, {});
     } catch (error) {
-      say(error.message, true);
+      say(boothMessage(error.message), true);
       systemButtons.forEach((button) => { button.disabled = false; });
     }
   });

@@ -13,7 +13,7 @@ const autosave = setupSettingAutosave(form, async (name, value) => {
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok || !data.saved) {
-    throw new Error(data.error || "Reopen the layout picker or try saving again.");
+    throw new Error(data.error || t("Reopen the layout picker or try saving again."));
   }
 });
 

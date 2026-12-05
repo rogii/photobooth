@@ -38,7 +38,7 @@ function setupPinKeypad(form, onComplete) {
     try {
       await onComplete(digits);
     } catch (failure) {
-      error.textContent = failure.message;
+      error.textContent = boothMessage(failure.message);
     } finally {
       digits = "";
       renderDigits();

@@ -30,7 +30,7 @@ function setupBluetoothRemote(api) {
     if (listedDevices === snapshot) return;
     listedDevices = snapshot;
     const selected = device.value;
-    device.replaceChildren(new Option("Choose a device", ""));
+    device.replaceChildren(new Option(t("Choose a device"), ""));
     for (const { name, address } of devices) {
       device.add(new Option(name === address ? address : `${name} (${address})`, address));
     }
@@ -56,13 +56,13 @@ function setupBluetoothRemote(api) {
       configured = state.configured;
       if (holdTime.value === holdTime.defaultValue) holdTime.value = state.selfie_long_press_seconds;
       holdTime.defaultValue = state.selfie_long_press_seconds;
-      showConnection(state.connected ? "Bluetooth remote connected"
-        : "No Bluetooth capture device connected");
+      showConnection(state.connected ? t("Bluetooth remote connected")
+        : t("No Bluetooth capture device connected"));
       if (scanning) {
         updateOptions(state.devices);
         if (Date.now() >= scanDeadline) {
           scanDeadline = 0;
-          message.textContent = state.devices.length ? "Scan complete." : "No devices found. Check pairing mode and scan again.";
+          message.textContent = state.devices.length ? t("Scan complete.") : t("No devices found. Check pairing mode and scan again.");
         }
       }
       syncControls();
@@ -70,9 +70,9 @@ function setupBluetoothRemote(api) {
       if (currentRevision !== revision || !dialog.open) return;
       if (scanning) {
         scanDeadline = 0;
-        message.textContent = error.message;
+        message.textContent = boothMessage(error.message);
       } else {
-        showConnection(error.message);
+        showConnection(boothMessage(error.message));
       }
     }
     timer = setTimeout(poll, 2000);
@@ -98,7 +98,7 @@ function setupBluetoothRemote(api) {
       }
       if (success) message.textContent = success;
     } catch (error) {
-      message.textContent = error.message;
+      message.textContent = boothMessage(error.message);
     } finally {
       busy = false;
       syncControls();
@@ -113,22 +113,22 @@ function setupBluetoothRemote(api) {
     poll();
   });
   dialog.addEventListener("close", stopPolling);
-  scan.addEventListener("click", () => update({ scan: true }, "Scanning for Bluetooth devices…"));
+  scan.addEventListener("click", () => update({ scan: true }, t("Scanning for Bluetooth devices…")));
   device.addEventListener("change", syncControls);
   holdTime.addEventListener("input", syncControls);
   dialog.querySelector("#selfie-hold-form").addEventListener("submit", (event) => {
     event.preventDefault();
     if (!holdSave.disabled) {
-      update({ selfie_long_press_seconds: holdTime.valueAsNumber }, "Saving long press time…",
-        "Long press time saved.");
+      update({ selfie_long_press_seconds: holdTime.valueAsNumber }, t("Saving long press time…"),
+        t("Long press time saved."));
     }
   });
   dialog.querySelector("#selfie-form").addEventListener("submit", (event) => {
     event.preventDefault();
     if (device.value) {
-      update({ address: device.value }, "Pairing or reconnecting…",
-        "Remote saved. With a session active, press a remote button to test capture.");
+      update({ address: device.value }, t("Pairing or reconnecting…"),
+        t("Remote saved. With a session active, press a remote button to test capture."));
     }
   });
-  forget.addEventListener("click", () => update({ forget: true }, "Forgetting Bluetooth remote…", "Bluetooth remote forgotten."));
+  forget.addEventListener("click", () => update({ forget: true }, t("Forgetting Bluetooth remote…"), t("Bluetooth remote forgotten.")));
 }
