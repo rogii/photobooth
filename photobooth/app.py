@@ -88,6 +88,15 @@ EVENT_FONTS = {
 }
 DEFAULT_ACCENT = "green"
 FOOTER_LOGO_UPLOAD_LIMIT = 2 * 1024 * 1024
+STANDARD_LOGO_DIR = BASE / "static" / "standard-logos"
+STANDARD_LOGOS = json.loads((STANDARD_LOGO_DIR / "logos.json").read_text())
+
+
+def valid_shared_logo_id(value):
+    if not isinstance(value, str) or not re.fullmatch(r"(?:[a-f0-9]{32}|[a-f0-9]{64})--.{1,48}\.png", value):
+        return False
+    name = value.split("--", 1)[1][:-4]
+    return all(char.isalnum() or char in " -_" for char in name)
 
 
 def exit_kiosk_browser():
@@ -340,17 +349,34 @@ class PhotoboothService:
     def footer_logo_path(self, filename):
         if not isinstance(filename, str) or Path(filename).name != filename or not filename.endswith(".png"):
             raise ValueError("Footer logo not found")
-        path = self.footer_logo_dir / filename
-        if not path.is_file() or path.is_symlink():
+        if filename in STANDARD_LOGOS:
+            return STANDARD_LOGO_DIR / filename
+        shared = self.gallery_logo_library(self.gallery_target()[0])
+        if ((shared / f".{filename}").exists()
+                or (self.footer_logo_dir / ".hidden" / filename).exists()):
             raise ValueError("Footer logo not found")
-        return path
+        for folder in (self.footer_logo_dir, shared):
+            path = folder / filename
+            if path.is_file() and not path.is_symlink():
+                return path
+        raise ValueError("Footer logo not found")
+
+    def gallery_logo_library(self, endpoint):
+        key = hashlib.sha256(endpoint.encode()).hexdigest()
+        return self.footer_logo_dir / ".gallery" / key
 
     def list_footer_logos(self):
-        return [
-            {"id": path.name, "name": path.stem.partition("--")[2] or path.stem}
-            for path in sorted(self.footer_logo_dir.glob("*.png"))
-            if path.is_file() and not path.is_symlink()
-        ]
+        shared = self.gallery_logo_library(self.gallery_target()[0])
+        uploads = {path.name for folder in (self.footer_logo_dir, shared)
+                   for path in folder.glob("*.png") if path.is_file() and not path.is_symlink()}
+        logos = [{"id": filename, "name": name, "standard": True} for filename, name in STANDARD_LOGOS.items()]
+        for filename in sorted(uploads, key=lambda value: value.partition("--")[-1].casefold()):
+            try:
+                path = self.footer_logo_path(filename)
+            except ValueError:
+                continue
+            logos.append({"id": filename, "name": path.stem.partition("--")[2] or path.stem, "standard": False})
+        return logos
 
     def add_footer_logo(self, upload):
         if not upload or not upload.filename:
@@ -375,6 +401,7 @@ class PhotoboothService:
             pending = Path(temp_dir) / "logo.png"
             logo.save(pending, "PNG")
             pending.replace(self.footer_logo_dir / filename)
+        self.gallery_wakeup.set()
 
     def set_active_footer_logo(self, filename):
         with self.state_lock:
@@ -385,6 +412,7 @@ class PhotoboothService:
             self.footer_logo_marker.unlink(missing_ok=True)
         else:
             self.footer_logo_path(filename)
+            self.footer_logo_dir.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(dir=self.footer_logo_dir) as temp_dir:
                 pending = Path(temp_dir) / "active"
                 pending.write_text(filename, encoding="utf-8")
@@ -393,10 +421,15 @@ class PhotoboothService:
 
     def remove_footer_logo(self, filename):
         with self.state_lock:
-            path = self.footer_logo_path(filename)
+            self.footer_logo_path(filename)
+            if filename in STANDARD_LOGOS:
+                raise ValueError("Footer logo not found")
             if filename == self.active_footer_logo:
                 self._set_active_footer_logo(None)
-            path.unlink()
+            hidden = self.footer_logo_dir / ".hidden"
+            hidden.mkdir(exist_ok=True, parents=True)
+            (hidden / filename).touch()
+            (self.footer_logo_dir / filename).unlink(missing_ok=True)
 
     def session_overlay_path(self, session):
         shared = self.gallery_asset_path(session, "overlay")
@@ -839,6 +872,12 @@ class PhotoboothService:
             selfie_connected = self.selfie_connected
             sessions = self.list_sessions(include_hidden=True)
             gallery_logo = self.gallery_asset_path(session, "logo")
+            active_footer_logo = self.active_footer_logo
+            if active_footer_logo:
+                try:
+                    self.footer_logo_path(active_footer_logo)
+                except ValueError:
+                    active_footer_logo = None
             gallery_target = self.gallery_target()
             return {
                 "session": session,
@@ -881,7 +920,7 @@ class PhotoboothService:
                 "language": self.config["language"],
                 "event_font": self.config["event_font"],
                 "photo_wall_columns": photo_wall_columns,
-                "active_footer_logo": self.active_footer_logo,
+                "active_footer_logo": active_footer_logo,
                 "gallery_logo": gallery_logo.stem if gallery_logo else None,
                 "gallery_overlay": bool(self.gallery_asset_path(session, "overlay")),
                 "host_info": self.host_info(),
@@ -1710,12 +1749,15 @@ class PhotoboothService:
         image.save(path, format="JPEG", quality=88)
 
     @staticmethod
-    def gallery_request(url, token, *, payload=None, binary=False):
+    def gallery_request(url, token, *, payload=None, binary=False, png=None):
         headers = {"Authorization": f"Bearer {token}"}
         data = None
         if payload is not None:
             data = json.dumps(payload).encode()
             headers["Content-Type"] = "application/json"
+        elif png is not None:
+            data = png
+            headers["Content-Type"] = "image/png"
         request = urllib.request.Request(url, data=data, headers=headers, method="PUT" if data else "GET")
         with urllib.request.urlopen(request, timeout=5) as response:
             return response.read(8 * 1024 * 1024 + 1) if binary else json.load(response)
@@ -1757,6 +1799,54 @@ class PhotoboothService:
             pending = Path(temp_dir) / path.name
             pending.write_bytes(contents)
             pending.replace(path)
+
+    def sync_logo_library(self, endpoint, token):
+        api = self.gallery_api(endpoint)
+        if not api:
+            return
+        logos = self.gallery_request(f"{api}/logos", token)["logos"]
+        shared = self.gallery_logo_library(endpoint)
+        shared.mkdir(parents=True, exist_ok=True)
+        known_ids = set()
+        for logo in logos:
+            if (endpoint, token) != self.gallery_target() or self.stop_event.is_set():
+                return
+            filename, revision = logo["id"], logo["revision"]
+            if not valid_shared_logo_id(filename):
+                continue
+            known_ids.add(filename)
+            path = shared / filename
+            removed = shared / f".{filename}"
+            if revision is None:
+                if not removed.exists():
+                    removed.touch()
+                path.unlink(missing_ok=True)
+                (self.footer_logo_dir / filename).unlink(missing_ok=True)
+                continue
+            if path.is_file():
+                continue
+            url = f"{api}/logos/{urllib.parse.quote(filename, safe='')}"
+            try:
+                content = self.gallery_request(url, token, binary=True)
+            except urllib.error.HTTPError as error:
+                if error.code == 404:
+                    continue
+                raise
+            if hashlib.sha256(content).hexdigest() != revision:
+                continue
+            self.write_gallery_file(path, content)
+            removed.unlink(missing_ok=True)
+        for path in self.footer_logo_dir.glob("*.png"):
+            if (endpoint, token) != self.gallery_target() or self.stop_event.is_set():
+                return
+            if path.name in known_ids or not valid_shared_logo_id(path.name) or path.is_symlink():
+                continue
+            try:
+                content = path.read_bytes()
+            except FileNotFoundError:
+                continue
+            url = f"{api}/logos/{urllib.parse.quote(path.name, safe='')}"
+            self.gallery_request(url, token, png=content)
 
     def sync_gallery_assets(self, endpoint, token, event):
         assets = event.get("assets", {})
@@ -1873,6 +1963,13 @@ class PhotoboothService:
                     with self.state_lock:
                         if target == self.gallery_target() and self.gallery_catalog[0] != target:
                             self.gallery_catalog = (target, [])
+                try:
+                    self.sync_logo_library(endpoint, token)
+                except urllib.error.HTTPError as error:
+                    if error.code not in {401, 403, 404}:
+                        print(f"Gallery logo sync pending: {error}")
+                except (OSError, ValueError, KeyError, TypeError) as error:
+                    print(f"Gallery logo sync pending: {error}")
             self.gallery_wakeup.wait(10)
 
     def upload_worker(self):

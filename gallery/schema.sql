@@ -78,6 +78,23 @@ CREATE TABLE IF NOT EXISTS event_assets (
     PRIMARY KEY (event_id, kind)
 );
 
+DO $$
+BEGIN
+    IF to_regclass('logo_library') IS NULL THEN
+        CREATE TABLE logo_library (
+            id text PRIMARY KEY,
+            revision text NOT NULL,
+            png bytea
+        );
+        INSERT INTO logo_library (id, revision, png)
+        SELECT DISTINCT ON (revision) revision || '--Event logo.png', revision, png
+        FROM event_assets
+        WHERE kind = 'logo'
+        ORDER BY revision, event_id;
+    END IF;
+END
+$$;
+
 CREATE TABLE IF NOT EXISTS booth_admin_status (
     booth_id uuid PRIMARY KEY REFERENCES booths (id) ON DELETE CASCADE,
     last_seen timestamptz NOT NULL,

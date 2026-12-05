@@ -48,6 +48,35 @@ nav { margin-top: 1.5rem; }
 .event-editor { display: grid; gap: .75rem; max-width: 34rem; }
 .event-editor fieldset { display: grid; gap: .5rem; min-width: 0; }
 .asset-preview { display: block; max-width: min(100%, 16rem); max-height: 10rem; object-fit: contain; }
+.logo-group, .logo-upload { margin-top: .5rem; }
+.logo-group h2 { font-size: .95rem; margin-bottom: .35rem; }
+.logo-options, .logo-library {
+  display: grid;
+  gap: .5rem;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 5.75rem), 1fr));
+}
+.logo-options label, .logo-library form {
+  align-content: center;
+  justify-items: center;
+  background: #21252a;
+  border: 1px solid #838990;
+  border-radius: .4rem;
+  display: grid;
+  gap: .25rem;
+  min-height: 4.5rem;
+  overflow-wrap: anywhere;
+  padding: .5rem .3rem;
+  position: relative;
+  text-align: center;
+}
+.logo-options label { cursor: pointer; font-size: .8rem; }
+.logo-options label:has(input:checked) { border-color: #f6ce85; background: #3a3225; }
+.logo-options label:focus-within { outline: 2px solid #f6ce85; outline-offset: 2px; }
+.logo-options input { position: absolute; inset: .15rem auto auto .25rem; width: 1px; height: 1px; opacity: 0; }
+.logo-options img, .logo-library img { width: 3.75rem; height: 2.5rem; object-fit: contain; }
+.logo-library { grid-template-columns: repeat(auto-fill, minmax(min(100%, 9rem), 1fr)); max-width: 46rem; }
+.logo-library form { align-content: start; gap: .5rem; }
+.logo-library button { border-color: #ffb1a3; color: #ffb1a3; }
 .booth-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: .75rem; }
 .booth-stats div { padding: .6rem .8rem; border: 1px solid #49484d; border-radius: .45rem; }
 .booth-stats dt { font-weight: 600; }

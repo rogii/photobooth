@@ -2,7 +2,7 @@
 {% block title %}Manage events | Photobooth Gallery{% endblock %}
 {% block content %}
   <h1>Manage events</h1>
-  <p><a href="{{ url_for('prepare_event') }}">Prepare an event</a></p>
+  <p><a href="{{ url_for('prepare_event') }}">Prepare an event</a> · <a href="{{ url_for('admin_logos') }}">Manage logos</a></p>
   {% for event in events %}
     <section class="event">
       <h2><a href="{{ url_for('browse', event_id=event.id) }}">{{ event.name }}</a></h2>
