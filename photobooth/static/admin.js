@@ -214,48 +214,50 @@ function renderFooterLogos(logos, activeId) {
   const snapshot = JSON.stringify([logos, activeId]);
   if (snapshot === renderedFooterLogos) return;
   renderedFooterLogos = snapshot;
+  const focusedLogo = document.activeElement?.dataset.logo;
+  const standardList = $("#standard-logo-list");
   const list = $("#footer-logo-list");
+  standardList.replaceChildren();
   list.replaceChildren();
-  if (!logos.length) {
-    list.textContent = t("No saved logos");
-    return;
-  }
-  for (const { id, name } of logos) {
+  for (const { id, name: label, standard } of logos) {
+    const name = standard ? t(label) : label;
     const active = id === activeId;
-    const row = document.createElement("div");
-    row.className = "session-admin-row";
+    const card = document.createElement("div");
+    card.className = "footer-logo-card";
     const preview = document.createElement("img");
     preview.className = "footer-logo-preview";
     preview.src = `/api/footer-logos/${encodeURIComponent(id)}`;
     preview.alt = "";
-    const label = document.createElement("strong");
-    label.className = "footer-logo-name";
-    label.textContent = active ? t("{name} (active)", { name }) : name;
-
-    const actions = document.createElement("div");
-    actions.className = "session-admin-actions";
+    const caption = document.createElement("span");
+    caption.textContent = name;
     const toggle = document.createElement("button");
     toggle.type = "button";
-    toggle.className = "secondary";
-    toggle.textContent = active ? t("Deactivate") : t("Activate");
-    toggle.setAttribute("aria-label", active ? t("Deactivate {name}", { name }) : t("Activate {name}", { name }));
+    toggle.className = "footer-logo-choice";
+    toggle.dataset.logo = id;
+    toggle.setAttribute("aria-pressed", String(active));
+    toggle.append(preview, caption);
     toggle.addEventListener("click", () => updateFooterLogos(
       "/active", { id: active ? null : id }, active ? t("Logo deactivated") : t("Logo activated")
     ));
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.className = "danger";
-    remove.textContent = t("Remove");
-    remove.setAttribute("aria-label", t("Remove {name}", { name }));
-    remove.addEventListener("click", () => {
-      if (confirm(t("Remove “{name}” from the footer logo library?", { name }))) {
-        updateFooterLogos("/remove", { id }, t("Logo removed"));
-      }
-    });
-    actions.append(toggle, remove);
-    row.append(preview, label, actions);
-    list.append(row);
+    card.append(toggle);
+    if (!standard) {
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "footer-logo-hide";
+      remove.textContent = t("Hide");
+      remove.setAttribute("aria-label", t("Hide {name} on this booth", { name }));
+      remove.addEventListener("click", async () => {
+        if (confirm(t("Hide this logo on this booth?"))
+            && await updateFooterLogos("/remove", { id }, t("Logo hidden on this booth"))) {
+          $("#footer-logo-file").focus();
+        }
+      });
+      card.append(remove);
+    }
+    (standard ? standardList : list).append(card);
+    if (focusedLogo === id) toggle.focus();
   }
+  $("#uploaded-logos").hidden = !list.childElementCount;
 }
 
 $("#footer-logo-form").addEventListener("submit", async (event) => {

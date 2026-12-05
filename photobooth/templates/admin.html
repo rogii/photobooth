@@ -120,12 +120,18 @@
         <form method="dialog"><button class="secondary" autofocus>{{ t("Close") }}</button></form>
       </header>
       <div class="panel-content">
-        <p class="muted">{{ t("Activate a logo to show it beside the session name on the Photo Wall. Saved logos can be reused across sessions.") }}</p>
+        <p class="muted">{{ t("Choose a footer logo for this booth. An event logo set in Gallery takes priority.") }}</p>
+        <h3 id="standard-logos-heading">{{ t("Standard logos") }}</h3>
+        <div id="standard-logo-list" class="footer-logo-list" role="group" aria-labelledby="standard-logos-heading"></div>
+        <div id="uploaded-logos" hidden>
+          <h3 id="uploaded-logos-heading">{{ t("Uploaded logos") }}</h3>
+          <div id="footer-logo-list" class="footer-logo-list" role="group" aria-labelledby="uploaded-logos-heading"></div>
+        </div>
         <form id="footer-logo-form">
-          <label>{{ t("Logo image") }}<input id="footer-logo-file" type="file" accept="image/png,image/jpeg,image/webp" required></label>
+          <label>{{ t("Logo image") }}<input id="footer-logo-file" type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="footer-logo-help" required></label>
           <button>{{ t("Upload logo") }}</button>
         </form>
-        <div id="footer-logo-list" class="footer-logo-list"></div>
+        <small id="footer-logo-help" class="muted">{{ t("Uploads are shared with Gallery when the booth is connected.") }}</small>
         <div id="footer-logo-message" class="muted" role="status"></div>
       </div>
     </dialog>

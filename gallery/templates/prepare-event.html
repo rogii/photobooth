@@ -38,12 +38,44 @@
     </fieldset>
     <fieldset>
       <legend>Event logo</legend>
-      <label for="logo">PNG, JPEG, or WebP, up to 2 MB</label>
-      <input id="logo" name="logo" type="file" accept="image/png,image/jpeg,image/webp">
-      {% if assets.logo %}
-        <img class="asset-preview" src="{{ url_for('admin_event_asset', event_id=event.id, kind='logo', revision=assets.logo) }}" alt="Current event logo">
-        <label><input type="checkbox" name="remove_logo" value="1"> Remove logo</label>
+      <div class="logo-options">
+        {% if assets.logo %}
+          <label><input type="radio" name="logo_choice" value="keep"{% if logo_choice == 'keep' %} checked{% endif %}>
+            <img src="{{ url_for('admin_event_asset', event_id=event.id, kind='logo', revision=assets.logo) }}" alt="">
+            <span>Current logo</span>
+          </label>
+        {% endif %}
+        <label><input type="radio" name="logo_choice" value="none"{% if logo_choice == 'none' %} checked{% endif %}>
+          <span>No logo</span>
+        </label>
+      </div>
+      <div class="logo-group" role="group" aria-labelledby="standard-logos-heading">
+        <h2 id="standard-logos-heading">Standard logos</h2>
+        <div class="logo-options">
+          {% for id, label in standard_logos.items() %}
+            <label><input type="radio" name="logo_choice" value="{{ id }}"{% if logo_choice == id %} checked{% endif %}>
+              <img src="{{ url_for('static', filename='standard-logos/' ~ id) }}" alt="">
+              <span>{{ label }}</span>
+            </label>
+          {% endfor %}
+        </div>
+      </div>
+      {% if uploaded_logos %}
+        <div class="logo-group" role="group" aria-labelledby="uploaded-logos-heading">
+          <h2 id="uploaded-logos-heading">Uploaded logos</h2>
+          <div class="logo-options">
+            {% for id, label in uploaded_logos %}
+              <label><input type="radio" name="logo_choice" value="{{ id }}"{% if logo_choice == id %} checked{% endif %}>
+                <img src="{{ url_for('admin_logo', logo_id=id) }}" alt="">
+                <span>{{ label }}</span>
+              </label>
+            {% endfor %}
+          </div>
+        </div>
       {% endif %}
+      <label class="logo-upload" for="logo">Upload a new logo</label>
+      <input id="logo" name="logo" type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="logo-upload-help">
+      <small id="logo-upload-help">PNG, JPEG, or WebP, up to 2 MB. Saving an upload uses it for this event and adds it to the shared library.</small>
     </fieldset>
     {% if error %}<p role="alert">{{ error }}</p>{% endif %}
     <div><button type="submit">{{ "Save event" if event else "Create event" }}</button> <a href="{{ url_for('admin') }}">Cancel</a></div>

@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import io
+import json
 import os
 import re
 import secrets
@@ -20,6 +21,7 @@ from PIL import Image, ImageOps
 from psycopg.rows import dict_row
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
+from werkzeug.utils import secure_filename
 
 from backup import register_backup
 from booth_admin import booth_status_rows, register_booth_admin
@@ -30,6 +32,21 @@ from capture_media import (
 
 PAGE_SIZE = 48
 SLIDESHOW_TRANSITIONS = {"instant": "Instant", "fade": "Fade", "slide": "Slide", "zoom": "Zoom"}
+STANDARD_LOGO_DIR = Path(__file__).resolve().parent / "static" / "standard-logos"
+STANDARD_LOGOS = json.loads((STANDARD_LOGO_DIR / "logos.json").read_text())
+
+
+def valid_logo_id(value):
+    if not isinstance(value, str) or not re.fullmatch(r"(?:[a-f0-9]{32}|[a-f0-9]{64})--.{1,48}\.png", value):
+        return False
+    name = value.split("--", 1)[1][:-4]
+    return all(char.isalnum() or char in " -_" for char in name)
+
+
+def logo_library(connection):
+    rows = connection.execute("SELECT id FROM logo_library WHERE png IS NOT NULL ORDER BY id").fetchall()
+    return sorted(((row["id"], row["id"].split("--", 1)[1][:-4]) for row in rows),
+                  key=lambda logo: logo[1].casefold())
 
 
 def database():
@@ -192,10 +209,10 @@ def bind_event(connection, booth_id, source_id, name, requested_event):
     return requested_event
 
 
-def prepared_asset(upload, kind):
+def prepared_asset(stream, kind):
     limit = 8 * 1024 * 1024 if kind == "overlay" else 2 * 1024 * 1024
     formats = ("PNG", "WEBP") if kind == "overlay" else ("PNG", "JPEG", "WEBP")
-    raw = upload.stream.read(limit + 1)
+    raw = stream.read(limit + 1)
     if len(raw) > limit:
         raise ValueError(f"Choose a {kind} no larger than {limit // (1024 * 1024)} MB.")
     try:
@@ -240,7 +257,7 @@ def create_app():
         ADMIN_PASSWORD=os.environ["GALLERY_ADMIN_PASSWORD"],
         SECRET_KEY=os.environ["GALLERY_SECRET_KEY"],
         MAX_CONTENT_LENGTH=32 * 1024 * 1024,
-        MAX_FORM_PARTS=8,
+        MAX_FORM_PARTS=12,
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=os.getenv("GALLERY_SECURE_COOKIES", "1") == "1",
@@ -324,6 +341,42 @@ def create_app():
         connection = database()
         authenticated_booth(connection)
         return asset_png(connection, event_id, kind, revision)
+
+    @app.get("/api/booth/logos")
+    def booth_logos():
+        connection = database()
+        authenticated_booth(connection)
+        rows = connection.execute(
+            "SELECT id, CASE WHEN png IS NOT NULL THEN revision END AS revision FROM logo_library ORDER BY id"
+        ).fetchall()
+        return jsonify(logos=rows)
+
+    def library_logo_png(logo_id):
+        row = database().execute("SELECT png FROM logo_library WHERE id = %s", (logo_id,)).fetchone()
+        if not row or row["png"] is None:
+            abort(404)
+        return Response(row["png"], mimetype="image/png")
+
+    @app.route("/api/booth/logos/<logo_id>", methods=["GET", "PUT"])
+    def booth_logo(logo_id):
+        connection = database()
+        authenticated_booth(connection)
+        if not valid_logo_id(logo_id):
+            abort(404)
+        if request.method == "GET":
+            return library_logo_png(logo_id)
+        if request.mimetype != "image/png":
+            abort(415)
+        try:
+            png = prepared_asset(request.stream, "logo")
+        except ValueError as exc:
+            abort(400, description=str(exc))
+        # A retry cannot overwrite a logo or restore a removed library entry.
+        connection.execute(
+            "INSERT INTO logo_library (id, revision, png) VALUES (%s, %s, %s) ON CONFLICT (id) DO NOTHING",
+            (logo_id, hashlib.sha256(png).hexdigest(), png),
+        )
+        return jsonify(saved=True)
 
     @app.get("/events/<uuid:event_id>/logo/<revision>")
     def event_logo(event_id, revision):
@@ -584,16 +637,23 @@ def create_app():
         defaults = {"slideshow_seconds": 5, "slideshow_transition": "instant", "slideshow_live_seconds": 10}
         settings = {key: event[key] if event else default for key, default in defaults.items()}
         is_public = event["is_public"] if event else False
-        if request.method == "GET":
+
+        def editor(**context):
             return render_template(
-                "prepare-event.html", event=event, assets=assets,
-                is_public=is_public, transitions=SLIDESHOW_TRANSITIONS, **settings,
+                "prepare-event.html", event=event, assets=assets, is_public=is_public,
+                transitions=SLIDESHOW_TRANSITIONS, standard_logos=STANDARD_LOGOS,
+                uploaded_logos=logo_library(connection), **settings, **context,
             )
+
+        logo_choice = "keep" if assets.get("logo") else "none"
+        if request.method == "GET":
+            return editor(logo_choice=logo_choice)
         check_csrf()
         name = request.form.get("name", "").strip()
         settings = {key: request.form.get(key, value) for key, value in settings.items()}
         is_public = request.form.get("visibility", "public" if is_public else "unlisted") == "public"
         changes = {}
+        new_logo_id = None
         try:
             for key, label in (("slideshow_seconds", "slideshow interval"), ("slideshow_live_seconds", "Live duration")):
                 try:
@@ -607,20 +667,37 @@ def create_app():
                 raise ValueError("Choose an available slideshow transition.")
             if not 1 <= len(name) <= 200 or "\x00" in name:
                 raise ValueError("Enter an event name of up to 200 characters.")
-            for kind in ("overlay", "logo"):
-                upload = request.files.get(kind)
-                if upload and upload.filename:
-                    changes[kind] = prepared_asset(upload, kind)
-                elif request.form.get(f"remove_{kind}") == "1":
-                    changes[kind] = None
+            overlay = request.files.get("overlay")
+            if overlay and overlay.filename:
+                changes["overlay"] = prepared_asset(overlay.stream, "overlay")
+            elif request.form.get("remove_overlay") == "1":
+                changes["overlay"] = None
+            logo_choice = request.form.get("logo_choice", logo_choice)
+            upload = request.files.get("logo")
+            if upload and upload.filename:
+                changes["logo"] = prepared_asset(upload.stream, "logo")
+                logo_name = secure_filename(Path(upload.filename).stem)[:48] or "Logo"
+                new_logo_id = f"{uuid.uuid4().hex}--{logo_name}.png"
+            elif logo_choice == "none" or request.form.get("remove_logo") == "1":
+                changes["logo"] = None
+            elif logo_choice in STANDARD_LOGOS:
+                changes["logo"] = (STANDARD_LOGO_DIR / logo_choice).read_bytes()
+            elif logo_choice != "keep":
+                row = connection.execute("SELECT png FROM logo_library WHERE id = %s", (logo_choice,)).fetchone()
+                if not row or row["png"] is None:
+                    raise ValueError("Choose an available logo.")
+                changes["logo"] = row["png"]
         except ValueError as exc:
-            return render_template(
-                "prepare-event.html", event=event, assets=assets, name=name,
-                is_public=is_public, transitions=SLIDESHOW_TRANSITIONS, error=str(exc), **settings,
-            ), 400
+            return editor(name=name, logo_choice=logo_choice, error=str(exc)), 400
         values = (name, is_public, settings["slideshow_seconds"], settings["slideshow_transition"],
                   settings["slideshow_live_seconds"])
         with connection.transaction():
+            if new_logo_id:
+                png = changes["logo"]
+                connection.execute(
+                    "INSERT INTO logo_library (id, revision, png) VALUES (%s, %s, %s)",
+                    (new_logo_id, hashlib.sha256(png).hexdigest(), png),
+                )
             if event_id:
                 connection.execute(
                     """
@@ -648,6 +725,28 @@ def create_app():
                         (event_id, kind, hashlib.sha256(png).hexdigest(), png),
                     )
         return redirect(url_for("admin"))
+
+    @app.get("/admin/logos")
+    def admin_logos():
+        if not is_admin():
+            abort(403)
+        return render_template("logos.html", uploaded_logos=logo_library(database()))
+
+    @app.get("/admin/logos/<logo_id>")
+    def admin_logo(logo_id):
+        if not is_admin():
+            abort(403)
+        return library_logo_png(logo_id)
+
+    @app.post("/admin/logos/<logo_id>/remove")
+    def remove_library_logo(logo_id):
+        if not is_admin():
+            abort(403)
+        check_csrf()
+        if not valid_logo_id(logo_id):
+            abort(404)
+        database().execute("UPDATE logo_library SET png = NULL WHERE id = %s", (logo_id,))
+        return redirect(url_for("admin_logos"))
 
     @app.get("/admin/events/<uuid:event_id>/assets/<kind>/<revision>")
     def admin_event_asset(event_id, kind, revision):

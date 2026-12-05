@@ -1,0 +1,4 @@
+Twemoji graphics by Twitter, Inc. and other contributors.
+Unmodified 72 × 72 PNGs from https://github.com/jdecked/twemoji/tree/v17.0.2/assets/72x72
+Licensed under Creative Commons Attribution 4.0 International.
+https://creativecommons.org/licenses/by/4.0/

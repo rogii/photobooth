@@ -120,7 +120,9 @@ Use the dashboard to edit capture and appearance settings, change the local admi
 
 ### Prepare a branded event from the Gallery
 
-In **Manage events**, choose **Prepare an event**. Enter the event name and upload an optional photo overlay and event logo. An overlay accepts PNG or WebP up to 8 MB. A logo accepts PNG, JPEG, or WebP up to 2 MB. Assets may be up to 4096 pixels per side. Use a transparent overlay designed for the booth's capture aspect ratio.
+In **Manage events**, choose **Prepare an event**. Enter the event name, choose a standard emoji or a logo from the shared library, or upload a new logo. Saving with an uploaded logo adds it to the shared library and applies it to the event. An optional photo overlay accepts PNG or WebP up to 8 MB. Logo uploads accept PNG, JPEG, or WebP up to 2 MB. Assets may be up to 4096 pixels per side. Use a transparent overlay designed for the booth's capture aspect ratio.
+
+Uploads from registered booths also appear in the shared library. Choose **Manage logos** to remove an uploaded logo from the library and from connected booth selectors. Existing events keep their saved branding. To clear an event's logo, choose **No logo** in **Edit event and branding**.
 
 Registered booths can join the prepared event immediately. The booth downloads the branding when first joining and keeps its copy for offline use. The logo appears in the booth's footer and on the event's Gallery page. The shared overlay applies to newly captured booth previews and newly uploaded Gallery photos. Both systems retain original captures. **Edit event and branding** updates the name or assets for the event. Connected booths refresh their local copy when idle. Removing a Gallery asset restores the booth's local artwork if configured. Existing photo previews keep the artwork applied when they were created.
 
