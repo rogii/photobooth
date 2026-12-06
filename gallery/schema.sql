@@ -133,3 +133,17 @@ ALTER TABLE events ADD COLUMN IF NOT EXISTS slideshow_transition text NOT NULL D
     CHECK (slideshow_transition IN ('instant', 'fade', 'slide', 'zoom'));
 ALTER TABLE events ADD COLUMN IF NOT EXISTS slideshow_live_seconds integer NOT NULL DEFAULT 10
     CHECK (slideshow_live_seconds BETWEEN 1 AND 120);
+
+ALTER TABLE photos ADD COLUMN IF NOT EXISTS hidden_at timestamptz;
+
+CREATE TABLE IF NOT EXISTS capture_feedback (
+    photo_id uuid NOT NULL REFERENCES photos (id) ON DELETE CASCADE,
+    session_hash bytea NOT NULL,
+    kind text NOT NULL CHECK (kind IN ('upvote', 'report')),
+    reviewed boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (photo_id, kind, session_hash)
+);
+
+CREATE INDEX IF NOT EXISTS capture_feedback_pending_reports ON capture_feedback (photo_id)
+    WHERE kind = 'report' AND NOT reviewed;

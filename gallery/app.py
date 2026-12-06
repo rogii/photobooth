@@ -85,6 +85,21 @@ def can_view(event):
     )
 
 
+def csrf_token():
+    if "csrf" not in session:
+        session["csrf"] = secrets.token_urlsafe(24)
+    return session["csrf"]
+
+
+def lock_visible_capture(connection, event_id, photo_id):
+    return connection.execute(
+        """
+        SELECT id FROM photos WHERE id = %s AND event_id = %s AND NOT booth_deleted
+            AND deleted_at IS NULL AND purged_at IS NULL AND hidden_at IS NULL FOR UPDATE
+        """, (photo_id, event_id),
+    ).fetchone()
+
+
 def check_csrf():
     expected = session.get("csrf")
     supplied = request.form.get("csrf", "")
@@ -287,11 +302,6 @@ def create_app():
 
     @app.context_processor
     def template_context():
-        def csrf_token():
-            if "csrf" not in session:
-                session["csrf"] = secrets.token_urlsafe(24)
-            return session["csrf"]
-
         return {"csrf_token": csrf_token, "is_admin": is_admin}
 
     @app.get("/")
@@ -301,6 +311,7 @@ def create_app():
             SELECT event.id, event.name, ARRAY(
                 SELECT photo.id FROM photos AS photo
                 WHERE photo.event_id = event.id AND NOT photo.booth_deleted AND photo.deleted_at IS NULL
+                    AND photo.hidden_at IS NULL
                 ORDER BY random() LIMIT 3
             ) AS sample_photo_ids
             FROM events AS event WHERE event.is_public
@@ -545,7 +556,19 @@ def create_app():
         if not admin or view not in CAPTURE_VIEWS:
             view = "all"
         root = app.config["MEDIA_ROOT"]
-        photos = capture_page(database(), event_id, view, (page - 1) * PAGE_SIZE, PAGE_SIZE + 1, root)
+        photos = capture_page(database(), event_id, view, (page - 1) * PAGE_SIZE, PAGE_SIZE + 1, root, admin=admin)
+        feedback = {}
+        if view == "all" and photos:
+            rows = database().execute(
+                """
+                SELECT photo_id, count(*) FILTER (WHERE kind = 'upvote') AS upvotes,
+                    bool_or(kind = 'upvote' AND session_hash = %(session)s) AS upvoted,
+                    bool_or(kind = 'report' AND session_hash = %(session)s) AS reported
+                FROM capture_feedback WHERE photo_id = ANY(%(photos)s)
+                GROUP BY photo_id
+                """, {"session": digest(csrf_token()), "photos": [record["id"] for record in photos[:PAGE_SIZE]]},
+            )
+            feedback = {row["photo_id"]: row for row in rows}
         if admin:
             for record in photos[:PAGE_SIZE]:
                 role = record.get("role")
@@ -553,10 +576,36 @@ def create_app():
                 record["tags"] = capture_tags(record)
         return render_template(
             "event.html", event=event, photos=photos[:PAGE_SIZE], admin=admin,
-            view=view, capture_views=CAPTURE_VIEWS,
+            view=view, capture_views=CAPTURE_VIEWS, feedback=feedback,
             page=page, page_size=PAGE_SIZE, has_next=len(photos) > PAGE_SIZE,
             logo=event_assets(database(), event_id).get("logo"),
         )
+
+    @app.post("/events/<uuid:event_id>/photos/<uuid:photo_id>/feedback")
+    def submit_capture_feedback(event_id, photo_id):
+        if not can_view(event_record(event_id)):
+            abort(404)
+        check_csrf()
+        kind = request.form.get("kind")
+        if kind not in {"upvote", "report"}:
+            abort(400)
+        connection = database()
+        with connection.transaction():
+            if not lock_visible_capture(connection, event_id, photo_id):
+                abort(404)
+            connection.execute(
+                """
+                INSERT INTO capture_feedback (photo_id, session_hash, kind) VALUES (%s, %s, %s)
+                ON CONFLICT DO NOTHING
+                """, (photo_id, digest(csrf_token()), kind),
+            )
+            if kind == "upvote":
+                total = connection.execute(
+                    "SELECT count(*) AS upvotes FROM capture_feedback WHERE photo_id = %s AND kind = 'upvote'",
+                    (photo_id,),
+                ).fetchone()
+                return jsonify(total)
+        return "", 204
 
     @app.get("/events/<uuid:event_id>/slideshow")
     def slideshow(event_id):
@@ -572,6 +621,7 @@ def create_app():
         photos = database().execute(
             """
             SELECT id FROM photos WHERE event_id = %s AND NOT booth_deleted AND deleted_at IS NULL
+                AND hidden_at IS NULL
             ORDER BY created_at, id
             """, (event_id,),
         )
@@ -593,7 +643,8 @@ def create_app():
             abort(404)
         photo = database().execute(
             """SELECT id FROM photos WHERE id = %s AND event_id = %s AND purged_at IS NULL
-               AND (%s OR (NOT booth_deleted AND deleted_at IS NULL))""", (photo_id, event_id, is_admin()),
+               AND (%s OR (NOT booth_deleted AND deleted_at IS NULL AND hidden_at IS NULL))""",
+            (photo_id, event_id, is_admin()),
         ).fetchone()
         if not photo:
             abort(404)
@@ -624,7 +675,36 @@ def create_app():
             ORDER BY events.created_at DESC
             """
         ).fetchall()
-        return render_template("admin.html", events=events)
+        reports = database().execute(
+            """
+            SELECT photos.id, photos.event_id, events.name AS event_name, count(*) AS report_count
+            FROM capture_feedback JOIN photos ON photos.id = capture_feedback.photo_id
+                JOIN events ON events.id = photos.event_id
+            WHERE kind = 'report' AND NOT reviewed AND NOT photos.booth_deleted
+                AND photos.deleted_at IS NULL AND photos.purged_at IS NULL AND photos.hidden_at IS NULL
+            GROUP BY photos.id, events.name ORDER BY min(capture_feedback.created_at), photos.id
+            """
+        ).fetchall()
+        return render_template("admin.html", events=events, reports=reports)
+
+    @app.post("/admin/events/<uuid:event_id>/photos/<uuid:photo_id>/review")
+    def review_capture(event_id, photo_id):
+        if not is_admin():
+            abort(403)
+        check_csrf()
+        action = request.form.get("action")
+        if action not in {"keep", "hide"}:
+            abort(400)
+        connection = database()
+        with connection.transaction():
+            if lock_visible_capture(connection, event_id, photo_id):
+                reports = connection.execute(
+                    "UPDATE capture_feedback SET reviewed = true WHERE photo_id = %s AND kind = 'report' AND NOT reviewed",
+                    (photo_id,),
+                )
+                if reports.rowcount and action == "hide":
+                    connection.execute("UPDATE photos SET hidden_at = now() WHERE id = %s", (photo_id,))
+        return redirect(url_for("admin", _anchor="reported-captures"), code=303)
 
     @app.route("/admin/events/new", methods=["GET", "POST"])
     @app.route("/admin/events/<uuid:event_id>/edit", methods=["GET", "POST"])

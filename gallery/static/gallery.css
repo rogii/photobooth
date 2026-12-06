@@ -92,6 +92,39 @@ nav { margin-top: 1.5rem; }
 .capture-purge { font-size: .85rem; }
 .capture-purge summary { color: #ffb1a3; cursor: pointer; }
 .capture-purge button { border-color: #ffb1a3; }
+.capture-viewer {
+  background: #17191c;
+  border: 1px solid #49484d;
+  border-radius: .65rem;
+  box-shadow: 0 1rem 3rem #000b;
+  color: inherit;
+  max-height: calc(100dvh - 1.5rem);
+  max-width: calc(100% - 1.5rem);
+  padding: 0;
+  width: min(64rem, 100%);
+}
+.capture-viewer::backdrop { background: #08090ac2; backdrop-filter: blur(8px); }
+body:has(.capture-viewer[open]) { overflow: hidden; }
+.capture-viewer-content { display: grid; gap: .65rem; padding: .75rem; }
+.capture-viewer-heading, .capture-viewer-controls, .capture-viewer-feedback {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: .45rem;
+  justify-content: space-between;
+}
+.capture-viewer-controls nav { gap: .45rem; margin: 0; }
+.capture-viewer-feedback[hidden] { display: none; }
+.capture-viewer-image {
+  display: block;
+  width: 100%;
+  height: clamp(5rem, calc(100dvh - 15rem), 48rem);
+  object-fit: contain;
+  background: #101113;
+  border-radius: .35rem;
+}
+.capture-viewer button:is(:disabled, [aria-disabled="true"]) { cursor: default; opacity: .6; }
+.capture-viewer-status { font-size: .9rem; margin: 0; }
 .event-actions { margin: 0 0 1rem; }
 .capture-views { gap: .5rem; }
 .capture-views a { border: 1px solid #838990; border-radius: .35rem; padding: .35rem .7rem; text-decoration: none; }
