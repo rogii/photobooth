@@ -1,0 +1,38 @@
+<section id="slideshow" class="slideshow" aria-label="{{ gallery_t('Event slideshow') }}"
+         {% if standalone_slideshow %}data-standalone-slideshow{% endif %}
+         data-photos-url="{{ url_for('slideshow_photos', event_id=event.id) }}"
+         data-transition="{{ event.slideshow_transition | default('instant') }}"
+         data-live-seconds="{{ event.slideshow_live_seconds | default(10) }}"
+         data-messages="{{ {
+           'play': gallery_t('Play'), 'pause': gallery_t('Pause'),
+           'fullscreen': gallery_t('Full screen'), 'exitFullscreen': gallery_t('Exit full screen'),
+           'loading': gallery_t('Loading photos…'), 'empty': gallery_t('No photos yet.'),
+           'loadError': gallery_t('This photo could not be loaded.'),
+           'retry': gallery_t('Unable to load photos. Trying again…'),
+           'unavailable': gallery_t('This slideshow is unavailable. Return to the event to sign in again.'),
+           'photo': gallery_t('Photo {number} of {total}'),
+           'position': gallery_t('{number} of {total}'),
+           'newCapture': gallery_t('New capture · {total} total')
+         } | tojson | forceescape }}">
+  <div class="slideshow-frame">
+    <div class="slideshow-stage">
+      <img id="slide-image" class="slideshow-photo" alt="" hidden>
+    </div>
+    <p id="slide-message" role="status">{{ gallery_t("Loading photos…") }}</p>
+    <figure id="slide-live-card" class="slideshow-live-card" hidden>
+      <img id="slide-live-image" alt="{{ gallery_t('New capture') }}">
+      <figcaption>{{ gallery_t("New capture") }}</figcaption>
+    </figure>
+  </div>
+  <div class="slideshow-controls" role="group" aria-label="{{ gallery_t('Slideshow controls') }}">
+    <button id="slide-previous" class="quiet" type="button" disabled>{{ gallery_t("Previous") }}</button>
+    <button id="slide-play" type="button" disabled>{{ gallery_t("Play") }}</button>
+    <button id="slide-next" class="quiet" type="button" disabled>{{ gallery_t("Next") }}</button>
+    <button id="slide-shuffle" class="quiet" type="button" aria-pressed="false" disabled>{{ gallery_t("Shuffle") }}</button>
+    <button id="slide-live" class="quiet" type="button" aria-pressed="false">{{ gallery_t("Live") }}</button>
+    <label for="slide-interval">{{ gallery_t("Seconds per photo") }}</label>
+    <input id="slide-interval" type="number" min="1" max="120" step="1" value="{{ event.slideshow_seconds }}" required>
+    <button id="slide-fullscreen" class="quiet" type="button">{{ gallery_t("Full screen") }}</button>
+    <span id="slide-position" aria-live="polite"></span>
+  </div>
+</section>

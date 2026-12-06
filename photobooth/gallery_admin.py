@@ -71,6 +71,7 @@ class GalleryAdmin:
             self.write_record(self.counter_path, {"boot_id": self.boot_id, "count": self.capture_count})
         except OSError as exc:
             print(f"Could not persist the boot capture count: {exc}", flush=True)
+        self.booth.gallery_status_wakeup.set()
 
     @staticmethod
     def settings(config):
@@ -117,10 +118,12 @@ class GalleryAdmin:
                     "flash_ready": booth.flash_available,
                     "demo": booth.demo,
                     "wifi_ssid": wifi.get("ssid"),
+                    "wifi_ip": wifi.get("ip"),
                     "wifi_available": booth.wifi.enabled and bool(wifi.get("available")),
                     "wifi_connecting": wifi["connecting"],
                     "wifi_message": wifi["message"],
                     "hotspot": bool(wifi.get("hotspot")),
+                    "wifi_hotspot_ssid": (wifi.get("hotspot") or {}).get("ssid"),
                     "remote_available": bool(booth.bluetooth_remote.bluetoothctl),
                     "remote_configured": bool(booth.bluetooth_remote.address),
                     "remote_connected": booth.selfie_connected,
@@ -190,12 +193,17 @@ class GalleryAdmin:
             self.process(response["command"], target_key, latest)
 
     def worker(self):
+        wakeup = self.booth.gallery_status_wakeup
         while not self.booth.stop_event.is_set():
+            wakeup.clear()
             try:
                 self.check_in(self.booth.gallery_target())
             except urllib.error.HTTPError as error:
                 if error.code not in {401, 403, 404}:
                     print(f"Gallery admin check-in pending: {error}")
+                self.booth.stop_event.wait(5)
             except (OSError, ValueError, KeyError, TypeError) as error:
                 print(f"Gallery admin check-in pending: {error}")
-            self.booth.stop_event.wait(5)
+                self.booth.stop_event.wait(5)
+            else:
+                wakeup.wait(5)

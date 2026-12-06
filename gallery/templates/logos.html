@@ -1,19 +1,19 @@
 {% extends "base.html" %}
-{% block title %}Manage logos | Photobooth Gallery{% endblock %}
+{% block title %}{{ gallery_t("Manage logos") }} | Photobooth Gallery{% endblock %}
 {% block content %}
-  <h1>Manage logos</h1>
-  <p><a href="{{ url_for('admin') }}">Back to events</a></p>
-  <p>Removing an upload takes it out of the shared library on Gallery and connected booths. Existing events keep their logo.</p>
+  <h1>{{ gallery_t("Manage logos") }}</h1>
+  <p><a href="{{ url_for('admin') }}">{{ gallery_t("Back to events") }}</a></p>
+  <p>{{ gallery_t("Removing an upload takes it out of the shared library on Gallery and connected booths. Existing events keep their logo.") }}</p>
   <div class="logo-library">
     {% for id, label in uploaded_logos %}
       <form method="post" action="{{ url_for('remove_library_logo', logo_id=id) }}">
         <input type="hidden" name="csrf" value="{{ csrf_token() }}">
         <img src="{{ url_for('admin_logo', logo_id=id) }}" alt="">
         <strong>{{ label }}</strong>
-        <button class="quiet" type="submit" aria-label="Remove {{ label }} from the shared library">Remove</button>
+        <button class="quiet" type="submit" aria-label="{{ gallery_t('Remove {logo} from the shared library', logo=label) }}">{{ gallery_t("Remove") }}</button>
       </form>
     {% else %}
-      <p>No uploaded logos.</p>
+      <p>{{ gallery_t("No uploaded logos.") }}</p>
     {% endfor %}
   </div>
 {% endblock %}

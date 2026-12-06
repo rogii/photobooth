@@ -161,10 +161,11 @@ class PhotoboothService:
         self.camera_error = "" if demo else "Checking camera connection…"
         self.stop_event = threading.Event()
         self.gallery_wakeup = threading.Event()
+        self.gallery_status_wakeup = threading.Event()
         self.upload_wakeup = threading.Event()
         self.gallery_catalog = (None, [])
         self.gallery_catalog_deadline = time.monotonic() + GALLERY_CATALOG_WAIT_SECONDS
-        self.wifi = Wifi(self.stop_event, enabled=manage_wifi and not demo)
+        self.wifi = Wifi(self.stop_event, enabled=manage_wifi and not demo, on_change=self.gallery_status_wakeup.set)
         self.busy = False
         self.status = "Choose or create a session"
         self.countdown = ""
@@ -226,6 +227,8 @@ class PhotoboothService:
 
     def set_selfie_connection(self, connected):
         with self.state_lock:
+            if self.selfie_connected != connected:
+                self.gallery_status_wakeup.set()
             self.selfie_connected = connected
             if connected and self.session:
                 self.selfie_seen = True
@@ -252,6 +255,8 @@ class PhotoboothService:
             finally:
                 self.camera_lock.release()
             with self.state_lock:
+                if self.camera_error != error or self.camera_available != (not error):
+                    self.gallery_status_wakeup.set()
                 self.camera_available = not error
                 self.camera_error = error
             self.stop_event.wait(3)
@@ -418,6 +423,7 @@ class PhotoboothService:
                 pending.write_text(filename, encoding="utf-8")
                 pending.replace(self.footer_logo_marker)
         self.active_footer_logo = filename
+        self.gallery_wakeup.set()
 
     def remove_footer_logo(self, filename):
         with self.state_lock:
@@ -593,6 +599,7 @@ class PhotoboothService:
             if self.locked_session and self.locked_session.get("id") == session_id:
                 self.locked_session = None
                 LOCKED_SESSION.unlink(missing_ok=True)
+            self.gallery_status_wakeup.set()
             return {"deleted": session_id}
 
     def session_archive(self, session_id):
@@ -1037,6 +1044,7 @@ class PhotoboothService:
                 self.flash = None
                 self.flash_available = False
                 self._init_gpio()
+            self.gallery_status_wakeup.set()
             return {key: config.get(key) for key in values if key != "upload_token"}
 
     def save_config(self, config):
@@ -1104,6 +1112,8 @@ class PhotoboothService:
             self.selfie_seen = self.selfie_connected
             self.session_timings = self.read_session_timings(selected)
         self.session = selected
+        self.gallery_wakeup.set()
+        self.gallery_status_wakeup.set()
 
     def start_local_session(self, session_id, name, created_at, event_id=None):
         selected = {
@@ -1222,6 +1232,7 @@ class PhotoboothService:
                 self.phase = "idle"
                 LOCKED_SESSION.unlink(missing_ok=True)
                 LAST_SESSION.unlink(missing_ok=True)
+                self.gallery_status_wakeup.set()
             return dict(self.locked_session) if self.locked_session else None
 
     def stop_session(self):
@@ -1239,6 +1250,7 @@ class PhotoboothService:
             self.recent_photo_time = None
             LOCKED_SESSION.unlink(missing_ok=True)
             LAST_SESSION.unlink(missing_ok=True)
+            self.gallery_status_wakeup.set()
             return {"stopped": True}
 
     def resume_session(self):
@@ -1266,6 +1278,7 @@ class PhotoboothService:
             if not self.session:
                 raise RuntimeError("Choose or create a session first")
             self.busy = True
+            self.gallery_status_wakeup.set()
             self.capture_generation += 1
             generation = self.capture_generation
             self.recent_photo = None
@@ -1495,6 +1508,7 @@ class PhotoboothService:
             with self.state_lock:
                 self.prepare_started = None
                 self.busy = False
+                self.gallery_status_wakeup.set()
             if result_ready:
                 time.sleep(max(0, result_deadline - time.monotonic()))
             with self.state_lock:
@@ -1912,6 +1926,13 @@ class PhotoboothService:
                 return
             self.gallery_catalog = (target, events)
             local_sessions = self.list_sessions(include_hidden=True)
+            active_session_id = (self.session or {}).get("id")
+            footer_logo_id = self.active_footer_logo
+            if footer_logo_id:
+                try:
+                    self.footer_logo_path(footer_logo_id)
+                except ValueError:
+                    footer_logo_id = None
         bindings = {event["session_id"]: event for event in events if event["session_id"]}
         for item in local_sessions:
             if self.stop_event.is_set() or target != self.gallery_target():
@@ -1919,13 +1940,20 @@ class PhotoboothService:
             session_id = item["id"]
             event_id = item["gallery_event_id"]
             bound_event = bindings.get(session_id)
+            active = session_id == active_session_id
+            url = f"{api}/sessions/{urllib.parse.quote(session_id, safe='')}"
             try:
                 if bound_event and event_id in {None, bound_event["id"]}:
                     self.sync_gallery_assets(endpoint, token, bound_event)
                     self.update_gallery_session(target, session_id, bound_event)
+                    if active:
+                        self.gallery_request(url, token, payload={
+                            "event_id": bound_event["id"], "footer_logo_id": footer_logo_id,
+                        })
                 elif item["gallery_sync"]:
                     payload = {"event_id": event_id} if event_id else {"name": item["name"]}
-                    url = f"{api}/sessions/{urllib.parse.quote(session_id, safe='')}"
+                    if active:
+                        payload["footer_logo_id"] = footer_logo_id
                     self.gallery_request(url, token, payload=payload)
             except urllib.error.HTTPError as error:
                 if error.code not in {400, 404, 409}:
@@ -1985,11 +2013,14 @@ class PhotoboothService:
                     except (OSError, ValueError, KeyError) as error:
                         print(f"Upload retry pending ({job.name}): {error}")
                         self.stop_event.wait(2)
+                    if not job.exists():
+                        self.gallery_status_wakeup.set()
             self.upload_wakeup.wait(10)
 
     def close(self):
         self.stop_event.set()
         self.gallery_wakeup.set()
+        self.gallery_status_wakeup.set()
         self.upload_wakeup.set()
         if self.flash:
             self.flash.off()

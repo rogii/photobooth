@@ -1,0 +1,6 @@
+{% extends "base.html" %}
+{% block title %}{{ gallery_t(heading) }} | Photobooth Gallery{% endblock %}
+{% block content %}
+  <h1>{{ gallery_t(heading) }}</h1>
+  {% if description %}<p>{{ gallery_t(description) }}</p>{% endif %}
+{% endblock %}

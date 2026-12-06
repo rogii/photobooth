@@ -1,68 +1,68 @@
 {% extends "base.html" %}
-{% block title %}{{ "Edit event" if event else "Prepare event" }} | Photobooth Gallery{% endblock %}
+{% block title %}{{ gallery_t("Edit event" if event else "Prepare event") }} | Photobooth Gallery{% endblock %}
 {% block content %}
-  <h1>{{ "Edit event" if event else "Prepare event" }}</h1>
+  <h1>{{ gallery_t("Edit event" if event else "Prepare event") }}</h1>
   <form method="post" enctype="multipart/form-data" class="event-editor">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-    <label for="event-name">Event name</label>
+    <label for="event-name">{{ gallery_t("Event name") }}</label>
     <input id="event-name" name="name" maxlength="200" value="{{ name|default(event.name if event else '') }}" required>
-    <label for="event-visibility">Visibility</label>
+    <label for="event-visibility">{{ gallery_t("Visibility") }}</label>
     <select id="event-visibility" name="visibility" aria-describedby="visibility-help">
-      <option value="unlisted"{% if not is_public %} selected{% endif %}>Unlisted</option>
-      <option value="public"{% if is_public %} selected{% endif %}>Public</option>
+      <option value="unlisted"{% if not is_public %} selected{% endif %}>{{ gallery_t("Unlisted") }}</option>
+      <option value="public"{% if is_public %} selected{% endif %}>{{ gallery_t("Public") }}</option>
     </select>
-    <small id="visibility-help">Public events appear on the Gallery home page and anyone can view their photos without a password.</small>
+    <small id="visibility-help">{{ gallery_t("Public events appear on the Gallery home page and anyone can view their photos without a password.") }}</small>
     <fieldset>
-      <legend>Slideshow</legend>
-      <label for="slideshow-seconds">Interval (seconds)</label>
+      <legend>{{ gallery_t("Slideshow") }}</legend>
+      <label for="slideshow-seconds">{{ gallery_t("Interval (seconds)") }}</label>
       <input id="slideshow-seconds" name="slideshow_seconds" type="number" min="1" max="120" step="1"
              value="{{ slideshow_seconds }}" required>
-      <label for="slideshow-transition">Transition</label>
+      <label for="slideshow-transition">{{ gallery_t("Transition") }}</label>
       <select id="slideshow-transition" name="slideshow_transition">
         {% for value, label in transitions.items() %}
-          <option value="{{ value }}"{% if value == slideshow_transition %} selected{% endif %}>{{ label }}</option>
+          <option value="{{ value }}"{% if value == slideshow_transition %} selected{% endif %}>{{ gallery_t(label) }}</option>
         {% endfor %}
       </select>
-      <label for="slideshow-live-seconds">Live capture duration (seconds)</label>
+      <label for="slideshow-live-seconds">{{ gallery_t("Live capture duration (seconds)") }}</label>
       <input id="slideshow-live-seconds" name="slideshow_live_seconds" type="number" min="1" max="120" step="1"
              value="{{ slideshow_live_seconds }}" required>
     </fieldset>
     <fieldset>
-      <legend>Photo overlay</legend>
-      <label for="overlay">Transparent PNG or WebP, up to 8 MB</label>
+      <legend>{{ gallery_t("Photo overlay") }}</legend>
+      <label for="overlay">{{ gallery_t("Transparent PNG or WebP, up to 8 MB") }}</label>
       <input id="overlay" name="overlay" type="file" accept="image/png,image/webp">
       {% if assets.overlay %}
-        <img class="asset-preview" src="{{ url_for('admin_event_asset', event_id=event.id, kind='overlay', revision=assets.overlay) }}" alt="Current photo overlay">
-        <label><input type="checkbox" name="remove_overlay" value="1"> Remove overlay</label>
+        <img class="asset-preview" src="{{ url_for('admin_event_asset', event_id=event.id, kind='overlay', revision=assets.overlay) }}" alt='{{ gallery_t("Current photo overlay") }}'>
+        <label><input type="checkbox" name="remove_overlay" value="1"> {{ gallery_t("Remove overlay") }}</label>
       {% endif %}
     </fieldset>
     <fieldset>
-      <legend>Event logo</legend>
+      <legend>{{ gallery_t("Event logo") }}</legend>
       <div class="logo-options">
         {% if assets.logo %}
           <label><input type="radio" name="logo_choice" value="keep"{% if logo_choice == 'keep' %} checked{% endif %}>
             <img src="{{ url_for('admin_event_asset', event_id=event.id, kind='logo', revision=assets.logo) }}" alt="">
-            <span>Current logo</span>
+            <span>{{ gallery_t("Current logo") }}</span>
           </label>
         {% endif %}
         <label><input type="radio" name="logo_choice" value="none"{% if logo_choice == 'none' %} checked{% endif %}>
-          <span>No logo</span>
+          <span>{{ gallery_t("No logo") }}</span>
         </label>
       </div>
       <div class="logo-group" role="group" aria-labelledby="standard-logos-heading">
-        <h2 id="standard-logos-heading">Standard logos</h2>
+        <h2 id="standard-logos-heading">{{ gallery_t("Standard logos") }}</h2>
         <div class="logo-options">
           {% for id, label in standard_logos.items() %}
             <label><input type="radio" name="logo_choice" value="{{ id }}"{% if logo_choice == id %} checked{% endif %}>
               <img src="{{ url_for('static', filename='standard-logos/' ~ id) }}" alt="">
-              <span>{{ label }}</span>
+              <span>{{ gallery_t(label) }}</span>
             </label>
           {% endfor %}
         </div>
       </div>
       {% if uploaded_logos %}
         <div class="logo-group" role="group" aria-labelledby="uploaded-logos-heading">
-          <h2 id="uploaded-logos-heading">Uploaded logos</h2>
+          <h2 id="uploaded-logos-heading">{{ gallery_t("Uploaded logos") }}</h2>
           <div class="logo-options">
             {% for id, label in uploaded_logos %}
               <label><input type="radio" name="logo_choice" value="{{ id }}"{% if logo_choice == id %} checked{% endif %}>
@@ -73,11 +73,11 @@
           </div>
         </div>
       {% endif %}
-      <label class="logo-upload" for="logo">Upload a new logo</label>
+      <label class="logo-upload" for="logo">{{ gallery_t("Upload a new logo") }}</label>
       <input id="logo" name="logo" type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="logo-upload-help">
-      <small id="logo-upload-help">PNG, JPEG, or WebP, up to 2 MB. Saving an upload uses it for this event and adds it to the shared library.</small>
+      <small id="logo-upload-help">{{ gallery_t("PNG, JPEG, or WebP, up to 2 MB. Saving an upload uses it for this event and adds it to the shared library.") }}</small>
     </fieldset>
-    {% if error %}<p role="alert">{{ error }}</p>{% endif %}
-    <div><button type="submit">{{ "Save event" if event else "Create event" }}</button> <a href="{{ url_for('admin') }}">Cancel</a></div>
+    {% if error %}<p role="alert">{{ gallery_t(error) }}</p>{% endif %}
+    <div><button type="submit">{{ gallery_t("Save event" if event else "Create event") }}</button> <a href="{{ url_for('admin') }}">{{ gallery_t("Cancel") }}</a></div>
   </form>
 {% endblock %}

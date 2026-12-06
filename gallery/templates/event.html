@@ -1,20 +1,22 @@
 {% extends "base.html" %}
+{% from "_session_branding.html" import session_title, session_qr with context %}
 {% block title %}{{ event.name }} | Photobooth Gallery{% endblock %}
 {% block content %}
-  <h1>{{ event.name }}</h1>
-  <nav class="event-actions" aria-label="Event actions">
-    <a href="{{ url_for('slideshow', event_id=event.id) }}">Slideshow</a>
-    {% if admin %}<a href="{{ url_for('download_event_zip', event_id=event.id) }}">Download event ZIP</a>{% endif %}
-  </nav>
-  {% if logo %}
-    <img class="asset-preview" src="{{ url_for('event_logo', event_id=event.id, revision=logo) }}" alt="Event logo">
+  <h1>{{ session_title(event, event_logos) }}</h1>
+  {% if admin %}
+    <nav class="event-actions" aria-label='{{ gallery_t("Event actions") }}'>
+      <a href="{{ url_for('download_event_zip', event_id=event.id) }}">{{ gallery_t("Download event ZIP") }}</a>
+    </nav>
+  {% endif %}
+  {% if event.is_public or event.guest_password_hash %}
+    {{ session_qr(event) }}
   {% endif %}
   {% set view_query = view if view != 'all' else none %}
   {% if admin %}
-    <nav class="capture-views" aria-label="Capture views">
+    <nav class="capture-views" aria-label='{{ gallery_t("Capture views") }}'>
       {% for key, label in capture_views.items() %}
         <a href="{{ url_for('browse', event_id=event.id, view=key if key != 'all' else none) }}"
-           {% if key == view %}aria-current="page"{% endif %}>{{ label }}</a>
+           {% if key == view %}aria-current="page"{% endif %}>{{ gallery_t(label) }}</a>
       {% endfor %}
     </nav>
   {% endif %}
@@ -32,21 +34,23 @@
           {% set reaction = feedback.get(photo.id, {}) %}
           <a href="{{ display_url }}" data-capture
              {% if view == 'all' and not photo.hidden_at %}
+             data-slideshow-capture
              data-feedback-url="{{ url_for('submit_capture_feedback', event_id=event.id, photo_id=photo.id) }}"
              data-upvotes="{{ reaction.get('upvotes', 0) }}"
              {% if reaction.get('upvoted') %}data-upvoted{% endif %}
              {% if reaction.get('reported') %}data-reported{% endif %}
              {% endif %}>
-            <img src="{{ thumb_url }}" alt="View photo {{ (page - 1) * page_size + loop.index }}"
+            <img src="{{ thumb_url }}" data-preview-label="{{ gallery_t('Photo {number}', number=(page - 1) * page_size + loop.index) }}"
+                 alt="{{ gallery_t('View photo {number}', number=(page - 1) * page_size + loop.index) }}"
                  loading="lazy" decoding="async">
           </a>
           {% if admin %}
-            {% if photo.hidden_at %}<p class="capture-tag">Hidden from guests</p>{% endif %}
-            {% for tag in photo.tags %}<p class="capture-tag">{{ tag }}</p>{% endfor %}
+            {% if photo.hidden_at %}<p class="capture-tag">{{ gallery_t("Hidden from guests") }}</p>{% endif %}
+            {% for tag in photo.tags %}<p class="capture-tag">{{ gallery_t(tag) }}</p>{% endfor %}
             <div class="capture-downloads">
               {% for role in photo.files %}
                 <a href="{{ url_for('download_capture', event_id=event.id, photo_id=photo.id, role=role) }}">
-                  {% if role == 'original' %}Original{% elif role == 'overlay' %}With overlay{% else %}Frame {{ role[-1] }}{% endif %}
+                  {{ gallery_t("Original") if role == "original" else gallery_t("With overlay") if role == "overlay" else gallery_t("Frame {number}", number=role[-1]) }}
                 </a>
               {% endfor %}
             </div>
@@ -55,15 +59,15 @@
                 <input type="hidden" name="csrf" value="{{ csrf_token() }}">
                 <input type="hidden" name="page" value="{{ page }}">
                 <input type="hidden" name="view" value="{{ view }}">
-                <button class="quiet" type="submit">{{ 'Move sequence to Deleted' if view == 'sequence' else 'Move to Deleted' }}</button>
+                <button class="quiet" type="submit">{{ gallery_t("Move sequence to Deleted" if view == "sequence" else "Move to Deleted") }}</button>
               </form>
             {% else %}
               <details class="capture-purge">
-                <summary>Delete permanently…</summary>
+                <summary>{{ gallery_t("Delete permanently…") }}</summary>
                 <form method="post" action="{{ url_for('purge_gallery_capture', event_id=event.id, photo_id=photo.id) }}">
                   <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-                  <p>This removes the capture and its originals, overlay, and sequence shots. The booth removes its copies when it connects. This cannot be undone.</p>
-                  <button class="quiet" type="submit" name="confirm" value="1">Delete permanently</button>
+                  <p>{{ gallery_t("This removes the capture and its originals, overlay, and sequence shots. The booth removes its copies when it connects. This cannot be undone.") }}</p>
+                  <button class="quiet" type="submit" name="confirm" value="1">{{ gallery_t("Delete permanently") }}</button>
                 </form>
               </details>
             {% endif %}
@@ -71,41 +75,78 @@
         </li>
       {% endfor %}
     </ul>
-    <dialog class="capture-viewer" aria-label="Capture preview" data-capture-viewer
+    <dialog class="capture-viewer" aria-label='{{ gallery_t("Capture preview") }}' data-capture-viewer
             data-csrf="{{ csrf_token() }}"
+            data-messages="{{ {
+              'upvote': gallery_t('Upvote'), 'upvoted': gallery_t('Upvoted'),
+              'voteCount': gallery_t('{action} ({count})'),
+              'report': gallery_t('Report'), 'reported': gallery_t('Reported'),
+              'upvoteSaved': gallery_t('Upvote saved.'), 'reportSaved': gallery_t('Report submitted.'),
+              'upvoteFailed': gallery_t('Could not save your upvote. Please try again.'),
+              'reportFailed': gallery_t('Could not submit your report. Please try again.'),
+              'reasonRequired': gallery_t('Enter a reason for reporting this capture.')
+            } | tojson | forceescape }}"
             {% if page > 1 %}
             data-previous-page="{{ url_for('browse', event_id=event.id, view=view_query, page=page-1, _anchor='last-capture') }}"
             {% endif %}
             {% if has_next %}
             data-next-page="{{ url_for('browse', event_id=event.id, view=view_query, page=page+1, _anchor='first-capture') }}"
             {% endif %}>
-      <div class="capture-viewer-content">
+      <div class="capture-viewer-content" data-preview-content>
         <div class="capture-viewer-heading">
           <span data-capture-position></span>
-          <form method="dialog"><button class="quiet" autofocus>Close</button></form>
+          <form method="dialog"><button class="quiet" autofocus>{{ gallery_t("Close") }}</button></form>
         </div>
         <img class="capture-viewer-image" alt="">
         <div class="capture-viewer-controls">
-          <nav aria-label="Capture navigation">
-            <button type="button" class="quiet" data-previous>Previous</button>
-            <button type="button" class="quiet" data-next>Next</button>
+          <nav aria-label='{{ gallery_t("Capture navigation") }}'>
+            <button type="button" class="quiet" data-previous>{{ gallery_t("Previous") }}</button>
+            <button type="button" class="quiet" data-next>{{ gallery_t("Next") }}</button>
+            {% if view == 'all' %}
+              <button type="button" class="quiet" data-open-slideshow hidden
+                      lang="{{ gallery_language }}">{{ gallery_t("Slideshow") }}</button>
+            {% endif %}
           </nav>
           <div class="capture-viewer-feedback" data-feedback>
-            <button type="button" class="quiet" data-upvote>Upvote</button>
-            <button type="button" class="quiet" data-report>Report</button>
+            <button type="button" class="quiet" data-upvote>{{ gallery_t("Upvote") }}</button>
+            <button type="button" class="quiet" data-report>{{ gallery_t("Report") }}</button>
           </div>
         </div>
         <div role="status"><p class="capture-viewer-status" data-feedback-status></p></div>
       </div>
+      {% if view == 'all' %}
+        <div class="capture-viewer-content" data-viewer-slideshow lang="{{ gallery_language }}" hidden>
+          <div class="capture-viewer-heading">
+            <button type="button" class="quiet" data-back-to-capture>{{ gallery_t("Back to capture") }}</button>
+            <form method="dialog"><button class="quiet">{{ gallery_t("Close") }}</button></form>
+          </div>
+          {% include "_slideshow.html" %}
+        </div>
+      {% endif %}
     </dialog>
+    <dialog class="capture-report" aria-labelledby="capture-report-heading" data-report-dialog>
+      <form class="capture-viewer-content" data-report-form>
+        <h2 id="capture-report-heading">{{ gallery_t("Report capture") }}</h2>
+        <label for="capture-report-reason">{{ gallery_t("Reason for reporting") }}</label>
+        <textarea id="capture-report-reason" name="reason" rows="4" required autofocus
+                  maxlength="{{ report_reason_max_length }}"></textarea>
+        <div class="capture-report-actions">
+          <button type="button" class="quiet" data-cancel-report>{{ gallery_t("Cancel") }}</button>
+          <button type="submit">{{ gallery_t("Submit report") }}</button>
+        </div>
+      </form>
+    </dialog>
+    {% if view == 'all' %}
+      <script defer src="{{ url_for('static', filename='slideshow.js') }}"></script>
+    {% endif %}
     <script defer src="{{ url_for('static', filename='capture-viewer.js') }}"></script>
   {% else %}
-    <p>No photos on this page.</p>
+    <p>{{ gallery_t("No photos on this page.") }}</p>
   {% endif %}
   {% if page > 1 or has_next %}
-    <nav aria-label="Gallery pages">
-      {% if page > 1 %}<a href="{{ url_for('browse', event_id=event.id, view=view_query, page=page-1) }}">Previous page</a>{% endif %}
-      {% if has_next %}<a href="{{ url_for('browse', event_id=event.id, view=view_query, page=page+1) }}">Next page</a>{% endif %}
+    <nav aria-label='{{ gallery_t("Gallery pages") }}'>
+      {% if page > 1 %}<a href="{{ url_for('browse', event_id=event.id, view=view_query, page=page-1) }}">{{ gallery_t("Previous page") }}</a>{% endif %}
+      {% if has_next %}<a href="{{ url_for('browse', event_id=event.id, view=view_query, page=page+1) }}">{{ gallery_t("Next page") }}</a>{% endif %}
     </nav>
   {% endif %}
 {% endblock %}

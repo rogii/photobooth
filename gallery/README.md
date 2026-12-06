@@ -37,8 +37,8 @@ sudo useradd --system --user-group --home-dir /var/lib/photobooth-gallery \
   --shell /usr/sbin/nologin photobooth_gallery
 sudo install -d -m 0755 /opt/photobooth-gallery
 sudo install -d -o photobooth_gallery -g photobooth_gallery -m 0700 /var/lib/photobooth-gallery/media
-sudo install -m 0644 gallery/app.py gallery/backup.py gallery/booth_admin.py gallery/capture_media.py gallery/schema.sql gallery/requirements.txt /opt/photobooth-gallery/
-sudo cp -R gallery/templates gallery/static /opt/photobooth-gallery/
+sudo install -m 0644 gallery/app.py gallery/backup.py gallery/booth_admin.py gallery/capture_media.py gallery/localization.py gallery/schema.sql gallery/requirements.txt /opt/photobooth-gallery/
+sudo cp -R gallery/templates gallery/static gallery/locales /opt/photobooth-gallery/
 sudo install -m 0755 gallery/deploy/galleryctl /usr/local/bin/galleryctl
 
 sudo systemctl enable --now postgresql avahi-daemon
@@ -99,11 +99,15 @@ Replace the example address and hostname, then reload Caddy. Direct browser requ
 4. Choose how to share the event under **Manage events**. Keep it unlisted and set a guest password before sharing its link, or make it public to list it on the Gallery home page. The Gallery shows the booths linked to each event.
 5. Rotate or revoke credentials through **Booths**. Rotation keeps a booth's identity and event memberships. The CLI equivalents are `galleryctl add-booth`, `rotate-booth-token`, and `revoke-booth` run as `photobooth_gallery`.
 
+The **Booths** page updates its status cards automatically while open. It shows the last check-in, uptime, captures since boot, photo disk usage, Wi-Fi network and address, active session, upload queue, and hardware status. Offline booths retain their last reported values.
+
 Event sync runs in the background. Booths check the Gallery for shared events at startup and list them above saved sessions. If the check fails, the booth offers its saved sessions, including events it has already joined. A booth can start a session offline and publish it when it reconnects. Each booth stores its own photos and capture settings. Stopping or hiding a session affects that booth's capture workflow. Existing Gallery links and uploads remain valid, and a registered booth can join an existing Gallery event.
 
 ### Publish an event to the Gallery home page
 
 Set **Visibility** to **Public** when preparing an event or under **Manage events → Edit event and branding**. Visitors can open public events and their slideshows from the home page without a password. Each listing shows up to three randomly selected active captures when photos are available. Deleted captures are hidden.
+
+Open **Share via QR code** on a public or password-protected session to display or download a PNG linking to that gallery. Password-protected sessions still require the guest password after scanning. Session titles show the event logo when configured, or the logos reported by the booths for that session.
 
 Existing and newly created events default to **Unlisted**. Unlisted events with a guest password require their direct link and password. Switching a public event back to unlisted removes it from the home page and restores any previously configured guest password. If no guest password is configured, only administrators can open the event. Changing or disabling an unlisted event's password revokes its existing guest sessions.
 
@@ -125,11 +129,11 @@ Registered booths can join the prepared event immediately. The booth downloads t
 
 ### Play an event slideshow
 
-Open **Slideshow** from the event's photo grid. Use **Previous**, **Next**, or the left and right arrow keys to step through the photos. **Play** advances automatically and loops at the end. Each step refreshes the photo list and total. **Shuffle** mixes new photos into the upcoming order and preserves the history used by **Previous**.
+Select a capture in the event's photo grid, then select **Slideshow** in the preview. The slideshow opens in the popup on the selected capture. Use **Previous**, **Next**, or the left and right arrow keys to step through the photos. **Play** advances automatically and loops at the end. Each step refreshes the photo list and total. **Shuffle** mixes new photos into the upcoming order and preserves the history used by **Previous**.
 
 Turn on **Live** to check for uploads every second. New captures appear in front of the current slide, which blurs behind them. Each stays on screen for the event's **Live capture duration**, then playback resumes where it left off. When several captures arrive together, the slideshow shows each in turn. **Live** can also show new captures while playback is paused.
 
-Choose **Full screen** to use the whole display. The controls fade out after three seconds of inactivity. Move the pointer, tap the photo, or press a key to show them again. Choose **Exit full screen** or press Escape to return to the page.
+Choose **Full screen** to use the whole display. The controls fade out after three seconds of inactivity. Move the pointer, tap the photo, or press a key to show them again. Choose **Exit full screen** or press Escape to leave full screen. Select **Back to capture** to return to the preview.
 
 In **Manage events → Edit event and branding → Slideshow**, choose **Instant**, **Fade**, **Slide**, or **Zoom**. Instant is the default. Set the regular interval and the Live capture duration independently, from 1–120 seconds. Their defaults are five seconds and ten seconds, respectively. Viewers can adjust the regular interval in the player. The slideshow shows active captures only and preserves their aspect ratio.
 
@@ -172,7 +176,17 @@ Test restoration into an empty PostgreSQL database owned by `photobooth_gallery`
 
 Select a photo to open its preview. Use **Previous**, **Next**, or the left and right arrow keys to browse captures, including across gallery pages. Press **Escape** or select **Close** to return to the grid.
 
-Each gallery browser session can upvote and report each capture once. **Manage events → Reported captures** shows the pending reports with capture previews. **Keep visible** resolves the pending reports. **Confirm hide** removes the capture from guest galleries, public event previews, and slideshows. Admins can still find the hidden capture in **All captures**.
+Each gallery browser session can upvote and report each capture once. Select **Report** in the capture preview and enter a reason. **Manage events → Reported captures → Pending** shows the reasons and capture previews. **Keep visible** clears the pending reports. **Confirm hide** removes the capture from guest galleries, public event previews, and slideshows.
+
+A capture is automatically hidden when a new report reaches the threshold of pending reports from distinct browser sessions. Set it in **Settings → Moderation**. The initial default is three, or the value of `GALLERY_REPORT_HIDE_THRESHOLD` in the service environment if configured. A saved value takes effect without a restart.
+
+The **Archive** tab retains resolved reports and their reasons. Use **Hide capture** or **Unhide capture** there to change the capture's visibility. Archived reports do not count toward the threshold again. Admins can also find hidden captures in **All captures**.
+
+## Gallery language
+
+Under **Settings → General**, select the Gallery language for all visitors or use each visitor's browser preference. English is the fallback language.
+
+To add a translation, copy `gallery/locales/en.json` to `gallery/locales/<language-code>.json`. Set `language` to its name in that language, keep the message keys unchanged, and translate their values while preserving format fields such as `{count}`. Run `python3 gallery/check-localization.py` in an environment with the Gallery requirements installed. Deploy the locale file and restart Gallery to load it.
 
 ## Data model and planned extensions
 
@@ -181,7 +195,7 @@ Each gallery browser session can upvote and report each capture once. **Manage e
 - **Vote:** Photo and gallery browser session, unique together.
 - **TV display:** A stable code derived from the Pi hardware serial and persisted on the device, plus its session assignment and a separate revocable authorization credential after pairing.
 - **TV appearance:** A server-issued identifier for one automatic display of one photo on one paired TV. A TV vote references this identifier, with uniqueness enforced per appearance. This allows another vote on a later automatic appearance while preventing duplicate requests for the same appearance.
-- **Report:** Photo, gallery browser session, time, and review state. Reports are deduplicated per session and photo.
+- **Report:** Photo, gallery browser session, reason, time, and review outcome. Reports are deduplicated per session and photo.
 - **Booth credential:** A revocable credential associated with an installation, used to authorize uploads.
 
 The signed Gallery session cookie identifies a browser session. Starting a new session allows the browser to vote again.

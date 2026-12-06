@@ -44,8 +44,9 @@ def add_profile(profile):
 
 
 class Wifi:
-    def __init__(self, stop_event, enabled=False):
+    def __init__(self, stop_event, enabled=False, on_change=None):
         self.enabled = enabled
+        self.on_change = on_change
         self.lock = threading.Lock()
         self.status = {"available": False, "hotspot": None}
         self.message = ""
@@ -62,13 +63,19 @@ class Wifi:
             "hostname": f"{socket.gethostname().split('.')[0]}.local",
         }
 
+    def update_status(self, status):
+        if self.status != status:
+            self.status = status
+            if self.on_change:
+                self.on_change()
+
     def read_device(self):
         devices = [
             fields(line) for line in nmcli("-f", "DEVICE,TYPE", "device", "status").splitlines()
         ]
         interface = min((name for name, kind in devices if kind == "wifi"), default=None)
         if not interface:
-            self.status = {"available": False, "hotspot": None}
+            self.update_status({"available": False, "hotspot": None})
             return None, "", 0
 
         device = nmcli(
@@ -84,10 +91,10 @@ class Wifi:
                 hotspot = {"ssid": HOTSPOT_SSID, "ip": HOTSPOT_IP}
             else:
                 ssid = nmcli("--escape", "no", "-g", "802-11-wireless.ssid", "connection", "show", "uuid", connection)
-        self.status = {
+        self.update_status({
             "available": True, "hotspot": hotspot, "ssid": ssid,
             "ip": address.split("/")[0] if address else None,
-        }
+        })
         return interface, connection if state == 100 else "", state
 
     def monitor(self, stop_event):
@@ -112,7 +119,7 @@ class Wifi:
                     else:
                         disconnected_since = None
                 except STATUS_ERRORS as error:
-                    self.status = {"available": False, "hotspot": None}
+                    self.update_status({"available": False, "hotspot": None})
                     LOG.warning("Wi-Fi status or fallback failed: %s", error)
                 finally:
                     self.lock.release()
@@ -194,6 +201,8 @@ class Wifi:
             raise RuntimeError("Wi-Fi is unavailable.")
         self.message = ""
         self.connecting = True
+        if self.on_change:
+            self.on_change()
         threading.Thread(
             target=self.switch, args=(ssid, security, password, hidden), name="wifi-switch", daemon=True,
         ).start()
@@ -258,7 +267,9 @@ class Wifi:
             try:
                 self.read_device()
             except STATUS_ERRORS:
-                self.status = {"available": False, "hotspot": None}
+                self.update_status({"available": False, "hotspot": None})
             self.last_scan = []
             self.connecting = False
             self.lock.release()
+            if self.on_change:
+                self.on_change()

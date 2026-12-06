@@ -1,38 +1,64 @@
 {% extends "base.html" %}
-{% block title %}Booths | Photobooth Gallery{% endblock %}
+{% block title %}{{ gallery_t("Booths") }} | Photobooth Gallery{% endblock %}
 {% block content %}
-  <h1>Booths</h1>
+  <h1>{{ gallery_t("Booths") }}</h1>
   <section class="sign-in">
     <form method="post">
       <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-      <label for="name">Booth name</label>
+      <label for="name">{{ gallery_t("Booth name") }}</label>
       <input id="name" name="name" maxlength="120" required>
-      <button type="submit" name="action" value="add">Register booth</button>
+      <button type="submit" name="action" value="add">{{ gallery_t("Register booth") }}</button>
     </form>
   </section>
   {% if credential %}
     <section>
-      <h2>Booth credential</h2>
-      <p>Copy this credential into the booth’s persistent settings. It is shown once.</p>
+      <h2>{{ gallery_t("Booth credential") }}</h2>
+      <p>{{ gallery_t("Copy this credential into the booth’s persistent settings. It is shown once.") }}</p>
       <pre><code>{{ credential }}</code></pre>
     </section>
   {% endif %}
-  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  {% if error %}<p role="alert">{{ gallery_t(error) }}</p>{% endif %}
   <div id="booth-list" data-status-url="{{ url_for('booths_admin_status') }}">
-  {% for booth in booths %}
-    <section class="event">
-      <h2><a href="{{ url_for('manage_booth', booth_id=booth.id) }}">{{ booth.name }}</a></h2>
-      <p data-booth-connection="{{ booth.id }}">{{ booth.connection }}</p>
-      <form method="post">
-        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-        <input type="hidden" name="name" value="{{ booth.name }}">
-        <button type="submit" name="action" value="rotate">Issue new credential</button>
-        {% if not booth.revoked_at %}<button type="submit" name="action" value="revoke">Revoke access</button>{% endif %}
-      </form>
-    </section>
-  {% else %}
-    <p>No booths registered yet.</p>
-  {% endfor %}
+    <p data-status-unavailable role="status" hidden>{{ gallery_t("Live updates are temporarily unavailable.") }}</p>
+    {% for booth in booths %}
+      <section class="event booth-overview" data-booth="{{ booth.id }}">
+        <h2><a href="{{ url_for('manage_booth', booth_id=booth.id) }}">{{ booth.name }}</a></h2>
+        <p class="booth-connection" data-connection data-state="{{ booth.state }}">
+          <strong data-connection-label>{{ booth.connection }}</strong>
+        </p>
+        <dl class="booth-stats">
+          {% for key, label in [
+            ('uptime', 'Uptime'), ('captures', 'Captures since boot'), ('disk', 'Photo disk'),
+            ('wifi', 'Wi-Fi network'), ('wifi_ip', 'Wi-Fi IP address'), ('event', 'Active session'),
+            ('uploads', 'Photos queued'), ('camera', 'Camera'), ('booth', 'Capture state'),
+            ('flash', 'Flash'), ('remote', 'Bluetooth remote'), ('hostname', 'Hostname'), ('platform', 'Kernel')
+          ] %}
+            <div>
+              <dt>{{ gallery_t(label) }}</dt>
+              <dd>
+                <span data-stat="{{ key }}">{{ booth.stats[key] }}</span>
+                {% if key == 'disk' %}
+                  <progress class="booth-disk" aria-label="{{ gallery_t('Disk space used') }}" max="100"
+                            value="{{ booth.disk_used or 0 }}" {% if booth.disk_used is none %}hidden{% endif %}></progress>
+                {% endif %}
+              </dd>
+            </div>
+          {% endfor %}
+          <div>
+            <dt>{{ gallery_t("Last seen") }}</dt>
+            <dd><time data-last-seen{% if booth.last_seen %} datetime="{{ booth.last_seen }}"{% endif %}>{{ booth.last_seen or '—' }}</time></dd>
+          </div>
+        </dl>
+        <form method="post">
+          <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+          <input type="hidden" name="name" value="{{ booth.name }}">
+          <button type="submit" name="action" value="rotate">{{ gallery_t("Issue new credential") }}</button>
+          <button type="submit" name="action" value="revoke" {% if booth.revoked_at %}hidden{% endif %}>{{ gallery_t("Revoke access") }}</button>
+        </form>
+      </section>
+    {% else %}
+      <p>{{ gallery_t("No booths registered yet.") }}</p>
+    {% endfor %}
   </div>
   <script src="{{ url_for('static', filename='booth-admin.js') }}" defer></script>
 {% endblock %}

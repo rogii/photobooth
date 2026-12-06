@@ -1,48 +1,96 @@
 {% extends "base.html" %}
-{% block title %}Manage events | Photobooth Gallery{% endblock %}
+{% from "_session_branding.html" import session_title, session_qr with context %}
+{% block title %}{{ gallery_t("Manage events") }} | Photobooth Gallery{% endblock %}
 {% block content %}
-  <h1>Manage events</h1>
-  <p><a href="{{ url_for('prepare_event') }}">Prepare an event</a> · <a href="{{ url_for('admin_logos') }}">Manage logos</a></p>
+  <h1>{{ gallery_t("Manage events") }}</h1>
+  <p><a href="{{ url_for('prepare_event') }}">{{ gallery_t("Prepare an event") }}</a> · <a href="{{ url_for('admin_logos') }}">{{ gallery_t("Manage logos") }}</a></p>
   <section class="event" id="reported-captures" aria-labelledby="reports-heading">
-    <h2 id="reports-heading">Reported captures</h2>
+    <h2 id="reports-heading">{{ gallery_t("Reported captures") }}</h2>
+    <nav class="capture-views report-tabs" aria-label='{{ gallery_t("Reported captures") }}'>
+      <a href="{{ url_for('admin', _anchor='reported-captures') }}"
+         {% if not archived %}aria-current="page"{% endif %}>{{ gallery_t("Pending") }}</a>
+      <a href="{{ url_for('admin', reports='archive', _anchor='reported-captures') }}"
+         {% if archived %}aria-current="page"{% endif %}>{{ gallery_t("Archive") }}</a>
+    </nav>
     {% if reports %}
-      <ul class="photos">
+      <ul class="photos report-captures">
         {% for report in reports %}
           <li class="capture-card">
+            {% if not report.purged_at %}
             <a href="{{ url_for('photo', event_id=report.event_id, photo_id=report.id, variant='display') }}">
               <img src="{{ url_for('photo', event_id=report.event_id, photo_id=report.id, variant='thumb') }}"
-                   alt="View reported capture from {{ report.event_name }}" loading="lazy" decoding="async">
+                   alt="{{ gallery_t('View reported capture from {event}', event=report.event_name) }}" loading="lazy" decoding="async">
             </a>
-            <p class="capture-tag">{{ report.event_name }} · {{ report.report_count }} {{ 'report' if report.report_count == 1 else 'reports' }}</p>
+            {% endif %}
+            {% set report_count = report.reasons | length %}
+            <p class="capture-tag">{{ report.event_name }} · {{ gallery_t("{count} report" if report_count == 1 else "{count} reports", count=report_count) }}</p>
+            {% if archived %}
+              <p class="capture-tag">{{ gallery_t("Capture deleted" if not report.available else "Hidden from guests" if report.hidden_at else "Visible") }}</p>
+            {% endif %}
+            <ul class="report-reasons">
+              {% for entry in report.reasons %}
+                <li>
+                  {% if archived %}
+                    <strong>{{ gallery_t({"keep": "Kept visible", "hide": "Hidden by moderator", "auto_hide": "Hidden automatically"}.get(entry.resolution, "Reviewed" if entry.reviewed else "Closed")) }}</strong>
+                  {% endif %}
+                  <span>{{ entry.reason or gallery_t("No reason recorded") }}</span>
+                </li>
+              {% endfor %}
+            </ul>
+            {% if not archived %}
             <form method="post" action="{{ url_for('review_capture', event_id=report.event_id, photo_id=report.id) }}">
               <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-              <button type="submit" class="quiet" name="action" value="keep">Keep visible</button>
-              <button type="submit" class="quiet" name="action" value="hide">Confirm hide</button>
+              <button type="submit" class="quiet" name="action" value="keep">{{ gallery_t("Keep visible") }}</button>
+              <button type="submit" class="quiet" name="action" value="hide">{{ gallery_t("Confirm hide") }}</button>
             </form>
+            {% elif report.available %}
+            <form method="post" action="{{ url_for('update_archived_capture_visibility', event_id=report.event_id, photo_id=report.id) }}">
+              <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+              <button type="submit" class="quiet" name="action" value="{{ 'unhide' if report.hidden_at else 'hide' }}">
+                {{ gallery_t("Unhide capture" if report.hidden_at else "Hide capture") }}
+              </button>
+            </form>
+            {% endif %}
           </li>
         {% endfor %}
       </ul>
     {% else %}
-      <p>No captures awaiting review.</p>
+      <p>{{ gallery_t("No archived reports." if archived else "No captures awaiting review.") }}</p>
+    {% endif %}
+    {% if report_page > 1 or has_more_reports %}
+      {% set report_tab = 'archive' if archived else none %}
+      <nav aria-label='{{ gallery_t("Report pages") }}'>
+        {% if report_page > 1 %}
+          <a href="{{ url_for('admin', reports=report_tab, report_page=report_page-1, _anchor='reported-captures') }}">{{ gallery_t("Previous") }}</a>
+        {% endif %}
+        {% if has_more_reports %}
+          <a href="{{ url_for('admin', reports=report_tab, report_page=report_page+1, _anchor='reported-captures') }}">{{ gallery_t("Next") }}</a>
+        {% endif %}
+      </nav>
     {% endif %}
   </section>
+  {% if not archived %}
   {% for event in events %}
     <section class="event">
-      <h2><a href="{{ url_for('browse', event_id=event.id) }}">{{ event.name }}</a></h2>
-      <p>{{ event.booth_names | join(', ') if event.booth_names else "Ready for booths to join" }} · {{ event.photo_count }} {{ "photo" if event.photo_count == 1 else "photos" }} · {{ "Public" if event.is_public else "Unlisted · guest password required" if event.enabled else "Private" }}</p>
-      <p><a href="{{ url_for('prepare_event', event_id=event.id) }}">Edit event and branding</a>
-        · <a href="{{ url_for('download_event_zip', event_id=event.id) }}">Download event ZIP</a></p>
+      <h2><a href="{{ url_for('browse', event_id=event.id) }}">{{ session_title(event, event_logos) }}</a></h2>
+      <p>{{ event.booth_names | join(', ') if event.booth_names else gallery_t("Ready for booths to join") }} · {{ gallery_t("{count} photo" if event.photo_count == 1 else "{count} photos", count=event.photo_count) }} · {{ gallery_t("Public" if event.is_public else "Unlisted · guest password required" if event.enabled else "Private") }}</p>
+      <p><a href="{{ url_for('prepare_event', event_id=event.id) }}">{{ gallery_t("Edit event and branding") }}</a>
+        · <a href="{{ url_for('download_event_zip', event_id=event.id) }}">{{ gallery_t("Download event ZIP") }}</a></p>
+      {% if event.is_public or event.enabled %}
+        {{ session_qr(event) }}
+      {% endif %}
       {% if not event.is_public %}
       <form method="post" action="{{ url_for('update_event', event_id=event.id) }}">
         <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-        <label for="password-{{ event.id }}">New guest password</label>
+        <label for="password-{{ event.id }}">{{ gallery_t("New guest password") }}</label>
         <input id="password-{{ event.id }}" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
-        <button type="submit" name="action" value="enable">{{ "Change password" if event.enabled else "Enable guest access" }}</button>
-        {% if event.enabled %}<button type="submit" name="action" value="disable" formnovalidate>Disable guest access</button>{% endif %}
+        <button type="submit" name="action" value="enable">{{ gallery_t("Change password" if event.enabled else "Enable guest access") }}</button>
+        {% if event.enabled %}<button type="submit" name="action" value="disable" formnovalidate>{{ gallery_t("Disable guest access") }}</button>{% endif %}
       </form>
       {% endif %}
     </section>
   {% else %}
-    <p>Events appear here as soon as a registered booth syncs a new session.</p>
+    <p>{{ gallery_t("Events appear here as soon as a registered booth syncs a new session.") }}</p>
   {% endfor %}
+  {% endif %}
 {% endblock %}
