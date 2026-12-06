@@ -131,7 +131,7 @@ Registered booths can join the prepared event immediately. The booth downloads t
 
 ### Import a historical session
 
-This workflow is planned for events captured before the current Photobooth software. In **Gallery Admin → Manage events**, choose **Import historical session** and submit one ZIP per event.
+This workflow is planned for events captured before the current Photobooth software. In **Gallery Admin → Manage events**, choose **Import historical session** and submit the first ZIP for the event. For large archives, split the captures into several ZIPs and add the remaining batches to the same session.
 
 | Field | What to enter |
 |---|---|
@@ -148,6 +148,12 @@ Gallery corrects image orientation, center-crops every capture to the selected a
 Gallery stages the batch and publishes it only after every capture has been processed. Show progress and, if validation fails, identify the affected file and the reason so the admin can correct the ZIP and retry. A failed import leaves no partial session, and retrying the same import job creates no duplicate session. Enforce server-side limits on ZIP size, unpacked size, file count, and image dimensions. Ignore known desktop metadata and reject unsafe archive paths, links, corrupt images, or unsupported capture files.
 
 The completed session has no booth association and is permanently **Closed** to booth uploads. It never appears in booth discovery or session pickers, and cannot be reopened or selected as a destination for rerouted uploads. Gallery admins can still edit its metadata, moderate its captures, and assign it to TVs. An imported session participates in regular weighted rotation using its event date and is unavailable as a Live source. Its visibility does not affect assigned TV playback.
+
+#### Add captures to an existing import
+
+1. In **Manage events**, open the historical session and choose **Add captures**. Upload one additional ZIP at a time. Show the maximum ZIP size before file selection, accounting for the request limit at the reverse proxy or web server and the upload form's overhead. Each ZIP must fit the same archive and image limits as the first import.
+2. Gallery applies the crop ratio and overlay saved with the original import. The existing session keeps its event date, visibility, TV assignments, and permanent booth upload lock.
+3. Validate and publish each batch independently. Skip byte-identical originals already in the session or repeated in the same batch, and show counts for added and skipped captures. If a batch fails, earlier batches remain available and the admin can retry the failed ZIP. New captures enter regular TV rotation after the batch succeeds, with the session's recency weighting still based on its event date.
 
 ### Play an event slideshow
 
@@ -220,7 +226,7 @@ To add a translation, copy `gallery/locales/en.json` to `gallery/locales/<langua
 - **TV display:** A name, stable pairing identifier, revocable credential, slide interval, and recency mode.
 - **TV session assignment:** One record per display and Gallery event, with a manual weight. Each display has at most one Live source among its assignments. Enforce both constraints when saving or copying settings.
 - **Blocked upload:** The authenticated booth, source session, original Gallery event, and upload idempotency key identify each blocked capture. Group warnings by booth and source session. A durable routing decision records the new Gallery event and upload progress for the affected captures.
-- **Historical import:** An admin-created Gallery event with no booth binding and a permanent upload lock. Its captures have a Gallery import origin and no originating booth. Downloads, moderation, and deletion operate on Gallery storage for those captures.
+- **Historical import:** An admin-created Gallery event with no booth binding and a permanent upload lock. Store the import's crop ratio and overlay for subsequent batches. Track each batch separately and deduplicate its original captures within the session. Downloads, moderation, and deletion operate on Gallery storage for these captures.
 - **TV appearance:** A server-issued identifier for one automatic display of one photo on one paired TV. A TV vote references this identifier, with uniqueness enforced per appearance. This allows another vote on a later automatic appearance while preventing duplicate requests for the same appearance.
 - **Report:** Photo, gallery browser session, reason, time, and review outcome. Reports are deduplicated per session and photo.
 - **Booth credential:** A revocable credential associated with an installation, used to authorize uploads.
