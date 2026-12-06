@@ -10,6 +10,7 @@ Photobooth Gallery is a separately hosted web app for browsing photos uploaded b
 - Let a paired TV upvote the photo currently on screen, once for each automatic slideshow appearance. A later automatic appearance makes that TV eligible to vote for the photo again.
 - Use vote totals to increase a photo's relative chance of appearing in the slideshow, while keeping new or unvoted photos in rotation and avoiding immediate repeats.
 - Close a session to new uploads and recover the queued captures through Gallery or booth administration.
+- Import a ZIP of historical captures as a closed, Gallery-only session with its original event date.
 
 ## Architecture and planned extensions
 
@@ -128,6 +129,26 @@ Uploads from registered booths also appear in the shared library. Choose **Manag
 
 Registered booths can join the prepared event immediately. The booth downloads the branding when first joining and keeps its copy for offline use. The logo appears in the booth's footer and on the event's Gallery page. The shared overlay applies to newly captured booth previews and newly uploaded Gallery photos. Both systems retain original captures. **Edit event and branding** updates the name or assets for the event. Connected booths refresh their local copy when idle. Removing a Gallery asset restores the booth's local artwork if configured. Existing photo previews keep the artwork applied when they were created.
 
+### Import a historical session
+
+This workflow is planned for events captured before the current Photobooth software. In **Gallery Admin → Manage events**, choose **Import historical session** and submit one ZIP per event.
+
+| Field | What to enter |
+|---|---|
+| **Event name** | The name shown in Gallery session lists and the TV session picker. |
+| **Date of event** | The original event date. Gallery sorts session lists by event date, newest first, and uses the same date for TV rotation weighting. Upload time is stored separately. |
+| **Aspect ratio** | Choose 16:9, 3:2, 4:3, 1:1, or 9:16. This applies to every capture in the import. |
+| **Visibility** | **Private** by default. Private imports are available to Gallery admins and explicitly assigned TVs. **Public** makes the imported session discoverable in Guest Gallery when the import completes. |
+| **Photo ZIP file** | An unencrypted ZIP with at least one JPEG capture. A ZIP can contain folders. Include one JPEG per displayable capture, such as a finished collage. Each JPEG imports as a separate capture. |
+| **Logo** (optional) | Event branding. Use the same image formats and size limits as **Prepare an event**. |
+| **Overlay** (optional) | Transparent artwork designed for the selected aspect ratio. Use the same formats and limits as **Prepare an event**. |
+
+Gallery corrects image orientation, center-crops every capture to the selected aspect ratio without stretching, then composites the overlay over each cropped capture if supplied. Gallery and TV playback use the processed images. Gallery keeps the original JPEGs unchanged for admin download.
+
+Gallery stages the batch and publishes it only after every capture has been processed. Show progress and, if validation fails, identify the affected file and the reason so the admin can correct the ZIP and retry. A failed import leaves no partial session, and retrying the same import job creates no duplicate session. Enforce server-side limits on ZIP size, unpacked size, file count, and image dimensions. Ignore known desktop metadata and reject unsafe archive paths, links, corrupt images, or unsupported capture files.
+
+The completed session has no booth association and is permanently **Closed** to booth uploads. It never appears in booth discovery or session pickers, and cannot be reopened or selected as a destination for rerouted uploads. Gallery admins can still edit its metadata, moderate its captures, and assign it to TVs. An imported session participates in regular weighted rotation using its event date and is unavailable as a Live source. Its visibility does not affect assigned TV playback.
+
 ### Play an event slideshow
 
 Select a capture in the event's photo grid to open the player. **Back**, **Forward**, and the arrow keys browse the event. **Play** starts automatic playback from the current capture and loops at the end. **Pause** stops playback, and **Shuffle** changes the order. The player also has **Upvote** and **Report** for the capture on screen.
@@ -199,6 +220,7 @@ To add a translation, copy `gallery/locales/en.json` to `gallery/locales/<langua
 - **TV display:** A name, stable pairing identifier, revocable credential, slide interval, and recency mode.
 - **TV session assignment:** One record per display and Gallery event, with a manual weight. Each display has at most one Live source among its assignments. Enforce both constraints when saving or copying settings.
 - **Blocked upload:** The authenticated booth, source session, original Gallery event, and upload idempotency key identify each blocked capture. Group warnings by booth and source session. A durable routing decision records the new Gallery event and upload progress for the affected captures.
+- **Historical import:** An admin-created Gallery event with no booth binding and a permanent upload lock. Its captures have a Gallery import origin and no originating booth. Downloads, moderation, and deletion operate on Gallery storage for those captures.
 - **TV appearance:** A server-issued identifier for one automatic display of one photo on one paired TV. A TV vote references this identifier, with uniqueness enforced per appearance. This allows another vote on a later automatic appearance while preventing duplicate requests for the same appearance.
 - **Report:** Photo, gallery browser session, reason, time, and review outcome. Reports are deduplicated per session and photo.
 - **Booth credential:** A revocable credential associated with an installation, used to authorize uploads.
@@ -262,7 +284,8 @@ The current release covers booth registration and administration, shared events,
 1. Add TV setup codes, admin pairing, multi-session assignment and copying, and browser playback with weighted rotation, Gallery upvotes, and Live.
 2. Add session closing, blocked-upload warnings, and queue recovery in Gallery and both booth admin surfaces.
 3. Add the Pi client setup and per-automatic-appearance TV voting.
-4. Add retention controls.
+4. Add historical ZIP import with batch image processing and Gallery-only sessions.
+5. Add retention controls.
 
 ## Decisions to settle before implementation
 

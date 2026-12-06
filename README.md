@@ -30,3 +30,5 @@ Register each physical booth with its own Gallery credential. Start an event on 
 Gallery Admin shows each booth's last check-in and current system status. Settings changed locally while a booth is offline update the Gallery when it reconnects. A queued Gallery edit based on older settings is rejected if the booth has since changed them locally.
 
 The planned session-closing workflow lets operators keep capturing locally and route uploads blocked by a closed session to a new Gallery session. [Session closing and recovery design](gallery/README.md#close-a-session-and-recover-queued-captures)
+
+Gallery admins will also be able to import photos from older events as closed, Gallery-only sessions. [Historical session import design](gallery/README.md#import-a-historical-session)
