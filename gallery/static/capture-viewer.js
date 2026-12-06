@@ -1,137 +1,115 @@
 const viewer = document.querySelector("[data-capture-viewer]");
 const captureMessages = JSON.parse(viewer.dataset.messages);
 const captures = Array.from(document.querySelectorAll("[data-capture]"));
-const image = viewer.querySelector(".capture-viewer-image");
-const position = viewer.querySelector("[data-capture-position]");
-const previous = viewer.querySelector("[data-previous]");
-const next = viewer.querySelector("[data-next]");
-const feedback = viewer.querySelector("[data-feedback]");
 const upvote = viewer.querySelector("[data-upvote]");
 const report = viewer.querySelector("[data-report]");
 const reportDialog = document.querySelector("[data-report-dialog]");
 const reportForm = reportDialog.querySelector("[data-report-form]");
 const reportReason = reportForm.elements.reason;
 const status = viewer.querySelector("[data-feedback-status]");
-const previewContent = viewer.querySelector("[data-preview-content]");
-const slideshowContent = viewer.querySelector("[data-viewer-slideshow]");
-const openSlideshow = viewer.querySelector("[data-open-slideshow]");
-const backToCapture = slideshowContent?.querySelector("[data-back-to-capture]");
-const popupPlayer = slideshowContent && createSlideshow(slideshowContent.querySelector(".slideshow"));
-const pending = new Set();
-let activeIndex = 0;
-let reportCapture;
+const reactions = new Map();
+let displayedPhoto;
+let reportPhoto;
 
-function updateFeedback() {
-    const capture = captures[activeIndex];
-    const inProgress = pending.has(capture);
-    const upvoted = capture.hasAttribute("data-upvoted");
-    const reported = capture.hasAttribute("data-reported");
-    feedback.hidden = !capture.dataset.feedbackUrl;
-    upvote.textContent = captureMessages.voteCount
-        .replace("{action}", upvoted ? captureMessages.upvoted : captureMessages.upvote)
-        .replace("{count}", capture.dataset.upvotes ?? 0);
-    upvote.setAttribute("aria-disabled", inProgress || upvoted);
-    report.textContent = reported ? captureMessages.reported : captureMessages.report;
-    report.setAttribute("aria-disabled", inProgress || reported);
+function feedbackUrl(photo) {
+    return new URL("feedback", new URL(photo, document.baseURI));
 }
 
-function showCapture(index) {
-    activeIndex = index;
-    const capture = captures[index];
-    const label = capture.querySelector("img").dataset.previewLabel;
-    position.textContent = label;
-    image.alt = label;
-    image.src = capture.href;
-    previous.disabled = index === 0 && !viewer.dataset.previousPage;
-    next.disabled = index === captures.length - 1 && !viewer.dataset.nextPage;
-    if (openSlideshow) openSlideshow.hidden = !capture.hasAttribute("data-slideshow-capture");
+function renderFeedback() {
+    const state = reactions.get(displayedPhoto);
+    const label = state?.upvoted ? captureMessages.upvoted : captureMessages.upvote;
+    upvote.textContent = state?.ready ? captureMessages.voteCount
+        .replace("{action}", label).replace("{count}", state.upvotes) : label;
+    upvote.setAttribute("aria-disabled", !state?.ready || state.pending || state.upvoted);
+    report.textContent = state?.reported ? captureMessages.reported : captureMessages.report;
+    report.setAttribute("aria-disabled", !state?.ready || state.pending || state.reported);
+}
+
+async function changeFeedbackPhoto(photo) {
+    displayedPhoto = photo;
     status.textContent = "";
-    updateFeedback();
-    if (!viewer.open) viewer.showModal();
-}
-
-function navigate(step) {
-    const index = activeIndex + step;
-    if (index >= 0 && index < captures.length) {
-        showCapture(index);
-    } else {
-        const page = step < 0 ? viewer.dataset.previousPage : viewer.dataset.nextPage;
-        if (page) window.location.assign(page);
+    renderFeedback();
+    if (!photo || reactions.has(photo)) return;
+    const state = {};
+    reactions.set(photo, state);
+    try {
+        const response = await fetch(feedbackUrl(photo), {cache: "no-store"});
+        if (!response.ok) throw new Error("Feedback is unavailable");
+        Object.assign(state, await response.json(), {ready: true});
+    } catch {
+        reactions.delete(photo);
     }
+    if (displayedPhoto === photo) renderFeedback();
 }
 
-function showPreview() {
-    if (!slideshowContent || slideshowContent.hidden) return;
-    popupPlayer.stop();
-    slideshowContent.hidden = true;
-    previewContent.hidden = false;
-    if (viewer.open) openSlideshow.focus();
-}
-
-async function submitFeedback(kind, reason = "") {
-    const capture = captures[activeIndex];
-    const button = kind === "upvote" ? upvote : report;
-    if (button.getAttribute("aria-disabled") === "true" || !capture.dataset.feedbackUrl) return;
-
-    pending.add(capture);
+async function submitFeedback(photo, kind, reason = "") {
+    const state = reactions.get(photo);
+    const alreadySent = kind === "upvote" ? state?.upvoted : state?.reported;
+    if (!state?.ready || state.pending || alreadySent) return;
+    state.pending = true;
     status.textContent = "";
-    updateFeedback();
+    renderFeedback();
     let message;
     try {
-        const response = await fetch(capture.dataset.feedbackUrl, {
+        const response = await fetch(feedbackUrl(photo), {
             method: "POST",
             body: new URLSearchParams({csrf: viewer.dataset.csrf, kind, reason}),
         });
         if (!response.ok) throw new Error("Feedback submission failed");
         if (kind === "upvote") {
-            const result = await response.json();
-            capture.dataset.upvotes = result.upvotes;
-            capture.setAttribute("data-upvoted", "");
+            state.upvotes = (await response.json()).upvotes;
+            state.upvoted = true;
             message = captureMessages.upvoteSaved;
         } else {
-            capture.setAttribute("data-reported", "");
-            if (reportCapture === capture) reportForm.reset();
+            state.reported = true;
+            if (reportPhoto === photo) reportForm.reset();
             message = captureMessages.reportSaved;
         }
     } catch {
         message = kind === "upvote" ? captureMessages.upvoteFailed : captureMessages.reportFailed;
     } finally {
-        pending.delete(capture);
-        if (viewer.open && captures[activeIndex] === capture) {
-            updateFeedback();
+        state.pending = false;
+        if (viewer.open && displayedPhoto === photo) {
+            renderFeedback();
             status.textContent = message;
         }
     }
 }
 
 if (typeof viewer.showModal === "function") {
-    captures.forEach((capture, index) => {
+    const player = createSlideshow(viewer.querySelector("[data-popup-slideshow]"), changeFeedbackPhoto);
+
+    function showCapture(capture) {
+        const photo = capture.getAttribute("href");
+        const preview = capture.hasAttribute("data-slideshow-capture") ? undefined : {
+            photos: captures.map((link) => link.getAttribute("href")),
+            previous: viewer.dataset.previousPage,
+            next: viewer.dataset.nextPage,
+        };
+        viewer.showModal();
+        player.start(photo, preview);
+    }
+
+    for (const capture of captures) {
         capture.addEventListener("click", (event) => {
             if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.defaultPrevented) return;
             event.preventDefault();
-            showCapture(index);
+            showCapture(capture);
         });
-    });
+    }
 
-    previous.addEventListener("click", () => navigate(-1));
-    next.addEventListener("click", () => navigate(1));
-    openSlideshow?.addEventListener("click", () => {
-        const capture = captures[activeIndex];
-        if (!capture.hasAttribute("data-slideshow-capture")) return;
-        previewContent.hidden = true;
-        slideshowContent.hidden = false;
-        backToCapture.focus();
-        popupPlayer.start(capture.getAttribute("href"));
+    viewer.addEventListener("click", (event) => {
+        if (event.target === viewer) viewer.close();
     });
-    backToCapture?.addEventListener("click", showPreview);
-    viewer.addEventListener("close", showPreview);
-    upvote.addEventListener("click", () => submitFeedback("upvote"));
+    viewer.addEventListener("close", () => {
+        if (!viewer.open) player.stop();
+    });
+    upvote.addEventListener("click", () => submitFeedback(displayedPhoto, "upvote"));
     report.addEventListener("click", () => {
         if (report.getAttribute("aria-disabled") === "true") return;
-        const capture = captures[activeIndex];
-        if (reportCapture !== capture) reportForm.reset();
+        if (reportPhoto !== displayedPhoto) reportForm.reset();
         reportReason.setCustomValidity("");
-        reportCapture = capture;
+        reportPhoto = displayedPhoto;
         report.focus();
         reportDialog.showModal();
     });
@@ -152,24 +130,14 @@ if (typeof viewer.showModal === "function") {
             return;
         }
         reportDialog.close();
-        submitFeedback("report", reason);
-    });
-    viewer.addEventListener("keydown", (event) => {
-        if (slideshowContent && !slideshowContent.hidden) return;
-        if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-            event.preventDefault();
-            navigate(event.key === "ArrowLeft" ? -1 : 1);
-        }
-    });
-    viewer.addEventListener("click", (event) => {
-        if (event.target === viewer) viewer.close();
+        submitFeedback(reportPhoto, "report", reason);
     });
 
     const anchor = window.location.hash;
     if (anchor === "#first-capture" || anchor === "#last-capture") {
         history.replaceState(history.state, "", window.location.pathname + window.location.search);
-        const index = anchor === "#first-capture" ? 0 : captures.length - 1;
-        captures[index].focus();
-        showCapture(index);
+        const capture = anchor === "#first-capture" ? captures[0] : captures.at(-1);
+        capture.focus();
+        showCapture(capture);
     }
 }

@@ -161,3 +161,5 @@ CREATE TABLE IF NOT EXISTS gallery_settings (
 );
 
 INSERT INTO gallery_settings DEFAULT VALUES ON CONFLICT DO NOTHING;
+
+ALTER TABLE photos ADD COLUMN IF NOT EXISTS captured_at timestamptz;

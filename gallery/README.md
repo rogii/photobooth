@@ -129,11 +129,13 @@ Registered booths can join the prepared event immediately. The booth downloads t
 
 ### Play an event slideshow
 
-Select a capture in the event's photo grid, then select **Slideshow** in the preview. The slideshow opens in the popup on the selected capture. Use **Previous**, **Next**, or the left and right arrow keys to step through the photos. **Play** advances automatically and loops at the end. Each step refreshes the photo list and total. **Shuffle** mixes new photos into the upcoming order and preserves the history used by **Previous**.
+Select a capture in the event's photo grid to open the player. **Back**, **Forward**, and the arrow keys browse the event. **Play** starts automatic playback from the current capture and loops at the end. **Pause** stops playback, and **Shuffle** changes the order. The player also has **Upvote** and **Report** for the capture on screen.
+
+**Follow** switches to the latest available capture and stays on it until a newer one arrives. It checks every second and uses the booth's capture time when available, falling back to Gallery arrival time for older uploads. Turn off **Follow** or browse to another capture to leave this mode.
 
 Turn on **Live** to check for uploads every second. New captures appear in front of the current slide, which blurs behind them. Each stays on screen for the event's **Live capture duration**, then playback resumes where it left off. When several captures arrive together, the slideshow shows each in turn. **Live** can also show new captures while playback is paused.
 
-Choose **Full screen** to use the whole display. The controls fade out after three seconds of inactivity. Move the pointer, tap the photo, or press a key to show them again. Choose **Exit full screen** or press Escape to leave full screen. Select **Back to capture** to return to the preview.
+Choose **Full screen** to use the whole display. The controls fade out after three seconds of inactivity. Move the pointer, tap the photo, or press a key to show them again. Choose **Exit full screen** or press Escape to leave full screen.
 
 In **Manage events → Edit event and branding → Slideshow**, choose **Instant**, **Fade**, **Slide**, or **Zoom**. Instant is the default. Set the regular interval and the Live capture duration independently, from 1–120 seconds. Their defaults are five seconds and ten seconds, respectively. Viewers can adjust the regular interval in the player. The slideshow shows active captures only and preserves their aspect ratio.
 

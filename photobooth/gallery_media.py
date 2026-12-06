@@ -85,7 +85,7 @@ def upload_capture(service, endpoint, token, job, sessions):
     metadata = json.loads(job.read_text())
     original, primary = locate_capture(metadata)
     boundary = uuid.uuid4().hex
-    fields = {key: metadata[key] for key in ("session_id", "session_name", "idempotency_key", "event_id")
+    fields = {key: metadata[key] for key in ("session_id", "session_name", "idempotency_key", "event_id", "captured_at")
               if metadata.get(key)}
     if primary != original:
         fields["booth_deleted"] = "1"

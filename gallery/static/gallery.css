@@ -141,9 +141,12 @@ nav { margin-top: 1.5rem; }
 .capture-report-actions { display: flex; flex-wrap: wrap; gap: .45rem; justify-content: flex-end; }
 body:has(.capture-viewer[open]) { overflow: hidden; }
 .capture-viewer-content { display: grid; gap: .65rem; padding: .75rem; }
-.capture-viewer-content[hidden] { display: none; }
-.capture-viewer .slideshow-frame { height: min(60dvh, 40rem); }
-.capture-viewer .slideshow.is-fullscreen .slideshow-frame { height: 100%; }
+.capture-viewer .slideshow:not(.is-fullscreen) {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  height: min(50rem, calc(100dvh - 3rem));
+}
+.capture-viewer .slideshow:not(.is-fullscreen) .slideshow-frame { height: auto; }
 .capture-viewer:has(.slideshow.is-fullscreen) {
   border: 0;
   border-radius: 0;
@@ -151,23 +154,6 @@ body:has(.capture-viewer[open]) { overflow: hidden; }
   max-height: none;
   max-width: none;
   width: 100vw;
-}
-.capture-viewer-heading, .capture-viewer-controls, .capture-viewer-feedback {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: .45rem;
-  justify-content: space-between;
-}
-.capture-viewer-controls nav { gap: .45rem; margin: 0; }
-.capture-viewer-feedback[hidden] { display: none; }
-.capture-viewer-image {
-  display: block;
-  width: 100%;
-  height: clamp(5rem, calc(100dvh - 15rem), 48rem);
-  object-fit: contain;
-  background: #101113;
-  border-radius: .35rem;
 }
 .capture-viewer button:is(:disabled, [aria-disabled="true"]) { cursor: default; opacity: .6; }
 .capture-viewer-status { font-size: .9rem; margin: 0; }
@@ -221,6 +207,7 @@ body:has(.capture-viewer[open]) { overflow: hidden; }
   font-weight: 650;
 }
 .slideshow-controls { align-items: center; display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .8rem; }
+.slideshow-interval { align-items: center; display: inline-flex; gap: .4rem; }
 .slideshow-controls input { width: 5rem; }
 .slideshow-controls button[aria-pressed="true"] { border-color: #f6ce85; color: #f6ce85; }
 .slideshow-controls button:disabled { cursor: default; opacity: .45; }

@@ -1,6 +1,7 @@
 <section id="slideshow" class="slideshow" aria-label="{{ gallery_t('Event slideshow') }}"
          {% if standalone_slideshow %}data-standalone-slideshow{% endif %}
-         data-photos-url="{{ url_for('slideshow_photos', event_id=event.id) }}"
+         {% if popup_slideshow %}data-popup-slideshow{% endif %}
+         data-photos-url="{{ url_for('slideshow_photos', event_id=event.id, include_latest=1 if popup_slideshow else none) }}"
          data-transition="{{ event.slideshow_transition | default('instant') }}"
          data-live-seconds="{{ event.slideshow_live_seconds | default(10) }}"
          data-messages="{{ {
@@ -12,7 +13,8 @@
            'unavailable': gallery_t('This slideshow is unavailable. Return to the event to sign in again.'),
            'photo': gallery_t('Photo {number} of {total}'),
            'position': gallery_t('{number} of {total}'),
-           'newCapture': gallery_t('New capture · {total} total')
+           'newCapture': gallery_t('New capture · {total} total'),
+           'latestCapture': gallery_t('Latest capture')
          } | tojson | forceescape }}">
   <div class="slideshow-frame">
     <div class="slideshow-stage">
@@ -25,14 +27,27 @@
     </figure>
   </div>
   <div class="slideshow-controls" role="group" aria-label="{{ gallery_t('Slideshow controls') }}">
-    <button id="slide-previous" class="quiet" type="button" disabled>{{ gallery_t("Previous") }}</button>
+    <button id="slide-previous" class="quiet" type="button" disabled>{{ gallery_t("Back" if popup_slideshow else "Previous") }}</button>
     <button id="slide-play" type="button" disabled>{{ gallery_t("Play") }}</button>
-    <button id="slide-next" class="quiet" type="button" disabled>{{ gallery_t("Next") }}</button>
-    <button id="slide-shuffle" class="quiet" type="button" aria-pressed="false" disabled>{{ gallery_t("Shuffle") }}</button>
+    <button id="slide-next" class="quiet" type="button" disabled>{{ gallery_t("Forward" if popup_slideshow else "Next") }}</button>
+    {% if popup_slideshow %}
+      <button id="slide-follow" class="quiet" type="button" aria-pressed="false">{{ gallery_t("Follow") }}</button>
+    {% endif %}
     <button id="slide-live" class="quiet" type="button" aria-pressed="false">{{ gallery_t("Live") }}</button>
-    <label for="slide-interval">{{ gallery_t("Seconds per photo") }}</label>
-    <input id="slide-interval" type="number" min="1" max="120" step="1" value="{{ event.slideshow_seconds }}" required>
+    <button id="slide-shuffle" class="quiet" type="button" aria-pressed="false" disabled>{{ gallery_t("Shuffle") }}</button>
+    <label class="slideshow-interval">
+      {{ gallery_t("Seconds per photo") }}
+      <input id="slide-interval" type="number" min="1" max="120" step="1" value="{{ event.slideshow_seconds }}" required>
+    </label>
     <button id="slide-fullscreen" class="quiet" type="button">{{ gallery_t("Full screen") }}</button>
+    {% if popup_slideshow %}
+      <button class="quiet" type="button" data-upvote aria-disabled="true">{{ gallery_t("Upvote") }}</button>
+      <button class="quiet" type="button" data-report aria-disabled="true">{{ gallery_t("Report") }}</button>
+      <form method="dialog"><button class="quiet" autofocus>{{ gallery_t("Close") }}</button></form>
+    {% endif %}
     <span id="slide-position" aria-live="polite"></span>
+    {% if popup_slideshow %}
+      <span class="capture-viewer-status" role="status" data-feedback-status></span>
+    {% endif %}
   </div>
 </section>

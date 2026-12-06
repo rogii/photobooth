@@ -31,17 +31,9 @@
             {% set display_url = url_for('photo', event_id=event.id, photo_id=photo.id, variant='display') %}
             {% set thumb_url = url_for('photo', event_id=event.id, photo_id=photo.id, variant='thumb') %}
           {% endif %}
-          {% set reaction = feedback.get(photo.id, {}) %}
           <a href="{{ display_url }}" data-capture
-             {% if view == 'all' and not photo.hidden_at %}
-             data-slideshow-capture
-             data-feedback-url="{{ url_for('submit_capture_feedback', event_id=event.id, photo_id=photo.id) }}"
-             data-upvotes="{{ reaction.get('upvotes', 0) }}"
-             {% if reaction.get('upvoted') %}data-upvoted{% endif %}
-             {% if reaction.get('reported') %}data-reported{% endif %}
-             {% endif %}>
-            <img src="{{ thumb_url }}" data-preview-label="{{ gallery_t('Photo {number}', number=(page - 1) * page_size + loop.index) }}"
-                 alt="{{ gallery_t('View photo {number}', number=(page - 1) * page_size + loop.index) }}"
+             {% if view == 'all' and not photo.hidden_at %}data-slideshow-capture{% endif %}>
+            <img src="{{ thumb_url }}" alt="{{ gallery_t('View photo {number}', number=(page - 1) * page_size + loop.index) }}"
                  loading="lazy" decoding="async">
           </a>
           {% if admin %}
@@ -92,37 +84,10 @@
             {% if has_next %}
             data-next-page="{{ url_for('browse', event_id=event.id, view=view_query, page=page+1, _anchor='first-capture') }}"
             {% endif %}>
-      <div class="capture-viewer-content" data-preview-content>
-        <div class="capture-viewer-heading">
-          <span data-capture-position></span>
-          <form method="dialog"><button class="quiet" autofocus>{{ gallery_t("Close") }}</button></form>
-        </div>
-        <img class="capture-viewer-image" alt="">
-        <div class="capture-viewer-controls">
-          <nav aria-label='{{ gallery_t("Capture navigation") }}'>
-            <button type="button" class="quiet" data-previous>{{ gallery_t("Previous") }}</button>
-            <button type="button" class="quiet" data-next>{{ gallery_t("Next") }}</button>
-            {% if view == 'all' %}
-              <button type="button" class="quiet" data-open-slideshow hidden
-                      lang="{{ gallery_language }}">{{ gallery_t("Slideshow") }}</button>
-            {% endif %}
-          </nav>
-          <div class="capture-viewer-feedback" data-feedback>
-            <button type="button" class="quiet" data-upvote>{{ gallery_t("Upvote") }}</button>
-            <button type="button" class="quiet" data-report>{{ gallery_t("Report") }}</button>
-          </div>
-        </div>
-        <div role="status"><p class="capture-viewer-status" data-feedback-status></p></div>
+      <div class="capture-viewer-content">
+        {% set popup_slideshow = true %}
+        {% include "_slideshow.html" %}
       </div>
-      {% if view == 'all' %}
-        <div class="capture-viewer-content" data-viewer-slideshow lang="{{ gallery_language }}" hidden>
-          <div class="capture-viewer-heading">
-            <button type="button" class="quiet" data-back-to-capture>{{ gallery_t("Back to capture") }}</button>
-            <form method="dialog"><button class="quiet">{{ gallery_t("Close") }}</button></form>
-          </div>
-          {% include "_slideshow.html" %}
-        </div>
-      {% endif %}
     </dialog>
     <dialog class="capture-report" aria-labelledby="capture-report-heading" data-report-dialog>
       <form class="capture-viewer-content" data-report-form>
@@ -136,9 +101,7 @@
         </div>
       </form>
     </dialog>
-    {% if view == 'all' %}
-      <script defer src="{{ url_for('static', filename='slideshow.js') }}"></script>
-    {% endif %}
+    <script defer src="{{ url_for('static', filename='slideshow.js') }}"></script>
     <script defer src="{{ url_for('static', filename='capture-viewer.js') }}"></script>
   {% else %}
     <p>{{ gallery_t("No photos on this page.") }}</p>

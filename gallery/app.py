@@ -8,7 +8,7 @@ import secrets
 import shutil
 import tempfile
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import click
@@ -214,6 +214,18 @@ def parse_event_id(value):
         return uuid.UUID(value)
     except (AttributeError, TypeError, ValueError):
         abort(400, description="Supply a valid Gallery event ID.")
+
+
+def parse_capture_time(value):
+    if not value or len(value) > 40:
+        return None
+    try:
+        captured_at = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if captured_at.tzinfo is None or captured_at > datetime.now(timezone.utc) + timedelta(minutes=5):
+        return None
+    return captured_at
 
 
 def bind_event(connection, booth_id, source_id, name, requested_event):
@@ -539,6 +551,7 @@ def create_app():
         if not filename or len(filename) > 250 or "/" in filename or "\\" in filename or "\x00" in filename:
             abort(400, description="Supply a capture filename.")
         deleted = request.form.get("booth_deleted") == "1"
+        captured_at = parse_capture_time(request.form.get("captured_at"))
         with connection.transaction():
             event_id = bind_event(connection, booth_id, source_id, name, requested_event)
             legacy_id = None
@@ -553,10 +566,11 @@ def create_app():
                 photo_id = legacy_id
                 updated = connection.execute(
                     """
-                    UPDATE photos SET source_filename = %s, booth_deleted = booth_deleted OR %s
+                    UPDATE photos SET source_filename = %s, booth_deleted = booth_deleted OR %s,
+                        captured_at = COALESCE(captured_at, %s)
                     WHERE id = %s AND purged_at IS NULL
                     """,
-                    (filename, deleted, photo_id),
+                    (filename, deleted, captured_at, photo_id),
                 )
                 if not updated.rowcount:
                     abort(410)
@@ -565,11 +579,11 @@ def create_app():
                 photo_id = uuid.uuid5(event_id, f"{booth_id}:{upload_key}")
                 inserted = connection.execute(
                     """
-                    INSERT INTO photos (id, event_id, booth_id, upload_key, source_filename, booth_deleted)
-                    VALUES (%s, %s, %s, %s, %s, %s)
+                    INSERT INTO photos (id, event_id, booth_id, upload_key, source_filename, booth_deleted, captured_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
                     ON CONFLICT (event_id, booth_id, upload_key) DO NOTHING RETURNING id
                     """,
-                    (photo_id, event_id, booth_id, upload_key, filename, deleted),
+                    (photo_id, event_id, booth_id, upload_key, filename, deleted, captured_at),
                 ).fetchone()
                 created = inserted is not None
                 if created:
@@ -581,11 +595,11 @@ def create_app():
                     updated = connection.execute(
                         """
                         UPDATE photos SET source_filename = COALESCE(source_filename, %s),
-                            booth_deleted = booth_deleted OR %s
+                            booth_deleted = booth_deleted OR %s, captured_at = COALESCE(captured_at, %s)
                         WHERE event_id = %s AND booth_id = %s AND upload_key = %s AND purged_at IS NULL
                         RETURNING id
                         """,
-                        (filename, deleted, event_id, booth_id, upload_key),
+                        (filename, deleted, captured_at, event_id, booth_id, upload_key),
                     ).fetchone()
                     if not updated:
                         abort(410)
@@ -669,18 +683,6 @@ def create_app():
             view = "all"
         root = app.config["MEDIA_ROOT"]
         photos = capture_page(database(), event_id, view, (page - 1) * PAGE_SIZE, PAGE_SIZE + 1, root, admin=admin)
-        feedback = {}
-        if view == "all" and photos:
-            rows = database().execute(
-                """
-                SELECT photo_id, count(*) FILTER (WHERE kind = 'upvote') AS upvotes,
-                    bool_or(kind = 'upvote' AND session_hash = %(session)s) AS upvoted,
-                    bool_or(kind = 'report' AND session_hash = %(session)s) AS reported
-                FROM capture_feedback WHERE photo_id = ANY(%(photos)s)
-                GROUP BY photo_id
-                """, {"session": digest(csrf_token()), "photos": [record["id"] for record in photos[:PAGE_SIZE]]},
-            )
-            feedback = {row["photo_id"]: row for row in rows}
         if admin:
             for record in photos[:PAGE_SIZE]:
                 role = record.get("role")
@@ -688,16 +690,31 @@ def create_app():
                 record["tags"] = capture_tags(record)
         return render_template(
             "event.html", event=event, photos=photos[:PAGE_SIZE], admin=admin,
-            view=view, capture_views=CAPTURE_VIEWS, feedback=feedback,
+            view=view, capture_views=CAPTURE_VIEWS,
             page=page, page_size=PAGE_SIZE, has_next=len(photos) > PAGE_SIZE,
             event_logos=event_title_logos(database(), [event_id]),
             report_reason_max_length=REPORT_REASON_MAX_LENGTH,
         )
 
-    @app.post("/events/<uuid:event_id>/photos/<uuid:photo_id>/feedback")
+    @app.route("/events/<uuid:event_id>/photos/<uuid:photo_id>/feedback", methods=["GET", "POST"])
     def submit_capture_feedback(event_id, photo_id):
         if not can_view(event_record(event_id)):
             abort(404)
+        if request.method == "GET":
+            state = database().execute(
+                """
+                SELECT count(*) FILTER (WHERE feedback.kind = 'upvote') AS upvotes,
+                    coalesce(bool_or(feedback.kind = 'upvote' AND feedback.session_hash = %(session)s), false) AS upvoted,
+                    coalesce(bool_or(feedback.kind = 'report' AND feedback.session_hash = %(session)s), false) AS reported
+                FROM photos LEFT JOIN capture_feedback AS feedback ON feedback.photo_id = photos.id
+                WHERE photos.id = %(photo)s AND photos.event_id = %(event)s AND NOT photos.booth_deleted
+                    AND photos.deleted_at IS NULL AND photos.purged_at IS NULL AND photos.hidden_at IS NULL
+                GROUP BY photos.id
+                """, {"session": digest(csrf_token()), "photo": photo_id, "event": event_id},
+            ).fetchone()
+            if state is None:
+                abort(404)
+            return jsonify(state)
         check_csrf()
         kind = request.form.get("kind")
         if kind not in {"upvote", "report"}:
@@ -749,20 +766,33 @@ def create_app():
             abort(404)
         photos = database().execute(
             """
-            SELECT id FROM photos WHERE event_id = %s AND NOT booth_deleted AND deleted_at IS NULL
-                AND hidden_at IS NULL
+            SELECT id, created_at, COALESCE(captured_at, created_at) AS capture_time
+            FROM photos WHERE event_id = %s AND NOT booth_deleted AND deleted_at IS NULL
+                AND hidden_at IS NULL AND purged_at IS NULL
             ORDER BY created_at, id
             """, (event_id,),
-        )
+        ).fetchall()
         photo_ids = [photo["id"] for photo in photos]
-        revision = hashlib.sha256(b"".join(photo_id.bytes for photo_id in photo_ids)).hexdigest()
+        include_latest = request.args.get("include_latest") == "1"
+        latest = None
+        if include_latest and photos:
+            latest = max(photos, key=lambda photo: (photo["capture_time"], photo["created_at"], photo["id"]))
+        revision_data = b"".join(photo_id.bytes for photo_id in photo_ids)
+        if latest:
+            revision_data += latest["id"].bytes
+        revision = hashlib.sha256(revision_data).hexdigest()
         if request.if_none_match.contains_weak(revision):
             response = app.response_class(status=304)
         else:
-            response = jsonify(photos=[
+            payload = {"photos": [
                 url_for("photo", event_id=event_id, photo_id=photo_id, variant="display")
                 for photo_id in photo_ids
-            ])
+            ]}
+            if include_latest:
+                payload["latest"] = (
+                    url_for("photo", event_id=event_id, photo_id=latest["id"], variant="display") if latest else None
+                )
+            response = jsonify(payload)
         response.set_etag(revision)
         return response
 

@@ -25,7 +25,7 @@ import urllib.request
 import uuid
 import zipfile
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from flask import Flask, jsonify, redirect, render_template, request, send_file, send_from_directory, session
@@ -1367,6 +1367,7 @@ class PhotoboothService:
                             if self.flash:
                                 self.flash.on()
                                 time.sleep(float(self.config.get("flash_seconds", 0.18)))
+                            result["captured_at"] = datetime.now(timezone.utc).isoformat()
                             if batch:
                                 result["photo"] = self.capture_to_card()
                             else:
@@ -1468,6 +1469,7 @@ class PhotoboothService:
                 "session_name": session["name"],
                 "idempotency_key": uuid.uuid4().hex,
                 "event_id": session.get("gallery_event_id"),
+                "captured_at": capture_result["captured_at"],
             }
             write_job(self, capture_receipt(SESSIONS, session["id"], result.name), metadata)
             write_job(self, queued, metadata)
