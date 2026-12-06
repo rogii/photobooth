@@ -1,12 +1,13 @@
 {% extends "base.html" %}
+{% from "_session_branding.html" import session_title, session_qr with context %}
 {% block content %}
   <h1>Photobooth Gallery</h1>
   {% if events %}
-    <h2>Public events</h2>
+    <h2>{{ gallery_t("Public events") }}</h2>
     {% for event in events %}
       <section class="event">
         <a class="public-event" href="{{ url_for('browse', event_id=event.id) }}">
-          <h3>{{ event.name }}</h3>
+          <h3>{{ session_title(event, event_logos) }}</h3>
           {% if event.sample_photo_ids %}
             <div class="event-samples">
               {% for photo_id in event.sample_photo_ids %}
@@ -16,11 +17,12 @@
             </div>
           {% endif %}
         </a>
-        {% if not event.sample_photo_ids %}<p>No photos yet.</p>{% endif %}
+        {% if not event.sample_photo_ids %}<p>{{ gallery_t("No photos yet.") }}</p>{% endif %}
+        {{ session_qr(event) }}
       </section>
     {% endfor %}
   {% else %}
-    <p>No public events yet.</p>
+    <p>{{ gallery_t("No public events yet.") }}</p>
   {% endif %}
-  <p>For an unlisted event, open the event link shared by your host.</p>
+  <p>{{ gallery_t("For an unlisted event, open the event link shared by your host.") }}</p>
 {% endblock %}

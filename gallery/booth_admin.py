@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from cryptography.fernet import Fernet, InvalidToken
 from flask import abort, jsonify, redirect, render_template, request, url_for
 from psycopg.types.json import Jsonb
+from localization import translate
 
 ONLINE_FOR = timedelta(seconds=30)
 SETTINGS = {
@@ -39,25 +40,42 @@ ACTIONS = {
 }
 
 
-def connection_status(booth):
+def connection_state(booth):
     if booth["revoked_at"]:
-        return "Access revoked"
+        return "revoked"
     if not booth["last_seen"]:
-        return "Awaiting first check-in"
-    return "Online" if datetime.now(timezone.utc) - booth["last_seen"] < ONLINE_FOR else "Offline"
+        return "waiting"
+    return "online" if datetime.now(timezone.utc) - booth["last_seen"] < ONLINE_FOR else "offline"
 
+
+CONNECTION_LABELS = {
+    "revoked": "Access revoked", "waiting": "Awaiting first check-in",
+    "online": "Online", "offline": "Offline",
+}
+
+
+def connection_status(booth):
+    return CONNECTION_LABELS[connection_state(booth)]
 
 
 def booth_status_rows(connection):
     rows = connection.execute(
         """
-        SELECT booths.id, booths.name, booths.revoked_at, booth_admin_status.last_seen
+        SELECT booths.id, booths.name, booths.revoked_at, booth_admin_status.last_seen,
+               booth_admin_status.snapshot->'system' AS system
         FROM booths LEFT JOIN booth_admin_status ON booth_admin_status.booth_id = booths.id
         ORDER BY booths.name
         """
     ).fetchall()
     for booth in rows:
-        booth["connection"] = connection_status(booth)
+        system = booth.pop("system") or {}
+        state = connection_state(booth)
+        booth["state"] = state
+        booth["connection"] = translate(CONNECTION_LABELS[state])
+        booth["last_seen"] = booth["last_seen"].isoformat() if booth["last_seen"] else ""
+        booth["stats"] = display_stats(system)
+        total, free = disk_space(system)
+        booth["disk_used"] = round((total - free) * 100 / total) if total else None
     return rows
 
 
@@ -68,40 +86,65 @@ def controls_signature(snapshot):
     return hashlib.sha256(json.dumps(controls, sort_keys=True).encode()).hexdigest()
 
 
-def format_duration(seconds):
-    if not isinstance(seconds, (int, float)):
+def format_duration(seconds, t):
+    if type(seconds) is not int or seconds < 0:
         return "—"
     days, remaining = divmod(int(seconds), 86400)
     hours, seconds_left = divmod(remaining, 3600)
     minutes = seconds_left // 60
-    return f"{days}d {hours}h {minutes}m" if days else f"{hours}h {minutes}m"
+    return t("{days}d {hours}h {minutes}m", days=days, hours=hours, minutes=minutes) if days else t(
+        "{hours}h {minutes}m", hours=hours, minutes=minutes,
+    )
+
+
+def disk_space(system):
+    total = system.get("disk_total_bytes")
+    free = system.get("disk_free_bytes")
+    if type(total) is not int or type(free) is not int or not 0 < total < 2**64 or free < 0:
+        return 0, 0
+    return total, min(free, total)
 
 
 def display_stats(system):
+    t = translate
     def flag(key, enabled, disabled):
         return "—" if key not in system else enabled if system[key] else disabled
 
-    total = system.get("disk_total_bytes", 0)
-    free = system.get("disk_free_bytes", 0)
-    disk = f"{free / (1024**3):.1f} GiB free of {total / (1024**3):.1f} GiB" if total else "—"
+    total, free = disk_space(system)
+    disk = t("{free:.1f} GiB free of {total:.1f} GiB", free=free / 1024**3, total=total / 1024**3) if total else "—"
+    uptime = format_duration(system.get("uptime_seconds"), t)
+    if uptime != "—" and system.get("uptime_source") == "service":
+        uptime = t("{uptime} since service start", uptime=uptime)
+    wifi = system.get("wifi_ssid") or "—"
+    if system.get("wifi_connecting"):
+        wifi = t("Connecting")
+    elif system.get("hotspot"):
+        ssid = system.get("wifi_hotspot_ssid")
+        wifi = t("Setup hotspot ({ssid})", ssid=ssid) if ssid else t("Setup hotspot")
+    elif wifi == "—" and system.get("wifi_available"):
+        wifi = t("Not connected")
+    wifi_message = system.get("wifi_message") or ""
+    if system.get("wifi_ssid") and wifi_message == f"Connected to {system['wifi_ssid']}.":
+        wifi_message = t("Connected to {ssid}.", ssid=system["wifi_ssid"])
+    elif wifi_message:
+        wifi_message = t(wifi_message)
     return {
         "hostname": system.get("hostname") or "—",
         "platform": system.get("platform") or "—",
-        "uptime": format_duration(system.get("uptime_seconds"))
-                  + (" since service start" if system.get("uptime_source") == "service" else ""),
+        "uptime": uptime,
         "captures": system.get("captures_since_boot", "—"),
         "disk": disk,
         "event": system.get("active_session") or "—",
         "uploads": system.get("queued_uploads", "—"),
-        "camera": flag("camera_ready", "Ready", system.get("camera_error") or "Unavailable"),
-        "booth": flag("busy", "Capturing", "Idle"),
-        "flash": "Off" if system.get("gpio_flash_enabled") is False
-                 else flag("flash_ready", "Ready", "Unavailable"),
-        "wifi": "Connecting" if system.get("wifi_connecting") else "Setup hotspot" if system.get("hotspot")
-                else system.get("wifi_ssid") or "—",
-        "wifi_message": system.get("wifi_message") or "",
-        "remote": flag("remote_connected", "Connected",
-                       "Disconnected" if system.get("remote_configured") else "Unpaired"),
+        "camera": flag("camera_ready", t("Ready"), t(system["camera_error"]) if system.get("camera_error") else t("Unavailable")),
+        "booth": flag("busy", t("Capturing"), t("Idle")),
+        "flash": t("Off") if system.get("gpio_flash_enabled") is False
+                 else flag("flash_ready", t("Ready"), t("Unavailable")),
+        "wifi": wifi,
+        "wifi_ip": system.get("wifi_ip") or "—",
+        "wifi_message": wifi_message,
+        "remote": flag("remote_connected", t("Connected"),
+                       t("Disconnected") if system.get("remote_configured") else t("Unpaired")),
     }
 
 
@@ -145,7 +188,7 @@ def settings_payload(form, snapshot):
             else:
                 raise ValueError()
         except (ValueError, OverflowError):
-            raise ValueError(f"Check the value for {name.lower()}.") from None
+            raise ValueError(translate("Check the value for {setting}.", setting=translate(name))) from None
         if value != previous:
             changes[key] = value
     if not changes:
@@ -317,8 +360,9 @@ def register_booth_admin(app, database, authenticated_booth, is_admin, check_csr
         booth = status(booth_id)
         snapshot = booth["snapshot"] or {}
         command = command_status(booth_id)
+        connection = connection_status(booth)
         return jsonify(
-            connection=connection_status(booth), revision=snapshot.get("revision") or "",
+            connection=connection, connection_label=translate(connection), revision=snapshot.get("revision") or "",
             controls=controls_signature(snapshot),
             last_seen=booth["last_seen"].isoformat() if booth["last_seen"] else "",
             stats=display_stats(snapshot.get("system", {})),
@@ -330,4 +374,4 @@ def register_booth_admin(app, database, authenticated_booth, is_admin, check_csr
     def booths_admin_status():
         if not is_admin():
             abort(403)
-        return jsonify({str(booth["id"]): booth["connection"] for booth in booth_status_rows(database())})
+        return jsonify({str(booth["id"]): booth for booth in booth_status_rows(database())})

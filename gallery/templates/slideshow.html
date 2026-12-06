@@ -1,34 +1,10 @@
 {% extends "base.html" %}
-{% block title %}{{ event.name }} slideshow | Photobooth Gallery{% endblock %}
+{% block title %}{{ event.name }} | {{ gallery_t("Slideshow") }} | Photobooth Gallery{% endblock %}
 {% block content %}
-  <p><a href="{{ url_for('browse', event_id=event.id) }}">Back to photos</a></p>
+  <p><a href="{{ url_for('browse', event_id=event.id) }}">{{ gallery_t("Back to photos") }}</a></p>
   <h1>{{ event.name }}</h1>
-  <section id="slideshow" class="slideshow" aria-label="Event slideshow"
-           data-photos-url="{{ url_for('slideshow_photos', event_id=event.id) }}"
-           data-transition="{{ event.slideshow_transition | default('instant') }}"
-           data-live-seconds="{{ event.slideshow_live_seconds | default(10) }}">
-    <div class="slideshow-frame">
-      <div class="slideshow-stage">
-        <img id="slide-image" class="slideshow-photo" alt="Event photo" hidden>
-      </div>
-      <p id="slide-message" role="status">Loading photos…</p>
-      <figure id="slide-live-card" class="slideshow-live-card" hidden>
-        <img id="slide-live-image" alt="New capture">
-        <figcaption>New capture</figcaption>
-      </figure>
-    </div>
-    <div class="slideshow-controls" role="group" aria-label="Slideshow controls">
-      <button id="slide-previous" class="quiet" type="button" disabled>Previous</button>
-      <button id="slide-play" type="button" disabled>Play</button>
-      <button id="slide-next" class="quiet" type="button" disabled>Next</button>
-      <button id="slide-shuffle" class="quiet" type="button" aria-pressed="false" disabled>Shuffle</button>
-      <button id="slide-live" class="quiet" type="button" aria-pressed="false">Live</button>
-      <label for="slide-interval">Seconds per photo</label>
-      <input id="slide-interval" type="number" min="1" max="120" step="1" value="{{ event.slideshow_seconds }}" required>
-      <button id="slide-fullscreen" class="quiet" type="button">Full screen</button>
-      <span id="slide-position" aria-live="polite"></span>
-    </div>
-  </section>
-  <noscript><p>Enable JavaScript to play the slideshow.</p></noscript>
+  {% set standalone_slideshow = true %}
+  {% include "_slideshow.html" %}
+  <noscript><p>{{ gallery_t("Enable JavaScript to play the slideshow.") }}</p></noscript>
   <script src="{{ url_for('static', filename='slideshow.js') }}" defer></script>
 {% endblock %}

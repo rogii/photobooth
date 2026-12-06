@@ -147,3 +147,19 @@ CREATE TABLE IF NOT EXISTS capture_feedback (
 
 CREATE INDEX IF NOT EXISTS capture_feedback_pending_reports ON capture_feedback (photo_id)
     WHERE kind = 'report' AND NOT reviewed;
+
+ALTER TABLE capture_feedback ADD COLUMN IF NOT EXISTS reason varchar(500);
+ALTER TABLE capture_feedback ADD COLUMN IF NOT EXISTS resolution text
+    CHECK (resolution IN ('keep', 'hide', 'auto_hide'));
+
+ALTER TABLE event_booths ADD COLUMN IF NOT EXISTS footer_logo_id text;
+
+CREATE TABLE IF NOT EXISTS gallery_settings (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    language text,
+    report_hide_threshold integer CHECK (report_hide_threshold > 0)
+);
+
+INSERT INTO gallery_settings DEFAULT VALUES ON CONFLICT DO NOTHING;
+
+ALTER TABLE photos ADD COLUMN IF NOT EXISTS captured_at timestamptz;

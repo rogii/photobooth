@@ -2,16 +2,18 @@
 {% block title %}{{ booth.name }} | Photobooth Gallery{% endblock %}
 {% set online = connection == "Online" %}
 {% block content %}
-  <p><a href="{{ url_for('admin_booths') }}">All booths</a></p>
+  <p><a href="{{ url_for('admin_booths') }}">{{ gallery_t("All booths") }}</a></p>
   <h1>{{ booth.name }}</h1>
   <section id="booth-dashboard"
            data-status-url="{{ url_for('booth_admin_status', booth_id=booth.id) }}"
+           data-last-seen-label="{{ gallery_t('Last seen {time}') }}"
+           data-change-message="{{ gallery_t('The booth reported a change. Reload this page to review the current settings and request status.') }}"
            data-revision="{{ snapshot.get('revision', '') }}"
            data-controls="{{ controls }}"
            data-connection="{{ connection }}"
            data-command="{{ (command.id|string ~ ':' ~ command.state) if command else '' }}">
-    <p><strong id="booth-connection">{{ connection }}</strong>
-      <span id="booth-last-seen">{% if booth.last_seen %} · Last seen {{ booth.last_seen.isoformat(timespec='seconds') }}{% endif %}</span>
+    <p><strong id="booth-connection">{{ gallery_t(connection) }}</strong>
+      <span id="booth-last-seen">{% if booth.last_seen %} · {{ gallery_t("Last seen {time}", time=booth.last_seen.isoformat(timespec="seconds")) }}{% endif %}</span>
     </p>
     <dl class="booth-stats">
       {% for key, label in [
@@ -20,106 +22,106 @@
         ('uploads', 'Photos queued'), ('camera', 'Camera'), ('booth', 'Capture state'),
         ('flash', 'Flash'), ('wifi', 'Wi-Fi'), ('remote', 'Bluetooth remote')
       ] %}
-        <div><dt>{{ label }}</dt><dd data-stat="{{ key }}">{{ stats[key] }}</dd></div>
+        <div><dt>{{ gallery_t(label) }}</dt><dd data-stat="{{ key }}">{{ stats[key] }}</dd></div>
       {% endfor %}
     </dl>
     <p data-stat="wifi_message" role="status">{{ stats.wifi_message }}</p>
     {% if not online and snapshot %}
-      <p>Showing the last settings reported by the booth. Editing is available when it reconnects.</p>
+      <p>{{ gallery_t("Showing the last settings reported by the booth. Editing is available when it reconnects.") }}</p>
     {% elif not snapshot %}
-      <p>The booth will appear here after it connects with its Gallery credential and an updated client.</p>
+      <p>{{ gallery_t("The booth will appear here after it connects with its Gallery credential and an updated client.") }}</p>
     {% endif %}
     <p id="booth-refresh-message" role="status" hidden></p>
-    {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+    {% if error %}<p role="alert">{{ gallery_t(error) }}</p>{% endif %}
     {% if command %}
-      <p role="status"><strong>{{ actions.get(command.action, command.action) }}</strong> · {{ command.state|capitalize }}
-        {% if command.result and command.result.message %} · {{ command.result.message }}{% endif %}
+      <p role="status"><strong>{{ gallery_t(actions.get(command.action, command.action)) }}</strong> · {{ gallery_t(command.state|capitalize) }}
+        {% if command.result and command.result.message %} · {{ gallery_t(command.result.message) }}{% endif %}
       </p>
     {% endif %}
     {% if snapshot %}
       <section>
-        <h2>Persistent settings</h2>
+        <h2>{{ gallery_t("Persistent settings") }}</h2>
         <form method="post" class="booth-settings">
           <input type="hidden" name="csrf" value="{{ csrf_token() }}">
           <input type="hidden" name="revision" value="{{ snapshot.revision }}">
           <fieldset{% if not online %} disabled{% endif %}>
             {% for key, spec in settings.items() if key in snapshot.settings %}
               {% set current = snapshot.settings[key] %}
-              <label>{{ spec[0] }}
+              <label>{{ gallery_t(spec[0]) }}
                 {% if spec[1] == "choice" %}
                   <select name="{{ key }}">
                     {% for value, label in snapshot.choices.get(key, {}).items() %}
-                      <option value="{{ value }}"{% if current == value %} selected{% endif %}>{{ label }}</option>
+                      <option value="{{ value }}"{% if current == value %} selected{% endif %}>{{ gallery_t(label) }}</option>
                     {% endfor %}
                   </select>
                 {% elif spec[1] == "bool" %}
                   <select name="{{ key }}">
-                    <option value="0"{% if not current %} selected{% endif %}>Off</option>
-                    <option value="1"{% if current %} selected{% endif %}>On</option>
+                    <option value="0"{% if not current %} selected{% endif %}>{{ gallery_t("Off") }}</option>
+                    <option value="1"{% if current %} selected{% endif %}>{{ gallery_t("On") }}</option>
                   </select>
                 {% elif spec[1] == "key" %}
                   <input name="{{ key }}" value="{{ current }}" maxlength="1">
                 {% else %}
                   <input name="{{ key }}" value="{{ current }}" type="number" step="{{ 'any' if spec[1] == 'float' else '1' }}"
                          min="{{ [snapshot.limits.get(key, spec[2]), current]|min }}" max="{{ spec[3] }}" required>
-                  {% if key in snapshot.limits %}<small>Current minimum {{ snapshot.limits[key] }} s</small>{% endif %}
+                  {% if key in snapshot.limits %}<small>{{ gallery_t("Current minimum {seconds} s", seconds=snapshot.limits[key]) }}</small>{% endif %}
                 {% endif %}
               </label>
             {% endfor %}
           </fieldset>
-          <button type="submit" name="action" value="settings"{% if not online %} disabled{% endif %}>Save settings</button>
+          <button type="submit" name="action" value="settings"{% if not online %} disabled{% endif %}>{{ gallery_t("Save settings") }}</button>
         </form>
       </section>
       <section>
-        <h2>Local admin PIN</h2>
+        <h2>{{ gallery_t("Local admin PIN") }}</h2>
         <form method="post" class="booth-settings">
           <input type="hidden" name="csrf" value="{{ csrf_token() }}">
           <fieldset{% if not online %} disabled{% endif %}>
-            <label>Current PIN <input name="current_pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required></label>
-            <label>New PIN <input name="admin_pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="new-password" required></label>
-            <label>Confirm PIN <input name="confirm_pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="new-password" required></label>
+            <label>{{ gallery_t("Current PIN") }} <input name="current_pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required></label>
+            <label>{{ gallery_t("New PIN") }} <input name="admin_pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="new-password" required></label>
+            <label>{{ gallery_t("Confirm PIN") }} <input name="confirm_pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="new-password" required></label>
           </fieldset>
-          <button type="submit" name="action" value="pin"{% if not online %} disabled{% endif %}>Change PIN</button>
+          <button type="submit" name="action" value="pin"{% if not online %} disabled{% endif %}>{{ gallery_t("Change PIN") }}</button>
         </form>
       </section>
       <section>
-        <h2>Wi-Fi</h2>
+        <h2>{{ gallery_t("Wi-Fi") }}</h2>
         {% set wifi_available = online and snapshot.system.get('wifi_available') %}
         <form method="post">
           <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-          <button type="submit" name="action" value="wifi_scan"{% if not wifi_available %} disabled{% endif %}>Scan networks</button>
+          <button type="submit" name="action" value="wifi_scan"{% if not wifi_available %} disabled{% endif %}>{{ gallery_t("Scan networks") }}</button>
         </form>
         <form method="post" class="booth-settings">
           <input type="hidden" name="csrf" value="{{ csrf_token() }}">
           <fieldset{% if not wifi_available %} disabled{% endif %}>
-            <label>Network name <input name="ssid" list="wifi-networks" maxlength="32" required></label>
+            <label>{{ gallery_t("Network name") }} <input name="ssid" list="wifi-networks" maxlength="32" required></label>
             <datalist id="wifi-networks">
               {% if command and command.action == "wifi_scan" and command.result %}
                 {% for network in command.result.get('items', []) %}
-                  <option value="{{ network.ssid }}">{{ network.security }} · Signal {{ network.signal }}%</option>
+                  <option value="{{ network.ssid }}">{{ network.security }} · {{ gallery_t("Signal {percent}%", percent=network.signal) }}</option>
                 {% endfor %}
               {% endif %}
             </datalist>
-            <label>Security <select name="security"><option value="wpa-psk">WPA/WPA2</option><option value="sae">WPA3</option><option value="open">Open</option></select></label>
-            <label>Password <input name="password" type="password" autocomplete="new-password" maxlength="1024"></label>
-            <label><input name="hidden" type="checkbox" value="1"> Hidden network</label>
+            <label>{{ gallery_t("Security") }} <select name="security"><option value="wpa-psk">WPA/WPA2</option><option value="sae">WPA3</option><option value="open">{{ gallery_t("Open") }}</option></select></label>
+            <label>{{ gallery_t("Password") }} <input name="password" type="password" autocomplete="new-password" maxlength="1024"></label>
+            <label><input name="hidden" type="checkbox" value="1"> {{ gallery_t("Hidden network") }}</label>
           </fieldset>
-          <p>Switching Wi-Fi may disconnect the booth from the Gallery.</p>
-          <button type="submit" name="action" value="wifi_connect"{% if not wifi_available %} disabled{% endif %}>Join network</button>
+          <p>{{ gallery_t("Switching Wi-Fi may disconnect the booth from the Gallery.") }}</p>
+          <button type="submit" name="action" value="wifi_connect"{% if not wifi_available %} disabled{% endif %}>{{ gallery_t("Join network") }}</button>
         </form>
       </section>
       <section>
-        <h2>Bluetooth capture remote</h2>
+        <h2>{{ gallery_t("Bluetooth capture remote") }}</h2>
         {% set remote_available = online and snapshot.system.get('remote_available') %}
         <form method="post">
           <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-          <button type="submit" name="action" value="remote_scan"{% if not remote_available %} disabled{% endif %}>Start discovery</button>
-          <button type="submit" name="action" value="remote_devices"{% if not remote_available %} disabled{% endif %}>Refresh devices</button>
-          <button type="submit" name="action" value="remote_forget"{% if not remote_available or not snapshot.system.get('remote_configured') %} disabled{% endif %}>Forget remote</button>
+          <button type="submit" name="action" value="remote_scan"{% if not remote_available %} disabled{% endif %}>{{ gallery_t("Start discovery") }}</button>
+          <button type="submit" name="action" value="remote_devices"{% if not remote_available %} disabled{% endif %}>{{ gallery_t("Refresh devices") }}</button>
+          <button type="submit" name="action" value="remote_forget"{% if not remote_available or not snapshot.system.get('remote_configured') %} disabled{% endif %}>{{ gallery_t("Forget remote") }}</button>
         </form>
         <form method="post" class="booth-settings">
           <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-          <label>Bluetooth address
+          <label>{{ gallery_t("Bluetooth address") }}
             <input name="address" list="remote-devices" placeholder="00:11:22:33:44:55" maxlength="17" required{% if not remote_available %} disabled{% endif %}>
           </label>
           <datalist id="remote-devices">
@@ -129,7 +131,7 @@
               {% endfor %}
             {% endif %}
           </datalist>
-          <button type="submit" name="action" value="remote_pair"{% if not remote_available %} disabled{% endif %}>Pair or reconnect</button>
+          <button type="submit" name="action" value="remote_pair"{% if not remote_available %} disabled{% endif %}>{{ gallery_t("Pair or reconnect") }}</button>
         </form>
       </section>
     {% endif %}

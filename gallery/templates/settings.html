@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}{{ gallery_t("Settings") }} | Photobooth Gallery{% endblock %}
+{% block content %}
+  <h1>{{ gallery_t("Settings") }}</h1>
+  {% if saved %}<p role="status">{{ gallery_t("Settings saved.") }}</p>{% endif %}
+  {% if error %}<p role="alert">{{ gallery_t(error) }}</p>{% endif %}
+  <form method="post" class="event-editor">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <fieldset>
+      <legend>{{ gallery_t("General") }}</legend>
+      <label for="gallery-language">{{ gallery_t("Gallery language") }}</label>
+      <select id="gallery-language" name="language">
+        <option value="">{{ gallery_t("Use browser language") }}</option>
+        {% for code, name in languages %}
+          <option value="{{ code }}" lang="{{ code }}"{% if settings.language == code %} selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+      </select>
+    </fieldset>
+    <fieldset>
+      <legend>{{ gallery_t("Moderation") }}</legend>
+      <label for="report-hide-threshold">{{ gallery_t("Reports needed to auto-hide a capture") }}</label>
+      <input id="report-hide-threshold" name="report_hide_threshold" type="number" step="1" min="1"
+             max="{{ max_report_threshold }}" value="{{ settings.report_hide_threshold }}"
+             aria-describedby="report-threshold-help" required>
+      <small id="report-threshold-help">{{ gallery_t("Only pending reports from distinct browser sessions count. The new threshold applies when a new report arrives.") }}</small>
+    </fieldset>
+    <div><button type="submit">{{ gallery_t("Save settings") }}</button></div>
+  </form>
+{% endblock %}

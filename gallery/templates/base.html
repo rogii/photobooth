@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{ gallery_language }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -10,14 +10,15 @@
   <header>
     <a class="brand" href="{{ url_for('index') }}">Photobooth Gallery</a>
     {% if is_admin() %}
-      <a href="{{ url_for('admin') }}">Manage events</a>
-      <a href="{{ url_for('admin_booths') }}">Booths</a>
-      <a href="{{ url_for('backup_settings') }}">Backups</a>
+      <a href="{{ url_for('admin') }}">{{ gallery_t("Manage events") }}</a>
+      <a href="{{ url_for('admin_booths') }}">{{ gallery_t("Booths") }}</a>
+      <a href="{{ url_for('backup_settings') }}">{{ gallery_t("Backups") }}</a>
+      <a href="{{ url_for('admin_settings') }}"{% if request.endpoint == 'admin_settings' %} aria-current="page"{% endif %}>{{ gallery_t("Settings") }}</a>
     {% endif %}
     {% if session.get("admin") or session.get("events") %}
       <form method="post" action="{{ url_for('logout') }}">
         <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-        <button type="submit" class="quiet">Sign out</button>
+        <button type="submit" class="quiet">{{ gallery_t("Sign out") }}</button>
       </form>
     {% endif %}
   </header>

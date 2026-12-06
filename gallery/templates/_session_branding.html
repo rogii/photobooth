@@ -1,0 +1,22 @@
+{% macro session_title(event, event_logos) -%}
+  <span class="session-title">
+    {% for logo_url in event_logos.get(event.id, []) %}
+      <img class="session-title-logo" src="{{ logo_url }}" alt="" decoding="async">
+    {% endfor %}
+    <span>{{ event.name }}</span>
+  </span>
+{%- endmacro %}
+
+{% macro session_qr(event) -%}
+  {% set qr_url = url_for('event_qr', event_id=event.id) %}
+  {% set gallery_url = url_for('browse', event_id=event.id, _external=true) %}
+  <details class="session-share" lang="{{ gallery_language }}">
+    <summary>{{ gallery_t("Share via QR code") }}</summary>
+    <div class="session-share-content">
+      <img src="{{ qr_url }}" alt="{{ gallery_t('QR code for the session gallery') }}"
+           width="224" height="224" loading="lazy" decoding="async">
+      <a class="session-share-link" href="{{ gallery_url }}">{{ gallery_url }}</a>
+      <a href="{{ qr_url }}" download="gallery-qr.png">{{ gallery_t("Download QR code") }}</a>
+    </div>
+  </details>
+{%- endmacro %}

@@ -1,14 +1,14 @@
 {% extends "base.html" %}
-{% block title %}{{ event.name if event else "Administrator sign-in" }} | Photobooth Gallery{% endblock %}
+{% block title %}{{ event.name if event else gallery_t("Administrator sign-in") }} | Photobooth Gallery{% endblock %}
 {% block content %}
   <section class="sign-in">
-    <h1>{{ event.name if event else "Administrator sign-in" }}</h1>
+    <h1>{{ event.name if event else gallery_t("Administrator sign-in") }}</h1>
     <form method="post">
       <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-      <label for="password">{{ "Event password" if event else "Administrator password" }}</label>
+      <label for="password">{{ gallery_t("Event password" if event else "Administrator password") }}</label>
       <input id="password" name="password" type="password" autocomplete="current-password" maxlength="{{ 128 if event else 256 }}" required>
-      {% if error %}<p role="alert">{{ error }}</p>{% endif %}
-      <button type="submit">{{ "View photos" if event else "Sign in" }}</button>
+      {% if error %}<p role="alert">{{ gallery_t(error) }}</p>{% endif %}
+      <button type="submit">{{ gallery_t("View photos" if event else "Sign in") }}</button>
     </form>
   </section>
 {% endblock %}
