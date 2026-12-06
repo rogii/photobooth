@@ -6,9 +6,10 @@ Photobooth Gallery is a separately hosted web app for browsing photos uploaded b
 
 ## Planned capabilities
 
-- Provide a full-screen slideshow web experience for paired TV display devices.
+- Provide fullscreen playback across one or more sessions per paired TV display, with weighted rotation and an optional Live session.
 - Let a paired TV upvote the photo currently on screen, once for each automatic slideshow appearance. A later automatic appearance makes that TV eligible to vote for the photo again.
 - Use vote totals to increase a photo's relative chance of appearing in the slideshow, while keeping new or unvoted photos in rotation and avoiding immediate repeats.
+- Close a session to new uploads and recover the queued captures through Gallery or booth administration.
 
 ## Architecture and planned extensions
 
@@ -18,7 +19,7 @@ Photobooth Gallery is a separately hosted web app for browsing photos uploaded b
 - **Image storage:** A persistent media directory outside the web root stores original JPEGs and generated display images under server-generated identifiers.
 - **Browser UI:** Server-rendered pages handle administration and photo browsing.
 - **Slideshow updates:** The browser refreshes the slideshow's photo list as captures arrive or are moved to Deleted.
-- **TV display API:** Provide registration, pairing, session assignment, slideshow data, and vote endpoints for the separately deployed TV client. After its local phone-based Wi-Fi setup connects it to the internet, each Pi opens the same stable gallery URL. On first boot after the install image is cloned, the Pi derives and persists a device code from a namespaced hash of its hardware serial number. It includes this code in registration and later identification calls so the gallery recognizes the same display after reboot. An unpaired TV shows this code; an administrator enters it in the gallery admin interface and assigns a session. Treat the visible code as an identifier, not as an authorization secret. Enforce uniqueness in the database and flag duplicate registration for review. After pairing, issue a separate revocable device credential for authorized API calls.
+- **TV display API:** Provide registration, pairing, session assignment, slideshow data, and vote endpoints. Use a revocable device credential to authorize playback and media access for the display's assigned sessions. See [TV setup and pairing](#tv-setup-and-pairing).
 
 Deploy the Gallery independently of the booth and the planned [TV Display](../tv-display/). The booth handles capture and upload retries, and the Gallery keeps browsing available when a booth is offline.
 
@@ -192,15 +193,19 @@ To add a translation, copy `gallery/locales/en.json` to `gallery/locales/<langua
 
 ## Data model and planned extensions
 
-- **Session:** Name, creation time, visibility/active state, and associated photos.
+- **Session:** A Gallery event shared by one or more booths. Add a session date, defaulting to the event's creation date, and an upload lock independent of guest visibility. Closing a session preserves its existing photos and TV assignments.
 - **Photo:** Session, generated storage key, upload time, visibility/moderation state, and vote/report counts (or derived counts).
 - **Vote:** Photo and gallery browser session, unique together.
-- **TV display:** A stable code derived from the Pi hardware serial and persisted on the device, plus its session assignment and a separate revocable authorization credential after pairing.
+- **TV display:** A name, stable pairing identifier, revocable credential, slide interval, and recency mode.
+- **TV session assignment:** One record per display and Gallery event, with a manual weight. Each display has at most one Live source among its assignments. Enforce both constraints when saving or copying settings.
+- **Blocked upload:** The authenticated booth, source session, original Gallery event, and upload idempotency key identify each blocked capture. Group warnings by booth and source session. A durable routing decision records the new Gallery event and upload progress for the affected captures.
 - **TV appearance:** A server-issued identifier for one automatic display of one photo on one paired TV. A TV vote references this identifier, with uniqueness enforced per appearance. This allows another vote on a later automatic appearance while preventing duplicate requests for the same appearance.
 - **Report:** Photo, gallery browser session, reason, time, and review outcome. Reports are deduplicated per session and photo.
 - **Booth credential:** A revocable credential associated with an installation, used to authorize uploads.
 
 The signed Gallery session cookie identifies a browser session. Starting a new session allows the browser to vote again.
+
+## Planned TV displays and session recovery
 
 ### TV vote eligibility
 
@@ -210,7 +215,41 @@ Manual previous/next controls must not create a new vote opportunity. When manua
 
 ### TV setup and pairing
 
-After the Pi has internet access through its own phone-based Wi-Fi setup flow, it opens the stable gallery TV URL. On first boot after cloning, it derives and saves a device code from a namespaced hash of its hardware serial number, then registers that code with the gallery. The code remains stable across reboots and is shown on screen until an administrator enters it in the gallery admin interface and selects the session for that display. The gallery stores the assignment against that device identity and enforces uniqueness. After pairing, the gallery issues a separate revocable credential for API authorization; the visible device code is not used as a secret. Changing the session or revoking the display is an admin action. Wi-Fi onboarding itself belongs to the separately deployed [`tv-display/`](../tv-display/) client, not the hosted gallery.
+The first playable version uses a regular browser at a stable Gallery TV URL. The later Pi client uses the same URL after its phone-based Wi-Fi setup. On first boot after cloning, the Pi derives and saves its own device code from a namespaced hash of its hardware serial number. The display shows its code until an admin pairs it under **TV Displays**. Gallery enforces unique device codes and flags duplicate registrations for review. The visible code identifies the display. A separate revocable credential authorizes its API and media requests. [TV client setup design](../tv-display/README.md#planned-setup-and-pairing-flow)
+
+### Manage TV displays
+
+1. In **Gallery Admin → TV Displays**, pair the display using its on-screen code and give it a name.
+2. Select sessions by name and date. Show their current guest visibility in the picker. The same session can be assigned to several TVs with different weights. Each assignment covers eligible captures from all booths that contributed to that Gallery event. A paired TV can play its assigned sessions regardless of their guest visibility or password. Removing an assignment ends that TV's access to the session. Revoking the display ends all of its access.
+3. Set the display's slide interval (five seconds by default), recency mode, and per-session weights (1× by default). Show the estimated share for each session with eligible captures before saving. Optionally select one assigned session for **Live**.
+4. To reuse a setup, select **Copy session settings** on the source display and choose one or more targets. Show which targets already have settings before saving. Replace the targets' assigned sessions, weights, recency mode, and Live selection in one save. Each target keeps its name, pairing, and slide interval.
+
+Running displays pick up changes without re-pairing. An empty display waits for an assignment with eligible captures. An empty assigned session enters rotation when its first eligible capture arrives. Hidden, deleted, and purged captures are excluded from both regular and Live playback.
+
+#### Weighted rotation
+
+Pick a session first so the number of captures in a session does not determine its share. In **Favor recent sessions** mode, compare each eligible session's date with the newest eligible assigned session's date. Apply a 30-day half-life, with a minimum factor of 0.10. Multiply the result by the display's manual weight for that session and normalize across eligible sessions. **Equal by age** uses a factor of 1 for every session and still applies the manual weights. Admins can correct a session's date. Uploads never change it.
+
+With equal manual weights, sessions dated today, 30 days ago, and 60 days ago have estimated shares of 57%, 29%, and 14%. Setting the 60-day-old session to 2× changes the shares to 50%, 25%, and 25%.
+
+Within the selected session, use Gallery upvote totals. Start unvoted captures at 1× and scale proportionally up to 3× for the highest vote total in that session. If the highest total is zero, every eligible capture has weight 1×. All eligible captures can appear regardless of capture date. Each TV draws independently and avoids recently shown captures when enough alternatives exist. The estimated shares are long-run targets for regular playback.
+
+#### Live playback
+
+A display can enable Live for zero or one assigned session. Several displays can follow the same session, and each display can choose its own source. Selecting a different source switches Live to that session. Other assignments remain in regular rotation.
+
+Match the Gallery popup's Live behavior. A newly uploaded eligible capture interrupts regular playback for the session's configured Live duration. Queue a burst in arrival order, then resume regular playback where it paused. When Live is enabled, the source is switched, or the display reconnects, start from the current state so existing captures stay in regular rotation. Closing the Live session pauses Live until it reopens. Removing its assignment clears the selection.
+
+### Close a session and recover queued captures
+
+1. In **Manage events**, select **Close session**. The session stops accepting new captures from booths, including queued captures taken before closing. Existing captures remain available according to guest visibility and TV assignments. Repeated uploads of a capture Gallery already accepted can still finish, including missing image variants.
+2. When a booth attempts a new upload to the closed session, show one warning per booth and source session in **Manage events**. Include the number of distinct blocked captures reported so far. The booth retains the affected queue and shows a warning in its footer. Gallery may learn about additional queued captures as the booth checks in or attempts more uploads.
+3. Select **Reassign queued captures**, review the affected captures, and name a new Gallery session. Gallery creates the destination and applies the saved route when the booth retries. Show the destination and progress until the affected captures are received. Alternatively, reopen the original session so uploads without a saved route can resume there.
+4. Keep switching the booth's destination for future captures as a separate action. A route applies to the affected queue and leaves the originals in their local booth session. The new Gallery session can be assigned to TVs through **TV Displays**.
+
+Gallery admin, local booth admin, and remote booth admin all use the same Gallery routing record. Local booth admin can queue a request offline. Remote booth admin shows **Waiting for booth** until the booth checks in. If two operators submit a route for the same captures, the first route Gallery accepts wins and the other operator sees the accepted destination. [Booth recovery workflow](../photobooth/README.md#recover-uploads-to-a-closed-gallery-session)
+
+Enforce the session lock when Gallery accepts a new capture, including concurrent uploads and session closure. Return a distinct retryable closed-session result and persist the warning even when the capture is held. Preserve the capture timestamp and idempotency key when routing. Retrying the route or uploading the capture again must resolve to the same destination and photo. Gallery should acknowledge each capture through the normal upload and asset flow so the booth can retire its queue entry after success.
 
 ## Upload and moderation safeguards
 
@@ -220,13 +259,13 @@ The upload API authenticates each booth, enforces request and image size limits,
 
 The current release covers booth registration and administration, shared events, booth uploads, event browsing and slideshows, event branding, backups, capture upvotes, and report review.
 
-1. Add TV setup codes, admin pairing, session assignment, and the TV slideshow with automatic refresh.
-2. Add per-automatic-appearance TV voting and weighted slideshow rotation.
-3. Add retention controls and document TV setup.
+1. Add TV setup codes, admin pairing, multi-session assignment and copying, and browser playback with weighted rotation, Gallery upvotes, and Live.
+2. Add session closing, blocked-upload warnings, and queue recovery in Gallery and both booth admin surfaces.
+3. Add the Pi client setup and per-automatic-appearance TV voting.
+4. Add retention controls.
 
 ## Decisions to settle before implementation
 
 - Should upcoming releases support additional ways to create and group events across booths?
 - How long should sessions and original image files be retained?
 - Should upcoming releases support access policies beyond event passwords?
-- What defaults should control vote weighting?

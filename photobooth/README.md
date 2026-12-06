@@ -103,6 +103,16 @@ Photos queue while the Gallery is unreachable, including captures moved to Delet
 
 To erase captures from a session, open the photo grid in local admin or **Remove captures** in the booth's remote admin. Move the captures to **Deleted**, switch to the **Deleted** view, select the captures, and confirm **Delete permanently**. Remote admin requires the booth PIN for this action. The booth removes the original, overlay and sequence shots from its storage and future session ZIPs. Its Gallery copy is erased on reconnect. Camera cards, existing backups and downloaded ZIPs are outside this action.
 
+### Recover uploads to a closed Gallery session
+
+This workflow is planned. Once the booth learns that Gallery closed a session, the kiosk shows an amber **Gallery session closed** warning beside the footer upload indicator, with a waiting capture count when available. Capturing continues locally. The queue and warning survive a reboot or loss of connectivity. The warning clears once the booth has a valid active destination and no uploads held by the closure.
+
+1. Open **Reassign queued captures** from local booth admin or the booth's remote admin page in Gallery. Review the source session and the affected queue, then name a new Gallery session and confirm.
+2. Local admin can save the request while offline after the booth has learned about the closure. It submits the queued request when Gallery is reachable. Remote admin shows **Waiting for booth** until the booth checks in. Both views show the accepted destination and upload progress once known.
+3. Keep the existing queue files and capture IDs until Gallery acknowledges the uploads. Reassignment changes the Gallery destination for the affected uploads. The originals and photo wall stay in their local session. Use the normal session picker to switch the destination of future captures separately.
+
+Gallery Admin can also route the affected queue or reopen the original session. All three admin surfaces use the same routing decision. If another operator already routed the same uploads, the booth displays that destination and continues the existing transfer. [Gallery recovery workflow](../gallery/README.md#close-a-session-and-recover-queued-captures)
+
 ## Settings
 
 Open **Capture layout** in the remote admin on port 8081 or the PIN-protected local admin to preview and choose Side gallery, Filmstrip, Event sidebar, Spotlight, Contact sheet, or Print table. The same page previews the event name in eight fonts. The installer provides the font files so the kiosk and admin previews also work offline. Selecting a layout or font applies it to the kiosk and saves it across sessions and restarts. Side gallery is the default. In every layout, the countdown and photo preparation take the place of the latest capture until the new result is ready.
