@@ -109,13 +109,14 @@ def capture_files(photo, root):
     return [role for role in ("original", *ATTACHMENTS) if (directory / f"{role}.jpg").is_file()]
 
 
-def capture_page(connection, event_id, view, offset, limit, root):
+def capture_page(connection, event_id, view, offset, limit, root, *, admin):
     query = """
-        SELECT id, source_filename, booth_deleted, deleted_at, delete_ack_at FROM photos
+        SELECT id, source_filename, booth_deleted, deleted_at, delete_ack_at, hidden_at FROM photos
         WHERE event_id = %s AND purged_at IS NULL AND (booth_deleted OR deleted_at IS NOT NULL) = %s
+            AND (%s OR hidden_at IS NULL)
         ORDER BY created_at DESC, id DESC
     """
-    params = (event_id, view == "deleted")
+    params = (event_id, view == "deleted", admin)
     roles = VIEW_ROLES.get(view)
     if not roles:
         return connection.execute(query + " LIMIT %s OFFSET %s", (*params, limit, offset)).fetchall()

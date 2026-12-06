@@ -29,11 +29,19 @@
             {% set display_url = url_for('photo', event_id=event.id, photo_id=photo.id, variant='display') %}
             {% set thumb_url = url_for('photo', event_id=event.id, photo_id=photo.id, variant='thumb') %}
           {% endif %}
-          <a href="{{ display_url }}">
+          {% set reaction = feedback.get(photo.id, {}) %}
+          <a href="{{ display_url }}" data-capture
+             {% if view == 'all' and not photo.hidden_at %}
+             data-feedback-url="{{ url_for('submit_capture_feedback', event_id=event.id, photo_id=photo.id) }}"
+             data-upvotes="{{ reaction.get('upvotes', 0) }}"
+             {% if reaction.get('upvoted') %}data-upvoted{% endif %}
+             {% if reaction.get('reported') %}data-reported{% endif %}
+             {% endif %}>
             <img src="{{ thumb_url }}" alt="View photo {{ (page - 1) * page_size + loop.index }}"
                  loading="lazy" decoding="async">
           </a>
           {% if admin %}
+            {% if photo.hidden_at %}<p class="capture-tag">Hidden from guests</p>{% endif %}
             {% for tag in photo.tags %}<p class="capture-tag">{{ tag }}</p>{% endfor %}
             <div class="capture-downloads">
               {% for role in photo.files %}
@@ -63,6 +71,34 @@
         </li>
       {% endfor %}
     </ul>
+    <dialog class="capture-viewer" aria-label="Capture preview" data-capture-viewer
+            data-csrf="{{ csrf_token() }}"
+            {% if page > 1 %}
+            data-previous-page="{{ url_for('browse', event_id=event.id, view=view_query, page=page-1, _anchor='last-capture') }}"
+            {% endif %}
+            {% if has_next %}
+            data-next-page="{{ url_for('browse', event_id=event.id, view=view_query, page=page+1, _anchor='first-capture') }}"
+            {% endif %}>
+      <div class="capture-viewer-content">
+        <div class="capture-viewer-heading">
+          <span data-capture-position></span>
+          <form method="dialog"><button class="quiet" autofocus>Close</button></form>
+        </div>
+        <img class="capture-viewer-image" alt="">
+        <div class="capture-viewer-controls">
+          <nav aria-label="Capture navigation">
+            <button type="button" class="quiet" data-previous>Previous</button>
+            <button type="button" class="quiet" data-next>Next</button>
+          </nav>
+          <div class="capture-viewer-feedback" data-feedback>
+            <button type="button" class="quiet" data-upvote>Upvote</button>
+            <button type="button" class="quiet" data-report>Report</button>
+          </div>
+        </div>
+        <div role="status"><p class="capture-viewer-status" data-feedback-status></p></div>
+      </div>
+    </dialog>
+    <script defer src="{{ url_for('static', filename='capture-viewer.js') }}"></script>
   {% else %}
     <p>No photos on this page.</p>
   {% endif %}

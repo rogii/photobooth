@@ -2,22 +2,19 @@
 
 ## Purpose
 
-Photobooth Gallery is a separately hosted web app for browsing photos uploaded by photobooth installations. Guests can browse existing photos while a booth is offline. The Gallery supports individually registered booths, shared events, event branding, private-by-default photo browsing and slideshows, remote booth administration, and configurable off-device backups. TV pairing, voting, reporting, and moderation are planned.
+Photobooth Gallery is a separately hosted web app for browsing photos uploaded by photobooth installations. Guests can browse existing photos while a booth is offline. The Gallery supports individually registered booths, shared events, event branding, private-by-default photo browsing and slideshows, remote booth administration, and configurable off-device backups. The Gallery also supports capture previews, upvotes, and report review. TV pairing is planned.
 
 ## Planned capabilities
 
 - Provide a full-screen slideshow web experience for paired TV display devices.
-- Let a browser client upvote each photo once. A database uniqueness rule should prevent duplicate votes from the same client identifier.
 - Let a paired TV upvote the photo currently on screen, once for each automatic slideshow appearance. A later automatic appearance makes that TV eligible to vote for the photo again.
 - Use vote totals to increase a photo's relative chance of appearing in the slideshow, while keeping new or unvoted photos in rotation and avoiding immediate repeats.
-- Let visitors report photos for review. Hide a photo from slideshows when it reaches a configurable report threshold, while retaining it for moderator review.
-- Provide a moderation view for reviewing reported photos and deciding whether to restore or remove them.
 
 ## Architecture and planned extensions
 
 - **Backend:** Flask accepts the existing booth multipart upload protocol.
 - **Production serving:** Gunicorn runs under systemd behind Caddy. The edge reverse proxy terminates HTTPS.
-- **Database:** PostgreSQL stores event and photo records, booth credentials and status, short-lived settings requests, and backup settings. It will also store votes and reports.
+- **Database:** PostgreSQL stores event and photo records, booth credentials and status, short-lived settings requests, backup settings, upvotes, and reports.
 - **Image storage:** A persistent media directory outside the web root stores original JPEGs and generated display images under server-generated identifiers.
 - **Browser UI:** Server-rendered pages handle administration and photo browsing.
 - **Slideshow updates:** The browser refreshes the slideshow's photo list as captures arrive or are moved to Deleted.
@@ -171,18 +168,23 @@ Test restoration into an empty PostgreSQL database owned by `photobooth_gallery`
 - To update the Gallery, copy the new application files, install any updated requirements in its virtual environment, then run `sudo systemctl restart photobooth-gallery`. Check the health endpoint again through Caddy.
 - Keep SSH and PostgreSQL private. Test guest password protection and booth uploads through the edge HTTPS hostname after proxy changes.
 
+## Capture previews and report review
+
+Select a photo to open its preview. Use **Previous**, **Next**, or the left and right arrow keys to browse captures, including across gallery pages. Press **Escape** or select **Close** to return to the grid.
+
+Each gallery browser session can upvote and report each capture once. **Manage events → Reported captures** shows the pending reports with capture previews. **Keep visible** resolves the pending reports. **Confirm hide** removes the capture from guest galleries, public event previews, and slideshows. Admins can still find the hidden capture in **All captures**.
+
 ## Data model and planned extensions
 
 - **Session:** Name, creation time, visibility/active state, and associated photos.
 - **Photo:** Session, generated storage key, upload time, visibility/moderation state, and vote/report counts (or derived counts).
-- **Vote:** Photo and persistent client identifier, unique together so the same client cannot vote twice for a photo.
+- **Vote:** Photo and gallery browser session, unique together.
 - **TV display:** A stable code derived from the Pi hardware serial and persisted on the device, plus its session assignment and a separate revocable authorization credential after pairing.
 - **TV appearance:** A server-issued identifier for one automatic display of one photo on one paired TV. A TV vote references this identifier, with uniqueness enforced per appearance. This allows another vote on a later automatic appearance while preventing duplicate requests for the same appearance.
-- **Report:** Photo, client identifier, time, and review state. Reports should be rate-limited and deduplicated per client and photo.
+- **Report:** Photo, gallery browser session, time, and review state. Reports are deduplicated per session and photo.
 - **Booth credential:** A revocable credential associated with an installation, used to authorize uploads.
-- **Configuration:** The report threshold and slideshow behavior should be configurable by an administrator.
 
-“One vote per client” means one per persistent browser identifier, not one per person. Visitors can use another browser or clear local storage, so this should not be described as identity verification.
+The signed Gallery session cookie identifies a browser session. Starting a new session allows the browser to vote again.
 
 ### TV vote eligibility
 
@@ -196,20 +198,19 @@ After the Pi has internet access through its own phone-based Wi-Fi setup flow, i
 
 ## Upload and moderation safeguards
 
-The upload API authenticates each booth, enforces request and image size limits, and decodes each new JPEG before accepting it. The Gallery checks event access before serving preview images, and keeps originals in private storage. The planned report flow will rate-limit reports and allow moderators to inspect and restore hidden photos.
+The upload API authenticates each booth, enforces request and image size limits, and decodes each new JPEG before accepting it. The Gallery checks event access before serving preview images, and keeps originals in private storage.
 
 ## Implementation milestones
 
-The current release covers booth registration and administration, shared events, booth uploads, private event browsing and slideshows, event branding, and backup configuration.
+The current release covers booth registration and administration, shared events, booth uploads, event browsing and slideshows, event branding, backups, capture upvotes, and report review.
 
 1. Add TV setup codes, admin pairing, session assignment, and the TV slideshow with automatic refresh.
-2. Add browser voting, per-automatic-appearance TV voting, and weighted slideshow rotation.
-3. Add reports, threshold-based hiding, and moderator review.
-4. Add retention controls and document TV setup.
+2. Add per-automatic-appearance TV voting and weighted slideshow rotation.
+3. Add retention controls and document TV setup.
 
 ## Decisions to settle before implementation
 
 - Should upcoming releases support additional ways to create and group events across booths?
 - How long should sessions and original image files be retained?
 - Should upcoming releases support access policies beyond event passwords?
-- What defaults should control vote weighting, report threshold, and moderation access?
+- What defaults should control vote weighting?

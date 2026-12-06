@@ -11,6 +11,7 @@ If fetching is blocked because the session cannot write Git metadata such as `.g
 ## Local deployment
 
 For deployment tasks, consult `LAB_SETUP.local.md` if present.
+Deploy completed changes to the affected Photobooth or Gallery installation whenever possible. Verify that the deployed service is healthy and report any blocker that prevents deployment.
 
 ## Chromium on Raspberry Pi
 

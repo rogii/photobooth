@@ -3,6 +3,29 @@
 {% block content %}
   <h1>Manage events</h1>
   <p><a href="{{ url_for('prepare_event') }}">Prepare an event</a> · <a href="{{ url_for('admin_logos') }}">Manage logos</a></p>
+  <section class="event" id="reported-captures" aria-labelledby="reports-heading">
+    <h2 id="reports-heading">Reported captures</h2>
+    {% if reports %}
+      <ul class="photos">
+        {% for report in reports %}
+          <li class="capture-card">
+            <a href="{{ url_for('photo', event_id=report.event_id, photo_id=report.id, variant='display') }}">
+              <img src="{{ url_for('photo', event_id=report.event_id, photo_id=report.id, variant='thumb') }}"
+                   alt="View reported capture from {{ report.event_name }}" loading="lazy" decoding="async">
+            </a>
+            <p class="capture-tag">{{ report.event_name }} · {{ report.report_count }} {{ 'report' if report.report_count == 1 else 'reports' }}</p>
+            <form method="post" action="{{ url_for('review_capture', event_id=report.event_id, photo_id=report.id) }}">
+              <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+              <button type="submit" class="quiet" name="action" value="keep">Keep visible</button>
+              <button type="submit" class="quiet" name="action" value="hide">Confirm hide</button>
+            </form>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p>No captures awaiting review.</p>
+    {% endif %}
+  </section>
   {% for event in events %}
     <section class="event">
       <h2><a href="{{ url_for('browse', event_id=event.id) }}">{{ event.name }}</a></h2>
