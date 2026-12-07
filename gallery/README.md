@@ -173,6 +173,10 @@ Choose a **Visibility** when preparing an event or under **Manage events → Edi
 
 Open **Share event link or QR code** to copy a shared event's link or download its QR code. Existing password-protected links continue to require their guest password. Changing the password revokes the old password grants. To stop sharing a link, choose **Private** in the editor or **Disable guest access** on an event that is shared by link.
 
+### Set the event date
+
+The Owner or an Admin can set or correct **Event date** when preparing or editing an event. Gallery orders event lists newest first by this date, independent of when captures arrive. Existing events and booth-created events start with the UTC calendar date on which Gallery created the event. Updating the event date does not change individual capture timestamps.
+
 ### Manage a registered booth
 
 In **Gallery Admin → Booths**, select a booth to see its connection state, last check-in, uptime, available photo storage, captures since boot, active session, upload queue, camera, flash, Wi-Fi, and Bluetooth remote. A completed single photo or collage counts as one capture. On Raspberry Pi, the count survives a booth service restart and resets at the next system boot. Counting starts when the updated client first runs.
@@ -285,7 +289,7 @@ To add a translation, copy `gallery/locales/en.json` to `gallery/locales/<langua
 
 ## Data model and planned extensions
 
-- **Session:** A Gallery event shared by one or more booths. Add a session date, defaulting to the event's creation date, and an upload lock independent of guest visibility. Closing a session preserves its existing photos and TV assignments.
+- **Session:** A Gallery event shared by one or more booths, with an event date and an upload lock independent of guest visibility. A lock blocks new booth captures and new joins. Accepted captures can still complete, and existing photos remain available under the event's sharing settings.
 - **Photo:** Store the destination event, generated storage key, capture and upload times, moderation state and `source_type`. For `booth`, retain the original Gallery event, authenticated booth, local session and upload key independently of the destination. Enforce uniqueness on (booth, local session, upload key) across destinations. For `historical_import`, require an import batch and original digest and leave booth identity empty.
 - **Vote:** Photo and gallery browser session, unique together.
 - **TV display:** A name, stable identifier, revocable credential, configuration revision, slide interval, cycle duration and recency mode. Store playback history independently per TV.
@@ -372,12 +376,14 @@ Preserve timestamps and upload keys. A retry returns the same photo ID. Retire a
 
 The upload API authenticates each booth, enforces request and image size limits, and decodes each new JPEG before accepting it. The Gallery checks event access before serving preview images, and keeps originals in private storage.
 
+The booth event catalog includes the ISO calendar `event_date` and an `uploads_closed` flag. Closed events are listed only for booths already bound to them. On the upload and session endpoints, Gallery returns HTTP 409 with `error: session_closed` and the event ID when a lock blocks a new capture or join. Retries and variants of accepted captures, and purge requests from existing booth sessions, still work. Admin close and reopen controls and booth-side queue holds are part of the planned recovery workflow.
+
 ## Implementation milestones
 
 The current release covers booth registration and administration, shared events, booth uploads, event browsing and slideshows, event branding, backups, capture upvotes, and report review.
 
 1. Implemented Owner setup and recovery, named accounts, event assignments, and permissions for existing Gallery features.
-2. Migrate event dates and upload locks. Capture origins are already implemented.
+2. Implemented event dates, upload-lock enforcement, and capture origins.
 3. Add browser pairing, revocation, TV administration and basic playback.
 4. Add multiple assignments, copying, weighted cycles, Gallery upvotes and read-only Live playback.
 5. Add closing, upload holds and recovery across all admin surfaces.

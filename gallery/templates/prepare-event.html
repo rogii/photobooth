@@ -7,6 +7,8 @@
     <label for="event-name">{{ gallery_t("Event name") }}</label>
     <input id="event-name" name="name" maxlength="200" value="{{ name|default(event.name if event else '') }}" required>
     {% if is_admin() %}
+    <label for="event-date">{{ gallery_t("Event date") }}</label>
+    <input id="event-date" name="event_date" type="date" value="{{ event_date }}" required>
     <label for="event-visibility">{{ gallery_t("Visibility") }}</label>
     <select id="event-visibility" name="visibility" aria-describedby="visibility-help">
       <option value="private"{% if visibility == 'private' %} selected{% endif %}>{{ gallery_t("Private") }}</option>
@@ -14,6 +16,8 @@
       <option value="public"{% if visibility == 'public' %} selected{% endif %}>{{ gallery_t("Public") }}</option>
     </select>
     <small id="visibility-help">{{ gallery_t("Link sharing keeps the event off the home page. A guest password, if set, still applies to the link. Public events appear on the home page.") }}</small>
+    {% else %}
+    <p>{{ gallery_t("Event date") }} <time datetime="{{ event_date }}">{{ event_date }}</time></p>
     {% endif %}
     <fieldset>
       <legend>{{ gallery_t("Slideshow") }}</legend>

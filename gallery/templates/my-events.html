@@ -4,7 +4,7 @@
   <h1>{{ gallery_t("My events") }}</h1>
   <ul>
     {% for event in events %}
-      <li><a href="{{ url_for('browse', event_id=event.id) }}">{{ event.name }}</a></li>
+      <li><a href="{{ url_for('browse', event_id=event.id) }}">{{ event.name }}</a> · <time datetime="{{ event.event_date }}">{{ event.event_date }}</time></li>
     {% else %}
       <li>{{ gallery_t("No events have been assigned to your account.") }}</li>
     {% endfor %}

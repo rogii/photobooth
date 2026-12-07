@@ -71,7 +71,9 @@ def register_account_admin(app, database, current_account, is_owner, check_csrf,
             abort(429, description="Too many attempts. Try again later.")
 
     def account_editor(target=None):
-        events = database().execute("SELECT id, name, created_at::date AS date FROM events ORDER BY created_at DESC").fetchall()
+        events = database().execute(
+            "SELECT id, name, event_date FROM events ORDER BY event_date DESC, created_at DESC, id DESC",
+        ).fetchall()
         return render_template(
             "account-editor.html", target=target, roles=ASSIGNABLE_ROLES, events=events,
             assigned=account_event_ids(database(), target["id"]) if target else (),

@@ -21,7 +21,7 @@
         <p>{{ gallery_t("Changing the role clears event assignments. Save the new role before choosing events.") }}</p>
       {% endif %}
       {% for event in events %}
-        <label><input type="checkbox" name="event_id" value="{{ event.id }}"{% if event.id in assigned %} checked{% endif %}> {{ event.name }} · {{ event.date }}</label>
+        <label><input type="checkbox" name="event_id" value="{{ event.id }}"{% if event.id in assigned %} checked{% endif %}> {{ event.name }} · {{ event.event_date }}</label>
       {% endfor %}
     </fieldset>
     <label for="owner-password">{{ gallery_t("Owner password") }}</label>
