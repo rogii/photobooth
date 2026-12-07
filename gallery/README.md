@@ -7,8 +7,8 @@ Photobooth Gallery is a separately hosted web app for browsing photos uploaded b
 ## Planned capabilities
 
 - Provide fullscreen playback across one or more sessions per paired TV display, with weighted rotation and an optional Live session.
-- Let a paired TV upvote the photo currently on screen, once for each automatic slideshow appearance. A later automatic appearance makes that TV eligible to vote for the photo again.
-- Use vote totals to increase a photo's relative chance of appearing in the slideshow, while keeping new or unvoted photos in rotation and avoiding immediate repeats.
+- Favor upvoted captures in regular playback. Each TV has its own configurable rotation cycle, defaulting to 12 hours.
+- Allow one TV upvote per regular automatic appearance. Live views in Gallery and on TVs are read-only, with no upvotes or reports.
 - Close a session to new uploads and recover the queued captures through Gallery or booth administration.
 - Import a ZIP of historical captures as a closed, Gallery-only session with its original event date.
 
@@ -137,23 +137,26 @@ This workflow is planned for events captured before the current Photobooth softw
 |---|---|
 | **Event name** | The name shown in Gallery session lists and the TV session picker. |
 | **Date of event** | The original event date. Gallery sorts session lists by event date, newest first, and uses the same date for TV rotation weighting. Upload time is stored separately. |
-| **Aspect ratio** | Choose 16:9, 3:2, 4:3, 1:1, or 9:16. This applies to every capture in the import. |
+| **Aspect ratio** | Choose **Original** to preserve each image's framing, or choose 16:9, 3:2, 4:3, 1:1, or 9:16 for the entire import. Preview the crop and overlay on sample captures before confirming. |
 | **Visibility** | **Private** by default. Private imports are available to Gallery admins and explicitly assigned TVs. **Public** makes the imported session discoverable in Guest Gallery when the import completes. |
 | **Photo ZIP file** | An unencrypted ZIP with at least one JPEG capture. A ZIP can contain folders. Include one JPEG per displayable capture, such as a finished collage. Each JPEG imports as a separate capture. |
 | **Logo** (optional) | Event branding. Use the same image formats and size limits as **Prepare an event**. |
 | **Overlay** (optional) | Transparent artwork designed for the selected aspect ratio. Use the same formats and limits as **Prepare an event**. |
 
-Gallery corrects image orientation, center-crops every capture to the selected aspect ratio without stretching, then composites the overlay over each cropped capture if supplied. Gallery and TV playback use the processed images. Gallery keeps the original JPEGs unchanged for admin download.
+Gallery corrects orientation, applies the selected center crop without stretching, then composites the optional overlay. With **Original**, preserve the full image and fit the artwork inside it without stretching. Use a valid EXIF capture date when available, falling back to the event date. Gallery and TVs show processed images stripped of private metadata. Admins can download the unchanged JPEGs individually or in an event ZIP under an **Imported** folder.
 
-Gallery stages the batch and publishes it only after every capture has been processed. Show progress and, if validation fails, identify the affected file and the reason so the admin can correct the ZIP and retry. A failed import leaves no partial session, and retrying the same import job creates no duplicate session. Enforce server-side limits on ZIP size, unpacked size, file count, and image dimensions. Ignore known desktop metadata and reject unsafe archive paths, links, corrupt images, or unsupported capture files.
+Stage each archive outside the web root. A background worker processes a durable PostgreSQL job after the upload request returns. Check available space for staging, originals and previews. Limit compressed and actual decompressed bytes, file count and decoded image dimensions. Ignore known desktop metadata and reject unsafe paths, links, corrupt images or unsupported files. Report the offending filename and reason.
+
+Publish the batch in one database transaction after all media is ready. Until then, keep it out of browsing, exports, booth discovery and TV playback. Resume interrupted jobs safely and clean up abandoned files. Reuse the job ID on retry, including after a lost success response. Show progress and keep a batch history with archive names, dates, added and skipped counts, and failures.
 
 The completed session has no booth association and is permanently **Closed** to booth uploads. It never appears in booth discovery or session pickers, and cannot be reopened or selected as a destination for rerouted uploads. Gallery admins can still edit its metadata, moderate its captures, and assign it to TVs. An imported session participates in regular weighted rotation using its event date and is unavailable as a Live source. Its visibility does not affect assigned TV playback.
 
 #### Add captures to an existing import
 
-1. In **Manage events**, open the historical session and choose **Add captures**. Upload one additional ZIP at a time. Show the maximum ZIP size before file selection, accounting for the request limit at the reverse proxy or web server and the upload form's overhead. Each ZIP must fit the same archive and image limits as the first import.
-2. Gallery applies the crop ratio and overlay saved with the original import. The existing session keeps its event date, visibility, TV assignments, and permanent booth upload lock.
-3. Validate and publish each batch independently. Skip byte-identical originals already in the session or repeated in the same batch, and show counts for added and skipped captures. If a batch fails, earlier batches remain available and the admin can retry the failed ZIP. New captures enter regular TV rotation after the batch succeeds, with the session's recency weighting still based on its event date.
+1. Choose **Add captures**. Show the effective ZIP limit before file selection for both initial and subsequent imports. Use the smallest configured proxy, server and application limit (currently 32 MiB in Flask), allowing for form overhead and branding files. Upload one ZIP per request. A multi-file picker can queue them sequentially.
+2. Reuse the original crop setting and an immutable copy of the original overlay revision, even after branding edits. Preserve the event date, visibility, TV assignments and permanent upload lock.
+3. Enforce uniqueness of the original JPEG's SHA-256 digest within the session, including duplicates inside a ZIP and concurrent batches. Apply the same rules to the first batch. Skip deleted and purged matches too. Retain a digest after purge and require an explicit admin override to reimport a purged image.
+4. Publish each batch independently. Earlier batches remain available if a later one fails. Newly published captures join regular TV rotation using the historical event date for session weighting.
 
 ### Play an event slideshow
 
@@ -162,6 +165,8 @@ Select a capture in the event's photo grid to open the player. **Back**, **Forwa
 **Follow** switches to the latest available capture and stays on it until a newer one arrives. It checks every second and uses the booth's capture time when available, falling back to Gallery arrival time for older uploads. Turn off **Follow** or browse to another capture to leave this mode.
 
 Turn on **Live** to check for uploads every second. New captures appear in front of the current slide, which blurs behind them. Each stays on screen for the event's **Live capture duration**, then playback resumes where it left off. When several captures arrive together, the slideshow shows each in turn. **Live** can also show new captures while playback is paused.
+
+The [planned Live changes](#live-playback) make these interruptions read-only in the Gallery player and on TVs. Upvote and Report remain unavailable until the regular view returns.
 
 Choose **Full screen** to use the whole display. The controls fade out after three seconds of inactivity. Move the pointer, tap the photo, or press a key to show them again. Choose **Exit full screen** or press Escape to leave full screen.
 
@@ -221,63 +226,85 @@ To add a translation, copy `gallery/locales/en.json` to `gallery/locales/<langua
 ## Data model and planned extensions
 
 - **Session:** A Gallery event shared by one or more booths. Add a session date, defaulting to the event's creation date, and an upload lock independent of guest visibility. Closing a session preserves its existing photos and TV assignments.
-- **Photo:** Session, generated storage key, upload time, visibility/moderation state, and vote/report counts (or derived counts).
+- **Photo:** Store the destination event, generated storage key, capture and upload times, moderation state and `source_type`. For `booth`, retain the original Gallery event, authenticated booth, local session and upload key independently of the destination. Enforce uniqueness on (booth, local session, upload key) across destinations. For `historical_import`, require an import batch and original digest and leave booth identity empty.
 - **Vote:** Photo and gallery browser session, unique together.
-- **TV display:** A name, stable pairing identifier, revocable credential, slide interval, and recency mode.
+- **TV display:** A name, stable identifier, revocable credential, configuration revision, slide interval, cycle duration and recency mode. Store playback history independently per TV.
 - **TV session assignment:** One record per display and Gallery event, with a manual weight. Each display has at most one Live source among its assignments. Enforce both constraints when saving or copying settings.
-- **Blocked upload:** The authenticated booth, source session, original Gallery event, and upload idempotency key identify each blocked capture. Group warnings by booth and source session. A durable routing decision records the new Gallery event and upload progress for the affected captures.
+- **Recovery operation:** A durable ID, origin, confirmed list of capture keys, destination and per-capture progress. Keep this record separate from expiring remote settings commands.
 - **Historical import:** An admin-created Gallery event with no booth binding and a permanent upload lock. Store the import's crop ratio and overlay for subsequent batches. Track each batch separately and deduplicate its original captures within the session. Downloads, moderation, and deletion operate on Gallery storage for these captures.
-- **TV appearance:** A server-issued identifier for one automatic display of one photo on one paired TV. A TV vote references this identifier, with uniqueness enforced per appearance. This allows another vote on a later automatic appearance while preventing duplicate requests for the same appearance.
+- **TV appearance:** A server-issued identifier for one regular automatic slide on one paired TV. Enforce uniqueness of a TV vote per appearance.
 - **Report:** Photo, gallery browser session, reason, time, and review outcome. Reports are deduplicated per session and photo.
 - **Booth credential:** A revocable credential associated with an installation, used to authorize uploads.
 
 The signed Gallery session cookie identifies a browser session. Starting a new session allows the browser to vote again.
 
+For existing installations, backfill booth origins from the original event bindings before enabling routing. Validate missing or conflicting origins before enforcing constraints. Replace the blanket `photos.booth_id` requirement with checks for each source type. Running `init-db` again must preserve routed and imported rows. Include imports in exports and moderation without waiting for booth acknowledgements. Reject direct booth bindings, uploads and asset requests for historical events even if a booth supplies a known event ID.
+
 ## Planned TV displays and session recovery
 
 ### TV vote eligibility
 
-The server creates a new TV appearance identifier when the slideshow advances automatically to a photo. The TV can submit at most one vote for that photo during that appearance. When the slideshow later returns to the same photo automatically, it receives a new appearance identifier and can be upvoted again.
+Issue an appearance ID only when a regular automatic slide is actually shown. Accept at most one upvote for that display, capture and current appearance. Verify the credential, assignment and capture eligibility on submission. A later automatic appearance can earn another vote.
+
+**Live views are read-only in both Gallery and TV playback.** During a Live interruption, hide Upvote and Report, ignore shortcuts and physical feedback buttons, and prevent actions against the slide behind it. Never issue a Live vote or report token. Reject TV feedback while Live is active, including stale requests for the background slide. Returning to that slide grants no extra vote. The same capture remains eligible for normal feedback when opened separately in Gallery or shown later as a regular slide under the applicable rules.
 
 Manual previous/next controls must not create a new vote opportunity. When manual navigation begins, the TV should invalidate its current appearance identifier; manually selected slides have no vote eligibility. When automatic playback resumes, a new appearance identifier is issued only as playback advances automatically, not just because automatic mode was resumed. This prevents repeatedly stepping around the slideshow to vote for the same photo again. The TV UI should show when a vote was accepted and when the current slide cannot be voted on.
 
 ### TV setup and pairing
 
-The first playable version uses a regular browser at a stable Gallery TV URL. The later Pi client uses the same URL after its phone-based Wi-Fi setup. On first boot after cloning, the Pi derives and saves its own device code from a namespaced hash of its hardware serial number. The display shows its code until an admin pairs it under **TV Displays**. Gallery enforces unique device codes and flags duplicate registrations for review. The visible code identifies the display. A separate revocable credential authorizes its API and media requests. [TV client setup design](../tv-display/README.md#planned-setup-and-pairing-flow)
+1. Open the stable TV URL in a regular browser. Gallery assigns a random display identity. The later Pi client can also supply its persistent hardware-derived identifier after [Wi-Fi setup](../tv-display/README.md#planned-setup-and-pairing-flow). Flag duplicate device registrations for review.
+2. Issue a short, single-use code and a separate high-entropy registration secret. Show only the code on the TV. Expire the code after five minutes, rate-limit attempts and invalidate superseded requests.
+3. An authenticated Gallery admin approves the code. Only the requesting client proving possession of the private secret can redeem the approval once for a revocable device credential. Use HTTPS and a persistent Secure, HttpOnly, SameSite cookie for the browser. Keep secrets out of URLs. Require fresh pairing after revocation or loss of credentials.
+
+Authorize each TV API and media request against the current assignments and moderation state, independently of guest and admin cookies. Serve only processed display images with private, no-store caching. On revocation or assignment removal, deny access immediately on the server and clear affected slides, pending loads and queued images on the next client refresh. If authorization cannot be refreshed for 30 seconds, blank the display and reconnect. Resume only after revalidation.
 
 ### Manage TV displays
 
 1. In **Gallery Admin → TV Displays**, pair the display using its on-screen code and give it a name.
 2. Select sessions by name and date. Show their current guest visibility in the picker. The same session can be assigned to several TVs with different weights. Each assignment covers eligible captures from all booths that contributed to that Gallery event. A paired TV can play its assigned sessions regardless of their guest visibility or password. Removing an assignment ends that TV's access to the session. Revoking the display ends all of its access.
-3. Set the display's slide interval (five seconds by default), recency mode, and per-session weights (1× by default). Show the estimated share for each session with eligible captures before saving. Optionally select one assigned session for **Live**.
-4. To reuse a setup, select **Copy session settings** on the source display and choose one or more targets. Show which targets already have settings before saving. Replace the targets' assigned sessions, weights, recency mode, and Live selection in one save. Each target keeps its name, pairing, and slide interval.
+3. Set the slide interval (default five seconds), **Cycle duration** (`cycle_hours`, a positive number of hours, default **12**), recency mode and per-session weights (default 1×). Optionally select one assigned session for **Live**. Preview the rotation and estimated session shares without consuming history or issuing votes.
+4. Select **Copy session settings** and choose one or more targets. Review added and removed sessions and changed settings per target. Replace assignments, weights, recency mode and Live selection in one save. Each target keeps its name, pairing, slide interval, cycle duration and playback history.
 
-Running displays pick up changes without re-pairing. An empty display waits for an assignment with eligible captures. An empty assigned session enters rotation when its first eligible capture arrives. Hidden, deleted, and purged captures are excluded from both regular and Live playback.
+Show connection status, last contact, current session and capture in Gallery Admin. Running displays check the configuration revision and apply changes without re-pairing. Preload at most two upcoming images and discard obsolete loads. An empty display waits for eligible captures. Newly populated sessions enter rotation automatically. Exclude hidden, deleted and purged captures from regular and Live playback.
+
+#### Rotation cycles
+
+Start a separate cycle on each TV's first regular slide. At the first regular advance after `cycle_hours` of elapsed time (default **12 hours**), start a new cycle with empty history and draw from all currently eligible captures. Unseen captures have no guaranteed place in the next cycle. Persist the start time and seen IDs across reloads, reconnects and restarts. Live interruptions leave the clock running. Manual navigation, preloading and Live appearances do not consume regular slots.
+
+**Favorites can repeat early.** A favorite is a capture with at least one upvote. Within a cycle, draw favorites without replacement until the TV has shown all eligible favorites. Then start another pass through just the favorites, even if thousands of unvoted captures are still unseen. Keep unvoted history until the cycle resets. If there are no favorites, rotate through unvoted captures and start another pass when exhausted.
+
+Avoid repeating the last slide across pass and cycle boundaries when the selected group offers an alternative. If the same lone favorite wins consecutive slots, keep it on screen without restarting the transition or issuing another vote. Continue drawing at the regular interval so other captures can still appear.
 
 #### Weighted rotation
 
-Pick a session first so the number of captures in a session does not determine its share. In **Favor recent sessions** mode, compare each eligible session's date with the newest eligible assigned session's date. Apply a 30-day half-life, with a minimum factor of 0.10. Multiply the result by the display's manual weight for that session and normalize across eligible sessions. **Equal by age** uses a factor of 1 for every session and still applies the manual weights. Admins can correct a session's date. Uploads never change it.
+1. For each regular slot, target **90% favorites and 10% unvoted captures** when both groups have candidates. Use the available group alone if the other is empty. This split keeps unvoted captures rare even in a large archive. Reevaluate votes and eligibility at each draw. A newly upvoted capture joins the favorites on the next draw.
+2. Within that group, choose a session by weight, then a capture. A session's photo count gives it no extra weight. In **Favor recent sessions** mode, measure age relative to the newest eligible assigned event. Multiply the manual weight by `max(0.10, 2^(-age_in_days / 30))`. **Equal by age** uses the manual weight alone. Normalize over sessions with remaining candidates in the group. Admins can correct an event date. Uploads never change it.
+3. Within a session, weight favorites by `1 + 2 × votes / highest_votes` using the session's highest eligible vote count. Count Gallery upvotes and valid TV votes. Draw unvoted captures uniformly within the selected session. Record a capture only once it appears. These weights affect selection order, especially when the cycle ends before a pass finishes.
 
-With equal manual weights, sessions dated today, 30 days ago, and 60 days ago have estimated shares of 57%, 29%, and 14%. Setting the 60-day-old session to 2× changes the shares to 50%, 25%, and 25%.
+With candidates in all three sessions and equal manual weights, sessions dated today, 30 days ago and 60 days ago have selection probabilities of 57%, 29% and 14%. Setting the oldest to 2× gives 50%, 25% and 25%. Combine the two groups' probabilities for the admin estimate. Actual shares change as candidates run out.
 
-Within the selected session, use Gallery upvote totals. Start unvoted captures at 1× and scale proportionally up to 3× for the highest vote total in that session. If the highest total is zero, every eligible capture has weight 1×. All eligible captures can appear regardless of capture date. Each TV draws independently and avoids recently shown captures when enough alternatives exist. The estimated shares are long-run targets for regular playback.
+For example, at five seconds per slide, 12 uninterrupted hours provide 8,640 slots. With enough candidates in both groups, expect roughly 7,776 favorite appearances and 864 unvoted appearances. Many older unvoted captures may never appear before the cycle resets.
 
 #### Live playback
 
 A display can enable Live for zero or one assigned session. Several displays can follow the same session, and each display can choose its own source. Selecting a different source switches Live to that session. Other assignments remain in regular rotation.
 
-Match the Gallery popup's Live behavior. A newly uploaded eligible capture interrupts regular playback for the session's configured Live duration. Queue a burst in arrival order, then resume regular playback where it paused. When Live is enabled, the source is switched, or the display reconnects, start from the current state so existing captures stay in regular rotation. Closing the Live session pauses Live until it reopens. Removing its assignment clears the selection.
+Use a server-issued cursor over newly committed uploads in both the Gallery popup and TV player. Enabling Live, changing source, reopening or reconnecting starts at the current cursor and clears stale entries. Unhiding a capture, retrying an upload or adding an image variant never generates a new Live appearance. Closing the source stops Live and clears the queue. Removing its assignment also clears the selection.
+
+Interrupt the regular slide for the session's configured Live duration. Show eligible uploads in arrival order, rechecking access and moderation before each one. After a burst, resume the interrupted slide where it paused. On TVs, give regular playback at least one full interval after five consecutive Live captures if regular slides are available. Live never permits upvotes or reports, including during transitions.
 
 ### Close a session and recover queued captures
 
-1. In **Manage events**, select **Close session**. The session stops accepting new captures from booths, including queued captures taken before closing. Existing captures remain available according to guest visibility and TV assignments. Repeated uploads of a capture Gallery already accepted can still finish, including missing image variants.
-2. When a booth attempts a new upload to the closed session, show one warning per booth and source session in **Manage events**. Include the number of distinct blocked captures reported so far. The booth retains the affected queue and shows a warning in its footer. Gallery may learn about additional queued captures as the booth checks in or attempts more uploads.
-3. Select **Reassign queued captures**, review the affected captures, and name a new Gallery session. Gallery creates the destination and applies the saved route when the booth retries. Show the destination and progress until the affected captures are received. Alternatively, reopen the original session so uploads without a saved route can resume there.
-4. Keep switching the booth's destination for future captures as a separate action. A route applies to the affected queue and leaves the originals in their local booth session. The new Gallery session can be assigned to TVs through **TV Displays**.
+1. In **Manage events**, select **Close session**. Warn about connected booths and known pending uploads. Accept an optional reason. Reject new captures, including queued ones taken before closure. Preserve guest visibility, regular TV playback and completion of accepted uploads, including missing variants.
+2. Group warnings by booth and local session. Show the distinct blocked count and mark partial counts until the booth reports its pending capture IDs. The booth holds blocked jobs locally, continues capturing and processes other open sessions normally.
+3. Choose **Reassign queued captures**. Review a snapshot of the pending IDs and name a new private Gallery event. Confirm exactly those IDs. Later captures and previously unknown IDs stay outside this operation. If the snapshot is incomplete, show **Waiting for booth** before confirmation. Reopening the original resumes unrouted uploads.
+4. Track the destination and completed, waiting and failed counts until every capture is accounted for. Offer a separate, explicit switch for future captures through the booth session picker. Existing local files and the photo wall stay in their source session. The new event can be assigned to TVs independently.
 
-Gallery admin, local booth admin, and remote booth admin all use the same Gallery routing record. Local booth admin can queue a request offline. Remote booth admin shows **Waiting for booth** until the booth checks in. If two operators submit a route for the same captures, the first route Gallery accepts wins and the other operator sees the accepted destination. [Booth recovery workflow](../photobooth/README.md#recover-uploads-to-a-closed-gallery-session)
+Gallery Admin and both booth admin surfaces share the same durable operation. [Local admin](../photobooth/README.md#recover-uploads-to-a-closed-gallery-session) can save a snapshot offline. Remote admin waits for check-in. Atomically validate the snapshot, create the event and claim the IDs. The first accepted route wins. For overlapping or stale requests, show existing destinations and require confirmation of any remaining IDs before creating another event. Retry the same operation ID safely. Record the actor or originating admin surface, time and reason for closure, reopening and routing.
 
-Enforce the session lock when Gallery accepts a new capture, including concurrent uploads and session closure. Return a distinct retryable closed-session result and persist the warning even when the capture is held. Preserve the capture timestamp and idempotency key when routing. Retrying the route or uploading the capture again must resolve to the same destination and photo. Gallery should acknowledge each capture through the normal upload and asset flow so the booth can retire its queue entry after success.
+Serialize closure with new capture acceptance. Resolve existing captures, purges and saved routes by immutable origin before checking the destination lock. Commit the warning and return a distinct retryable `session_closed` result for held uploads. If the destination closes, hold outstanding new uploads until it reopens. Preserve completed transfers and their routes. Never silently fall back to the original event.
+
+Preserve timestamps and upload keys. A retry returns the same photo ID. Retire a job only after Gallery acknowledges the original and all available variants, or confirms permanent deletion. Resolve deletes and purges in both directions by the original booth session and capture key, even if the booth later joins the destination under another local session. Keep purge records so delayed retries cannot restore erased content.
 
 ## Upload and moderation safeguards
 
@@ -287,11 +314,22 @@ The upload API authenticates each booth, enforces request and image size limits,
 
 The current release covers booth registration and administration, shared events, booth uploads, event browsing and slideshows, event branding, backups, capture upvotes, and report review.
 
-1. Add TV setup codes, admin pairing, multi-session assignment and copying, and browser playback with weighted rotation, Gallery upvotes, and Live.
-2. Add session closing, blocked-upload warnings, and queue recovery in Gallery and both booth admin surfaces.
-3. Add the Pi client setup and per-automatic-appearance TV voting.
-4. Add historical ZIP import with batch image processing and Gallery-only sessions.
-5. Add retention controls.
+1. Migrate event dates, upload locks and capture origins.
+2. Add browser pairing, revocation, TV administration and basic playback.
+3. Add multiple assignments, copying, weighted cycles, Gallery upvotes and read-only Live playback.
+4. Add closing, upload holds and recovery across all admin surfaces.
+5. Add historical ZIP imports and background batch processing.
+6. Add Pi setup, GPIO controls and regular automatic TV voting.
+7. Add retention controls.
+
+### Acceptance checks for the planned features
+
+- Expire and replay pairing codes, try redemption from another browser, then revoke a TV showing a private event. Verify that current, prefetched and queued images lose access.
+- With a controlled clock, verify the 12-hour default, a shorter per-TV setting, independent histories, a restart mid-cycle, early favorite repeats and a cycle ending with unshown captures. Exercise empty, single-photo and zero-vote pools. Check selection shares over many draws with a fixed random seed.
+- During Live, try pointer, keyboard, GPIO and stale feedback requests. Verify that neither the foreground nor the interrupted slide receives feedback. Test bursts, reconnects, moderation, source changes and resuming without another vote.
+- Race closure against upload, submit overlapping offline and online routes and restart during variant transfer. Verify one destination per capture, continued uploads to open events and no accidental inclusion of later captures.
+- Route a capture, join its destination under a different local session containing the same filename, then test deletion and purge from each side. Only the original bundle should be affected.
+- Test unsafe, oversized and corrupt archives, duplicate files, interrupted publication, an appended batch after a purge, repeated schema initialization and ZIP downloads. Verify that earlier batches remain available and imported events stay inaccessible to booths.
 
 ## Decisions to settle before implementation
 

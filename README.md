@@ -4,7 +4,7 @@ Photobooth Gallery collects and shares photos from one or more camera-connected 
 
 - **Gallery** runs on Raspberry Pi OS Lite behind an HTTPS reverse proxy. It registers booths, manages shared events and branding, serves public and password-protected photo galleries and slideshows, shows booth status, and provides remote settings and off-device backups. [Gallery setup and administration](gallery/README.md)
 - **Photobooth** runs on a camera-connected Raspberry Pi with Raspberry Pi OS Desktop. It provides the Chromium kiosk, local admin, gPhoto2 capture, four-photo collages, and the upload queue. [Booth installation and operation](photobooth/README.md)
-- **TV Display** is the planned fullscreen player for one or more Gallery sessions per display. Gallery admins will pair displays, set rotation weights, and select a Live session. [TV Display design](tv-display/README.md) · [Gallery TV administration design](gallery/README.md#manage-tv-displays)
+- **TV Display** is the planned fullscreen player for one or more Gallery sessions per display. Each TV favors upvoted captures, has a configurable 12-hour default cycle and can show read-only Live uploads from one session. [TV Display design](tv-display/README.md) · [Gallery TV administration design](gallery/README.md#manage-tv-displays)
 
 The booth offers single-photo and four-shot collage modes. Tap a Bluetooth selfie shutter for one photo or hold and release it for a sequence. The battery-powered nRF52840 Photobooth Remote has a dedicated button for each mode. [Capture modes and controls](photobooth/README.md#capture-modes) · [Remote wiring and firmware](remote/README.md)
 
