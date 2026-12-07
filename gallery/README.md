@@ -68,7 +68,7 @@ Only the Owner can assign roles and grant event access to named accounts. TV pai
 
 **Assigned** means only the events the Owner selected for that account. A coordinator can use existing logos and event-specific artwork without publishing assets to the shared library. Closing an event can hold uploads. In Gallery, only the Owner or an Admin can route them to a new event. Local booth recovery remains limited to that booth's queue and requires its local admin PIN. The permanent upload lock on historical events applies to every role.
 
-**Users** land on **My events** with their assigned galleries and no administration controls. Public browsing and password-protected guest links continue to work without accounts. A guest link never grants management rights, even to a coordinator assigned elsewhere. Removing an assignment removes account-based access. Public or separately authorized guest access follows the event's sharing settings. Live views remain read-only for everyone.
+**Users** land on **My events** with their assigned galleries and no administration controls. Visitors can open public events and shared event links without accounts. A shared event can have a guest password. A guest link grants viewing access only, even to a coordinator assigned elsewhere. Removing an assignment removes account-based access. Guest access follows the event's sharing settings. Live views remain read-only for everyone.
 
 ### Authentication and enforcement
 
@@ -156,20 +156,22 @@ Replace the example address and hostname, then reload Caddy. Direct browser requ
 1. Open `https://gallery.example.com/admin` using the Gallery's real hostname. Sign in with the [Owner account](#create-the-owner-during-installation).
 2. In **Booths**, register each installation with a distinct name and copy its one-time credential. Configure that booth's **Persistent settings** with the Gallery upload endpoint (for example `https://gallery.example.com/api/uploads`) and its own **Gallery booth credential**. Check any existing upload queue before enabling delivery. It will try to send queued photos as well as future captures.
 3. Start a new session on one booth. Its event appears in Gallery **Manage events** once the booth syncs, even before its first capture. On another registered booth, choose the same event from the kiosk session picker or from **Sessions → Join a Gallery event** in remote admin. Both booths then upload to that event. Identical session names remain separate when the booths start them independently.
-4. Choose how to share the event under **Manage events**. Keep it unlisted and set a guest password before sharing its link, or make it public to list it on the Gallery home page. The Gallery shows the booths linked to each event.
+4. Choose how to share the event under **Manage events → Edit event and branding → Visibility**. Select **Anyone with the link** for an event guests can open without an account. Select **Public** to also list it on the Gallery home page. The Gallery shows the booths linked to each event.
 5. Rotate or revoke credentials through **Booths**. Rotation keeps a booth's identity and event memberships. The CLI equivalents are `galleryctl add-booth`, `rotate-booth-token`, and `revoke-booth` run as `photobooth_gallery`.
 
 The **Booths** page updates its status cards automatically while open. It shows the last check-in, uptime, captures since boot, photo disk usage, Wi-Fi network and address, active session, upload queue, and hardware status. Offline booths retain their last reported values.
 
 Event sync runs in the background. Booths check the Gallery for shared events at startup and list them above saved sessions. If the check fails, the booth offers its saved sessions, including events it has already joined. A booth can start a session offline and publish it when it reconnects. Each booth stores its own photos and capture settings. Stopping or hiding a session affects that booth's capture workflow. Existing Gallery links and uploads remain valid, and a registered booth can join an existing Gallery event.
 
-### Publish an event to the Gallery home page
+### Share an event link or publish an event
 
-Set **Visibility** to **Public** when preparing an event or under **Manage events → Edit event and branding**. Visitors can open public events and their slideshows from the home page without a password. Each listing shows up to three randomly selected active captures when photos are available. Deleted captures are hidden.
+Choose a **Visibility** when preparing an event or under **Manage events → Edit event and branding**:
 
-Open **Share via QR code** on a public or password-protected session to display or download a PNG linking to that gallery. Password-protected sessions still require the guest password after scanning. Session titles show the event logo when configured, or the logos reported by the booths for that session.
+- **Private** allows Owners, Admins, and assigned accounts to view the event. New events use this setting by default.
+- **Anyone with the link** keeps the event off the home page and lets guests open its link without an account. Use **Share with a password** to require a guest password, or **Share without a password** to remove that requirement.
+- **Public** makes the event and its slideshow available from the home page without a password. Each listing shows up to three randomly selected active captures.
 
-Existing and newly created events default to **Unlisted**. Unlisted events with a guest password require their direct link and password. Switching a public event back to unlisted removes it from the home page and restores any previously configured guest password. If no guest password is configured, only administrators can open the event. Changing or disabling an unlisted event's password revokes its existing guest sessions.
+Open **Share event link or QR code** to copy a shared event's link or download its QR code. Existing password-protected links continue to require their guest password. Changing the password revokes the old password grants. To stop sharing a link, choose **Private** in the editor or **Disable guest access** on an event that is shared by link.
 
 ### Manage a registered booth
 

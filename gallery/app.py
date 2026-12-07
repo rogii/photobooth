@@ -130,10 +130,9 @@ def can_view(event):
     if (event["is_public"] or is_admin()
             or (account_role() in {"coordinator", "user"} and event["id"] in assigned_event_ids())):
         return True
-    return bool(
-        event["guest_password_hash"]
-        and session.get("events", {}).get(str(event["id"])) == guest_grant(event)
-    )
+    if event["guest_password_hash"]:
+        return session.get("events", {}).get(str(event["id"])) == guest_grant(event)
+    return event["is_link_shared"]
 
 
 def csrf_token():
@@ -541,7 +540,7 @@ def create_app():
     @app.get("/events/<uuid:event_id>/qr.png")
     def event_qr(event_id):
         event = event_record(event_id)
-        if not can_view(event) or not (event["is_public"] or event["guest_password_hash"]):
+        if not can_view(event) or not (event["is_public"] or event["is_link_shared"] or event["guest_password_hash"]):
             abort(404)
         link = url_for("browse", event_id=event_id, _external=True)
         code = io.BytesIO()
@@ -701,12 +700,12 @@ def create_app():
         if request.method == "POST":
             check_csrf()
             page = "slideshow" if request.args.get("view") == "slideshow" else "browse"
-            if event["is_public"]:
+            if event["is_public"] or not event["guest_password_hash"]:
                 return redirect(url_for(page, event_id=event_id))
             if not login_allowed(f"guest:{event_id}:{request.remote_addr}"):
                 return render_template("login.html", event=event, error="Too many attempts. Try again later."), 429
             password = request.form.get("password", "")
-            if len(password) <= 128 and check_password_hash(event["guest_password_hash"] or "", password):
+            if len(password) <= 128 and check_password_hash(event["guest_password_hash"], password):
                 grants = session.get("events", {})
                 grants.pop(str(event_id), None)
                 grants[str(event_id)] = guest_grant(event)
@@ -884,7 +883,8 @@ def create_app():
             abort(404)
         events = [] if archived else database().execute(
             """
-            SELECT events.id, events.name, events.is_public, events.guest_password_hash IS NOT NULL AS enabled,
+            SELECT events.id, events.name, events.is_public, events.is_link_shared,
+                   events.guest_password_hash IS NOT NULL AS enabled,
                    ARRAY(SELECT booths.name FROM event_booths JOIN booths ON booths.id = event_booths.booth_id
                          WHERE event_booths.event_id = events.id ORDER BY booths.name) AS booth_names,
                    (SELECT count(*) FROM photos WHERE event_id = events.id AND purged_at IS NULL
@@ -983,11 +983,15 @@ def create_app():
         assets = event_assets(connection, event_id) if event_id else {}
         defaults = {"slideshow_seconds": 5, "slideshow_transition": "instant", "slideshow_live_seconds": 10}
         settings = {key: event[key] if event else default for key, default in defaults.items()}
-        is_public = event["is_public"] if event else False
+        visibility = "private"
+        if event and event["is_public"]:
+            visibility = "public"
+        elif event and (event["is_link_shared"] or event["guest_password_hash"]):
+            visibility = "link"
 
         def editor(**context):
             return render_template(
-                "prepare-event.html", event=event, assets=assets, is_public=is_public,
+                "prepare-event.html", event=event, assets=assets, visibility=visibility,
                 transitions=SLIDESHOW_TRANSITIONS, standard_logos=STANDARD_LOGOS,
                 uploaded_logos=logo_library(connection), **settings, **context,
             )
@@ -996,11 +1000,15 @@ def create_app():
         if request.method == "GET":
             return editor(logo_choice=logo_choice)
         check_csrf()
-        if not global_admin and "visibility" in request.form:
-            abort(403)
+        submitted_visibility = request.form.get("visibility")
+        if submitted_visibility is not None:
+            if not global_admin:
+                abort(403)
+            if submitted_visibility not in {"private", "link", "public"}:
+                abort(400)
+            visibility = submitted_visibility
         name = request.form.get("name", "").strip()
         settings = {key: request.form.get(key, value) for key, value in settings.items()}
-        is_public = request.form.get("visibility", "public" if is_public else "unlisted") == "public"
         changes = {}
         new_logo_id = None
         try:
@@ -1042,7 +1050,7 @@ def create_app():
                 changes["logo"] = row["png"]
         except ValueError as exc:
             return editor(name=name, logo_choice=logo_choice, error=str(exc)), 400
-        values = (name, is_public, settings["slideshow_seconds"], settings["slideshow_transition"],
+        values = (name, settings["slideshow_seconds"], settings["slideshow_transition"],
                   settings["slideshow_live_seconds"])
         with connection.transaction():
             if new_logo_id:
@@ -1054,17 +1062,32 @@ def create_app():
             if event_id:
                 connection.execute(
                     """
-                    UPDATE events SET name = %s, is_public = CASE WHEN %s THEN %s ELSE is_public END, slideshow_seconds = %s,
+                    UPDATE events SET name = %s, slideshow_seconds = %s,
                         slideshow_transition = %s, slideshow_live_seconds = %s WHERE id = %s
-                    """, (name, global_admin, *values[1:], event_id),
+                    """, (*values, event_id),
                 )
+                if submitted_visibility is not None:
+                    is_public = visibility == "public"
+                    is_link_shared = visibility == "link"
+                    is_private = visibility == "private"
+                    changed = connection.execute(
+                        """
+                        UPDATE events SET is_public = %s, is_link_shared = %s,
+                            guest_password_hash = CASE WHEN %s THEN NULL ELSE guest_password_hash END
+                        WHERE id = %s AND (is_public IS DISTINCT FROM %s OR is_link_shared IS DISTINCT FROM %s
+                            OR (%s AND guest_password_hash IS NOT NULL))
+                        """, (is_public, is_link_shared, is_private, event_id, is_public, is_link_shared, is_private),
+                    )
+                    if changed.rowcount:
+                        audit_action(connection, event_id, "Event guest access updated")
             else:
                 event_id = uuid.uuid4()
                 connection.execute(
                     """
-                    INSERT INTO events (name, is_public, slideshow_seconds, slideshow_transition, slideshow_live_seconds, id)
-                    VALUES (%s, %s, %s, %s, %s, %s)
-                    """, (*values, event_id),
+                    INSERT INTO events (name, slideshow_seconds, slideshow_transition, slideshow_live_seconds,
+                                        is_public, is_link_shared, id)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    """, (*values, visibility == "public", visibility == "link", event_id),
                 )
             for kind, png in changes.items():
                 if png is None:
@@ -1117,13 +1140,20 @@ def create_app():
         password = request.form.get("password", "")
         if action == "enable" and 8 <= len(password) <= 128:
             password_hash = generate_password_hash(password)
-        elif action == "disable":
+        elif action in {"disable", "remove-password"}:
             password_hash = None
         else:
             abort(400, description="Use a guest password between 8 and 128 characters.")
         connection = database()
         with connection.transaction():
-            connection.execute("UPDATE events SET guest_password_hash = %s WHERE id = %s", (password_hash, event_id))
+            updated = connection.execute(
+                """
+                UPDATE events SET guest_password_hash = %s, is_link_shared = %s
+                WHERE id = %s AND NOT is_public AND (%s <> 'remove-password' OR guest_password_hash IS NOT NULL)
+                """, (password_hash, action != "disable", event_id, action),
+            )
+            if not updated.rowcount:
+                abort(409)
             audit_action(connection, event_id, "Event guest access updated")
         return redirect(url_for("admin"))
 

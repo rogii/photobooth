@@ -75,10 +75,10 @@
   {% for event in events %}
     <section class="event">
       <h2><a href="{{ url_for('browse', event_id=event.id) }}">{{ session_title(event, event_logos) }}</a></h2>
-      <p>{{ event.booth_names | join(', ') if event.booth_names else gallery_t("Ready for booths to join") }} · {{ gallery_t("{count} photo" if event.photo_count == 1 else "{count} photos", count=event.photo_count) }} · {{ gallery_t("Public" if event.is_public else "Unlisted · guest password required" if event.enabled else "Private") }}</p>
+      <p>{{ event.booth_names | join(', ') if event.booth_names else gallery_t("Ready for booths to join") }} · {{ gallery_t("{count} photo" if event.photo_count == 1 else "{count} photos", count=event.photo_count) }} · {{ gallery_t("Public" if event.is_public else "Link · guest password required" if event.enabled else "Anyone with the link" if event.is_link_shared else "Private") }}</p>
       <p><a href="{{ url_for('prepare_event', event_id=event.id) }}">{{ gallery_t("Edit event and branding") }}</a>
         {% if is_admin() %} · <a href="{{ url_for('download_event_zip', event_id=event.id) }}">{{ gallery_t("Download event ZIP") }}</a>{% endif %}</p>
-      {% if event.is_public or event.enabled %}
+      {% if event.is_public or event.is_link_shared or event.enabled %}
         {{ session_qr(event) }}
       {% endif %}
       {% if is_admin() and not event.is_public %}
@@ -86,8 +86,13 @@
         <input type="hidden" name="csrf" value="{{ csrf_token() }}">
         <label for="password-{{ event.id }}">{{ gallery_t("New guest password") }}</label>
         <input id="password-{{ event.id }}" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
-        <button type="submit" name="action" value="enable">{{ gallery_t("Change password" if event.enabled else "Enable guest access") }}</button>
-        {% if event.enabled %}<button type="submit" name="action" value="disable" formnovalidate>{{ gallery_t("Disable guest access") }}</button>{% endif %}
+        <button type="submit" name="action" value="enable">{{ gallery_t("Change password" if event.enabled else "Share with a password") }}</button>
+        {% if event.enabled %}
+          <button type="submit" name="action" value="remove-password" formnovalidate>{{ gallery_t("Share without a password") }}</button>
+        {% endif %}
+        {% if event.is_link_shared or event.enabled %}
+          <button type="submit" name="action" value="disable" formnovalidate>{{ gallery_t("Disable guest access") }}</button>
+        {% endif %}
       </form>
       {% endif %}
     </section>

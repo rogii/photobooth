@@ -9,10 +9,11 @@
     {% if is_admin() %}
     <label for="event-visibility">{{ gallery_t("Visibility") }}</label>
     <select id="event-visibility" name="visibility" aria-describedby="visibility-help">
-      <option value="unlisted"{% if not is_public %} selected{% endif %}>{{ gallery_t("Unlisted") }}</option>
-      <option value="public"{% if is_public %} selected{% endif %}>{{ gallery_t("Public") }}</option>
+      <option value="private"{% if visibility == 'private' %} selected{% endif %}>{{ gallery_t("Private") }}</option>
+      <option value="link"{% if visibility == 'link' %} selected{% endif %}>{{ gallery_t("Anyone with the link") }}</option>
+      <option value="public"{% if visibility == 'public' %} selected{% endif %}>{{ gallery_t("Public") }}</option>
     </select>
-    <small id="visibility-help">{{ gallery_t("Public events appear on the Gallery home page and anyone can view their photos without a password.") }}</small>
+    <small id="visibility-help">{{ gallery_t("Link sharing keeps the event off the home page. A guest password, if set, still applies to the link. Public events appear on the home page.") }}</small>
     {% endif %}
     <fieldset>
       <legend>{{ gallery_t("Slideshow") }}</legend>

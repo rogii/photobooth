@@ -8,7 +8,7 @@
       <a href="{{ url_for('download_event_zip', event_id=event.id) }}">{{ gallery_t("Download event ZIP") }}</a>
     </nav>
   {% endif %}
-  {% if event.is_public or event.guest_password_hash %}
+  {% if event.is_public or event.is_link_shared or event.guest_password_hash %}
     {{ session_qr(event) }}
   {% endif %}
   {% set view_query = view if view != 'all' else none %}
