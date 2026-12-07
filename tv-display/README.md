@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The TV Display is a fullscreen browser player for Photobooth Gallery. Each paired browser plays events assigned in [Gallery Admin → TV Displays](../gallery/README.md#manage-tv-displays). A later Raspberry Pi Zero client will open the same Gallery TV URL and add local Wi-Fi setup and physical controls.
+The TV Display is a fullscreen browser player for Photobooth Gallery. Each paired browser plays events assigned in [Gallery Admin → TV Displays](../gallery/README.md#manage-tv-displays). A Raspberry Pi Zero 2 W can open the same URL automatically at boot.
 
 ## Use a browser display
 
@@ -11,6 +11,22 @@ The TV Display is a fullscreen browser player for Photobooth Gallery. Each paire
 3. Playback starts after the TV connects. Keep its browser cookies to reconnect after a restart. Add more events, set their weights, choose one optional Live source, or change the slide interval in Gallery Admin without re-pairing.
 
 If the TV shows a new code, approve it again. The TV waits if it has no assigned event or the event has no eligible photos. [Gallery pairing and media access](../gallery/README.md#tv-setup-and-pairing)
+
+## Install the Pi Zero 2 W kiosk
+
+1. In Raspberry Pi Imager, choose **Raspberry Pi OS Lite (32-bit)** based on Debian Trixie. Set up Wi-Fi, an administration account, and SSH. Boot the Pi with its HDMI display connected.
+2. Log in over SSH. From the repository checkout on the Pi, run the installer with your Gallery's HTTPS TV URL, then reboot.
+
+   ```sh
+   sudo ./tv-display/install.sh https://gallery.example.com/tv
+   sudo reboot
+   ```
+
+3. Use the code shown on the TV to pair it in **Gallery Admin → TV Displays**. Once a session is assigned, reboot again and confirm that the slideshow resumes using the existing pairing.
+
+The installer configures the first local console to sign in as the dedicated `photobooth-tv` user and run Labwc and Chromium. Chromium waits for Gallery to become reachable at boot. After a network outage or browser exit, the kiosk reopens the player using its saved browser profile. A fresh OS image needs a new pairing.
+
+Run `journalctl -b -t photobooth-tv` for player messages and `journalctl -b -u getty@tty1.service` for console startup. To change the Gallery address, rerun the installer with the new URL and reboot. To disable kiosk startup, remove `/etc/systemd/system/getty@tty1.service.d/zz-photobooth-tv.conf` and reboot.
 
 ## Browser playback and planned Pi controls
 
@@ -30,31 +46,14 @@ If the TV shows a new code, approve it again. The TV waits if it has no assigned
 - Use GPIO buttons for upvote and previous/next slide controls; a fourth button can provide a playback control such as pause/resume. Wi-Fi and pairing setup should be completed from a phone, not through the buttons. Button presses should have debouncing and visible on-screen feedback.
 - Allow one upvote per regular automatic appearance. Manual navigation makes slides ineligible, and resuming autoplay alone does not create a new vote opportunity.
 
-## Proposed implementation
+## Planned Wi-Fi setup and physical controls
 
-- A lightweight Python service handles GPIO input, local configuration, hotspot fallback, the phone-based Wi-Fi setup page, pairing state, and communication with the gallery API.
+- A lightweight Python service will handle GPIO input, local configuration, hotspot fallback, and the phone-based Wi-Fi setup page.
 - Use Raspberry Pi OS networking tools, preferably NetworkManager where available, to create the temporary access point, scan for networks, save credentials, and switch to the selected venue network. Scanning while the hotspot is active depends on the Wi-Fi adapter and driver; always offer manual SSID entry as a fallback.
 - A kiosk browser renders the slideshow from the gallery's stable TV URL. Keep the page and delivered image sizes lightweight for Raspberry Pi Zero hardware.
 - Store Wi-Fi credentials, the persistent device identifier and the paired device credential locally with restrictive permissions. Keep generated identity and credentials out of the cloned image. Provide a documented way to reset pairing and Wi-Fi configuration. Resetting the identity requires fresh pairing.
-- Install and manage the controller and kiosk startup as systemd user services, running as the normal Pi user rather than root. Use elevated privileges only where the installer needs them to configure system packages, GPIO access, or a network access point.
+- Run the controller under the dedicated kiosk account. Use elevated privileges where needed to configure system packages, GPIO access, or a network access point.
 - Keep the gallery server authoritative for device pairing, session assignment, vote eligibility, and vote counts.
-
-## Proposed folder structure
-
-```text
-tv-display/
-├── README.md
-├── install.sh              # Installs dependencies and configures the Pi client
-├── requirements.txt        # Python dependencies for the local controller
-├── config.example.json     # Non-secret defaults and gallery server URL
-├── display/
-│   ├── controller.py       # GPIO input and device state
-│   ├── setup.py            # Local Wi-Fi and pairing setup flow
-│   └── gallery_client.py   # Registration, pairing, and vote API requests
-└── systemd/
-    ├── tv-display.service  # Local controller service
-    └── tv-kiosk.desktop    # Browser kiosk autostart
-```
 
 The Wi-Fi setup mechanism is a temporary access point with a phone-accessible local page. A scan list is preferred where supported; manual network name entry remains the fallback.
 
