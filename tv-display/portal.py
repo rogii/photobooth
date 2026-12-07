@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""Serve the kiosk's local status page and the hotspot setup form."""
+
+import html
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+import secrets
+import socket
+import time
+from urllib.parse import parse_qs
+
+from network import HOTSPOT_IP, PORT, SOCKET
+
+LOOPBACK = "127.0.0.1"
+LOCAL_URL = f"http://{LOOPBACK}:{PORT}/"
+SETUP_URL = f"http://{HOTSPOT_IP}:{PORT}/"
+FORM_TOKEN = secrets.token_urlsafe(24)
+UNAVAILABLE = "Starting Wi-Fi recovery…"
+
+
+def control(action, **data):
+    try:
+        with socket.socket(socket.AF_UNIX) as client:
+            client.settimeout(1)
+            client.connect(str(SOCKET))
+            client.sendall(json.dumps({"action": action, **data}).encode() + b"\n")
+            with client.makefile("rb") as stream:
+                return json.loads(stream.readline(2048))
+    except (OSError, ValueError):
+        return {"mode": "starting", "error": UNAVAILABLE}
+
+
+def render(status, *, on_tv, submitted=False):
+    mode = status.get("mode")
+    error = html.escape(status.get("error", ""))
+    refresh = ""
+    if on_tv:
+        refresh = '<meta http-equiv="refresh" content="3">'
+        if mode == "hotspot":
+            ssid = html.escape(status["ssid"])
+            password = html.escape(status["password"])
+            content = (f"<h1>Set up Wi-Fi</h1><p>Connect your phone to <strong>{ssid}</strong>.</p>"
+                       f"<p>Password <strong>{password}</strong></p><p>Then open <strong>{SETUP_URL}</strong>.</p>")
+        else:
+            title = "Waiting for Gallery" if mode == "connected" else "Connecting to Wi-Fi"
+            content = f"<h1>{title}</h1>"
+    elif submitted:
+        refresh = '<meta http-equiv="refresh" content="4;url=/">'
+        content = """
+            <h1>Connecting to Wi-Fi</h1>
+            <p>Your phone may disconnect. If the TV shows the setup network again, reconnect to it and reopen this page.</p>
+        """
+    elif mode == "hotspot":
+        content = f"""
+            <h1>Connect the TV to Wi-Fi</h1>
+            <form method="post">
+                <input type="hidden" name="token" value="{FORM_TOKEN}">
+                <label>Network name<input name="ssid" required maxlength="32" autocapitalize="none" spellcheck="false"></label>
+                <label>Wi-Fi password<input type="password" name="password" required minlength="8" maxlength="63"></label>
+                <button name="action" value="join">Connect</button>
+                <button name="action" value="retry" formnovalidate>Retry saved Wi-Fi</button>
+            </form>
+        """
+    else:
+        refresh = '<meta http-equiv="refresh" content="4">'
+        content = "<h1>Waiting for Wi-Fi setup</h1>"
+    return f"""<!doctype html>
+        <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+        {refresh}<title>Photobooth TV</title><style>
+          :root {{ color-scheme: dark; font: 1.15rem/1.5 system-ui, sans-serif; }}
+          body {{ margin: 0; min-height: 100vh; display: grid; place-items: center; background: #101012; color: #fff; }}
+          main {{ padding: 1.5rem; max-width: 34rem; }} h1 {{ line-height: 1.1; }} form {{ display: grid; gap: .9rem; }}
+          input:not([type=hidden]), button {{ display: block; box-sizing: border-box; width: 100%; padding: .6rem; font: inherit; }}
+        </style><main>{content}<p role="status">{error}</p></main></html>""".encode()
+
+
+class Handler(BaseHTTPRequestHandler):
+    def setup(self):
+        self.request.settimeout(1)
+        super().setup()
+
+    def log_message(self, *_):
+        pass
+
+    @property
+    def on_tv(self):
+        return self.server.server_address[0] == LOOPBACK
+
+    def valid_host(self):
+        return self.headers.get("Host") == f"{self.server.server_address[0]}:{PORT}"
+
+    def reply(self, body, content_type="text/html; charset=utf-8", code=200):
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "same-origin")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header(
+            "Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+        )
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if not self.valid_host():
+            self.send_error(421)
+        elif self.path == "/":
+            self.reply(render(control("status"), on_tv=self.on_tv))
+        elif self.path == "/status" and self.on_tv:
+            status = control("status")
+            self.reply(json.dumps({"mode": status.get("mode")}).encode(), "application/json")
+        else:
+            self.send_error(404)
+
+    def do_POST(self):
+        if (self.path != "/" or self.on_tv or not self.valid_host()
+                or self.headers.get("Origin") != SETUP_URL.rstrip("/")
+                or self.headers.get_content_type() != "application/x-www-form-urlencoded"):
+            self.send_error(403)
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 2048:
+                raise ValueError
+            form = parse_qs(self.rfile.read(length).decode(), keep_blank_values=True, max_num_fields=4)
+            if form.get("token") != [FORM_TOKEN] or form.get("action") not in (["join"], ["retry"]):
+                raise ValueError
+        except (ValueError, UnicodeError):
+            self.send_error(400)
+            return
+        action = form["action"][0]
+        result = control(action, ssid=form.get("ssid", [""])[0], password=form.get("password", [""])[0])
+        status = control("status") if result.get("error") else result
+        if result.get("error"):
+            status["error"] = result["error"]
+        self.reply(render(status, on_tv=False, submitted=not result.get("error")))
+
+
+def main():
+    with HTTPServer((LOOPBACK, PORT), Handler) as local:
+        local.timeout = 0.25
+        hotspot = None
+        check_at = 0
+        while True:
+            if time.monotonic() >= check_at:
+                mode = control("status").get("mode")
+                if mode == "hotspot" and hotspot is None:
+                    try:
+                        hotspot = HTTPServer((HOTSPOT_IP, PORT), Handler)
+                        hotspot.timeout = 0
+                    except OSError:
+                        pass
+                elif mode != "hotspot" and hotspot is not None:
+                    hotspot.server_close()
+                    hotspot = None
+                check_at = time.monotonic() + 2
+            local.handle_request()
+            if hotspot is not None:
+                hotspot.handle_request()
+
+
+if __name__ == "__main__":
+    main()

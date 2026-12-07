@@ -1,0 +1,22 @@
+[Unit]
+Description=Photobooth TV Wi-Fi recovery
+After=NetworkManager.service
+Wants=NetworkManager.service
+
+[Service]
+Group=photobooth-tv
+RuntimeDirectory=photobooth-tv-network
+RuntimeDirectoryMode=0750
+StateDirectory=photobooth-tv-network
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 /usr/local/lib/photobooth-tv/network.py
+Restart=on-failure
+RestartSec=3s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/etc/NetworkManager/system-connections
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
