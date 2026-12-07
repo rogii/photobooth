@@ -31,6 +31,7 @@ from capture_media import (
     find_capture_by_digest, find_legacy_upload, purge_capture, register_capture_media, save_previews,
 )
 from localization import LANGUAGES, gallery_language, translate
+from owner_auth import is_owner_session, register_owner_commands, session_digest, sign_in_owner, username_key
 
 PAGE_SIZE = 48
 REPORT_PAGE_SIZE = 24
@@ -88,7 +89,10 @@ def guest_grant(event):
 
 
 def is_admin():
-    return session.get("admin") == digest(current_app.config["ADMIN_PASSWORD"]).hex()
+    if "owner_authenticated" not in g:
+        token_hash = session_digest(session.get("account_session"))
+        g.owner_authenticated = token_hash is not None and is_owner_session(database(), token_hash)
+    return g.owner_authenticated
 
 
 def can_view(event):
@@ -340,7 +344,6 @@ def create_app():
     app.config.from_mapping(
         DATABASE_URL=os.environ["GALLERY_DATABASE_URL"],
         MEDIA_ROOT=Path(os.environ["GALLERY_MEDIA_ROOT"]).resolve(),
-        ADMIN_PASSWORD=os.environ["GALLERY_ADMIN_PASSWORD"],
         SECRET_KEY=os.environ["GALLERY_SECRET_KEY"],
         REPORT_HIDE_THRESHOLD=int(os.getenv("GALLERY_REPORT_HIDE_THRESHOLD", "3")),
         MAX_CONTENT_LENGTH=32 * 1024 * 1024,
@@ -351,8 +354,8 @@ def create_app():
         SESSION_COOKIE_NAME="photobooth_gallery",
         PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
     )
-    if any(len(app.config[key]) < 24 for key in ("SECRET_KEY", "ADMIN_PASSWORD")):
-        raise ValueError("Gallery secret and admin password must each be at least 24 characters.")
+    if len(app.config["SECRET_KEY"]) < 24:
+        raise ValueError("Gallery secret must be at least 24 characters.")
     if not 1 <= app.config["REPORT_HIDE_THRESHOLD"] <= MAX_REPORT_THRESHOLD:
         raise ValueError("GALLERY_REPORT_HIDE_THRESHOLD must be a positive integer.")
     app.extensions["gallery_preferences"] = gallery_preferences
@@ -817,15 +820,20 @@ def create_app():
     def admin():
         if request.method == "POST":
             check_csrf()
-            if not login_allowed(f"admin:{request.remote_addr}"):
+            username = request.form.get("username", "")
+            if not login_allowed(f"owner-address:{request.remote_addr}") or not login_allowed(
+                f"owner-username:{username_key(username) or '-'}",
+            ):
                 return render_template("login.html", error="Too many attempts. Try again later."), 429
             password = request.form.get("password", "")
-            if hmac.compare_digest(password.encode(), app.config["ADMIN_PASSWORD"].encode()):
-                session.clear()
-                session["admin"] = digest(app.config["ADMIN_PASSWORD"]).hex()
+            if token := sign_in_owner(database(), username, password):
+                revoke_account_session()
+                session.pop("admin", None)
+                session.pop("csrf", None)
+                session["account_session"] = token
                 session.permanent = True
                 return redirect(url_for("admin"))
-            return render_template("login.html", error="Incorrect administrator password."), 401
+            return render_template("login.html", error="Incorrect username or password."), 401
         if not is_admin():
             return render_template("login.html")
         archived = request.args.get("reports") == "archive"
@@ -1058,9 +1066,14 @@ def create_app():
         connection.execute("UPDATE events SET guest_password_hash = %s WHERE id = %s", (password_hash, event_id))
         return redirect(url_for("admin"))
 
+    def revoke_account_session():
+        if token_hash := session_digest(session.get("account_session")):
+            database().execute("DELETE FROM gallery_account_sessions WHERE token_hash = %s", (token_hash,))
+
     @app.post("/logout")
     def logout():
         check_csrf()
+        revoke_account_session()
         session.clear()
         return redirect(url_for("index"))
 
@@ -1179,4 +1192,5 @@ def create_app():
     register_capture_media(app, database, authenticated_booth, event_record, is_admin, check_csrf)
     register_backup(app, database, is_admin, check_csrf)
     register_booth_admin(app, database, authenticated_booth, is_admin, check_csrf)
+    register_owner_commands(app, database)
     return app

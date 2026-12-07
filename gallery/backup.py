@@ -29,6 +29,7 @@ def transfer_backup(database_url, media_root, destination):
         dump = Path(directory) / f"gallery-{stamp}.dump"
         subprocess.run(
             ["pg_dump", "--format=custom", "--exclude-table-data=public.backup_settings",
+             "--exclude-table-data=public.gallery_account_sessions",
              "--exclude-table-data=public.booth_admin_commands",
              "--exclude-table-data=public.booth_admin_status", "--file", str(dump), database_url],
             check=True,

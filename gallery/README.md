@@ -6,7 +6,7 @@ Photobooth Gallery is a separately hosted web app for browsing photos uploaded b
 
 ## Planned capabilities
 
-- Set up a named Owner at installation and let the Owner assign Admin, Event coordinator and User roles. [Account setup and permissions](#planned-gallery-accounts-and-roles)
+- Set up a named Owner at installation. Additional Admin, Event coordinator and User roles are planned. [Account setup and permissions](#gallery-owner-and-planned-roles)
 - Provide fullscreen playback across one or more sessions per paired TV display, with weighted rotation and an optional Live session.
 - Favor upvoted captures in regular playback. Each TV has its own configurable rotation cycle, defaulting to 12 hours.
 - Allow one TV upvote per regular automatic appearance. Live views in Gallery and on TVs are read-only, with no upvotes or reports.
@@ -25,24 +25,26 @@ Photobooth Gallery is a separately hosted web app for browsing photos uploaded b
 
 Deploy the Gallery independently of the booth and the planned [TV Display](../tv-display/). The booth handles capture and upload retries, and the Gallery keeps browsing available when a booth is offline.
 
-## Planned Gallery accounts and roles
+## Gallery Owner and planned roles
 
 ### Create the Owner during installation
 
-During installation, choose a username for the **Owner** account and enter the password twice at a hidden prompt. There is no default username or password.
+During installation, run `sudo -u photobooth_gallery galleryctl setup-owner` on the Gallery host after initializing the schema. Choose a username and enter a password of 12 to 256 characters twice at the hidden prompt. Usernames are case-insensitive and use 3 to 64 ASCII letters, digits, dots, underscores or hyphens, starting with a letter or digit.
 
-Run the prompt locally on the Gallery host after database initialization and before starting the web service. Create exactly one Owner in a transaction. Enforce uniqueness in PostgreSQL even if two installers run together. A cancelled setup can be resumed locally. A restart, upgrade or repeated installation preserves the existing Owner. Never offer a public page where the first visitor can claim ownership.
+Run `sudo -u photobooth_gallery galleryctl verify-owner` to check the credentials before starting the web service. PostgreSQL allows only one Owner. You can resume cancelled setup locally, and repeating setup preserves the existing account.
 
-For an existing Gallery, run the same local setup once during upgrade. Preserve events, guest passwords, uploads, device credentials and the application secret. Verify the new account locally before switching authentication. At cutover, invalidate old admin sessions and retire `GALLERY_ADMIN_PASSWORD` from the app, service environment and installer. The shared password must never serve as a fallback. Keep the application signing key separate from all account passwords.
+For an existing Gallery, stage the new release separately from the running app. Use its Flask CLI with the existing service environment and database credentials to run `init-db`, `setup-owner` and `verify-owner` as `photobooth_gallery`. After verifying the account, install the new release, remove the `GALLERY_ADMIN_PASSWORD` entry from `/etc/photobooth-gallery.env`, and restart the Gallery service. Keep the existing application signing key. Shared-password credentials and administrator cookies lose access at cutover. Guest access and booth credentials still work.
 
-### Manage accounts and event access
+To recover access, run `sudo -u photobooth_gallery galleryctl reset-owner-password` on the Gallery host. This resets the existing account and signs it out of all browsers. The Owner can use all current Gallery administration features. Additional accounts, event assignments, and finer permissions are planned.
+
+### Planned account management and event access
 
 1. Sign in as Owner and open **Gallery Admin → Users**. Choose **Add user**, enter a unique username and select **Admin**, **Event coordinator** or **User**. Default to **User** with no private events selected.
 2. For a coordinator or user, select events by name and date. Review the effective access before saving. Only the Owner can change these assignments. New events start with no coordinator or user assignments.
 3. Give the new account holder a short-lived, single-use setup link to choose a personal password. The Owner can invalidate or replace an unused link. There is no public registration. Anyone signed in can change their own password after confirming the current one.
 4. The Owner can change a role, edit event access, issue a password reset or disable an account. Require the Owner to reauthenticate for these changes. On role changes, review event assignments afresh so a promotion cannot silently turn viewing access into management rights. Disable access immediately and retain the account ID for audit history.
 
-The Owner cannot be disabled, demoted, deleted or created through **Users**. Provide a local recovery command for a trusted server operator to reset the existing Owner's password and revoke its sessions without creating a second Owner.
+The Owner cannot be disabled, demoted, deleted or created through **Users**.
 
 ### Permission matrix
 
@@ -77,8 +79,6 @@ Only the Owner can assign roles and grant event access to named accounts. The Ow
 
 ## Raspberry Pi setup
 
-These commands install the current release with a shared administrator password. The [planned Owner setup](#create-the-owner-during-installation) will replace that password step when named accounts ship.
-
 Use 64-bit Raspberry Pi OS Lite, Ethernet, and a DHCP reservation. Install the system and Gallery media on an SSD. These instructions use a dedicated Pi with local PostgreSQL and an HTTP origin behind an HTTPS edge reverse proxy. If using a separate SSD for media, mount it at `/var/lib/photobooth-gallery/media` and add it to `/etc/fstab` before setting permissions or starting the service.
 
 ### Install the runtime
@@ -92,7 +92,7 @@ sudo useradd --system --user-group --home-dir /var/lib/photobooth-gallery \
   --shell /usr/sbin/nologin photobooth_gallery
 sudo install -d -m 0755 /opt/photobooth-gallery
 sudo install -d -o photobooth_gallery -g photobooth_gallery -m 0700 /var/lib/photobooth-gallery/media
-sudo install -m 0644 gallery/app.py gallery/backup.py gallery/booth_admin.py gallery/capture_media.py gallery/localization.py gallery/schema.sql gallery/requirements.txt /opt/photobooth-gallery/
+sudo install -m 0644 gallery/app.py gallery/backup.py gallery/booth_admin.py gallery/capture_media.py gallery/localization.py gallery/owner_auth.py gallery/schema.sql gallery/requirements.txt /opt/photobooth-gallery/
 sudo cp -R gallery/templates gallery/static gallery/locales /opt/photobooth-gallery/
 sudo install -m 0755 gallery/deploy/galleryctl /usr/local/bin/galleryctl
 
@@ -111,7 +111,10 @@ Create the environment file once. Keep its credentials on the Pi and in a passwo
 
 ```sh
 sudo install -o root -g photobooth_gallery -m 0640 gallery/deploy/gallery.env.example /etc/photobooth-gallery.env
-sudo sed -i "s/^GALLERY_SECRET_KEY=$/GALLERY_SECRET_KEY=$(openssl rand -hex 32)/; s/^GALLERY_ADMIN_PASSWORD=$/GALLERY_ADMIN_PASSWORD=$(openssl rand -hex 24)/" /etc/photobooth-gallery.env
+sudo sed -i "s/^GALLERY_SECRET_KEY=$/GALLERY_SECRET_KEY=$(openssl rand -hex 32)/" /etc/photobooth-gallery.env
+sudo -u photobooth_gallery galleryctl init-db
+sudo -u photobooth_gallery galleryctl setup-owner
+sudo -u photobooth_gallery galleryctl verify-owner
 sudo install -m 0644 gallery/deploy/photobooth-gallery.service \
   gallery/deploy/photobooth-gallery-backup.service gallery/deploy/photobooth-gallery-backup.timer \
   /etc/systemd/system/
@@ -150,7 +153,7 @@ Replace the example address and hostname, then reload Caddy. Direct browser requ
 
 ### Register booths and share an event
 
-1. Open `https://gallery.example.com/admin` using the Gallery's real hostname. Retrieve the administrator password on the Pi with `sudo sed -n 's/^GALLERY_ADMIN_PASSWORD=//p' /etc/photobooth-gallery.env`.
+1. Open `https://gallery.example.com/admin` using the Gallery's real hostname. Sign in with the [Owner account](#create-the-owner-during-installation).
 2. In **Booths**, register each installation with a distinct name and copy its one-time credential. Configure that booth's **Persistent settings** with the Gallery upload endpoint (for example `https://gallery.example.com/api/uploads`) and its own **Gallery booth credential**. Check any existing upload queue before enabling delivery. It will try to send queued photos as well as future captures.
 3. Start a new session on one booth. Its event appears in Gallery **Manage events** once the booth syncs, even before its first capture. On another registered booth, choose the same event from the kiosk session picker or from **Sessions → Join a Gallery event** in remote admin. Both booths then upload to that event. Identical session names remain separate when the booths start them independently.
 4. Choose how to share the event under **Manage events**. Keep it unlisted and set a guest password before sharing its link, or make it public to list it on the Gallery home page. The Gallery shows the booths linked to each event.
@@ -371,7 +374,7 @@ The upload API authenticates each booth, enforces request and image size limits,
 
 The current release covers booth registration and administration, shared events, booth uploads, event browsing and slideshows, event branding, backups, capture upvotes, and report review.
 
-1. Add local Owner setup, named accounts, event assignments and permission checks across existing Gallery routes. Migrate existing installations.
+1. Add named accounts beyond the Owner, event assignments and permission checks across Gallery routes. Local Owner setup, sign-in and recovery are implemented.
 2. Migrate event dates and upload locks. Capture origins are already implemented.
 3. Add browser pairing, revocation, TV administration and basic playback.
 4. Add multiple assignments, copying, weighted cycles, Gallery upvotes and read-only Live playback.

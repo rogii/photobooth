@@ -34,6 +34,25 @@ CREATE TABLE IF NOT EXISTS login_attempts (
 
 CREATE INDEX IF NOT EXISTS login_attempts_expiry ON login_attempts (expires_at);
 
+CREATE TABLE IF NOT EXISTS gallery_accounts (
+    id uuid PRIMARY KEY,
+    username text NOT NULL CHECK (username COLLATE "C" ~ '^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$'),
+    username_key text GENERATED ALWAYS AS (lower(username COLLATE "C")) STORED UNIQUE,
+    password_hash text NOT NULL,
+    role text NOT NULL CHECK (role IN ('owner', 'admin', 'coordinator', 'user'))
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS gallery_single_owner ON gallery_accounts (role) WHERE role = 'owner';
+
+CREATE TABLE IF NOT EXISTS gallery_account_sessions (
+    token_hash bytea PRIMARY KEY,
+    account_id uuid NOT NULL REFERENCES gallery_accounts (id) ON DELETE CASCADE,
+    expires_at timestamptz NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS gallery_account_sessions_expiry ON gallery_account_sessions (expires_at);
+CREATE INDEX IF NOT EXISTS gallery_account_sessions_account ON gallery_account_sessions (account_id);
+
 CREATE TABLE IF NOT EXISTS backup_settings (
     singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
     destination text,
