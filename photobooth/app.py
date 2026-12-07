@@ -50,6 +50,8 @@ GALLERY_BRANDING = DATA / ".gallery-branding"
 CAPTURE_PURGES = DATA / ".capture-purges"
 GALLERY_RECOVERY = DATA / ".gallery-recovery.json"
 GALLERY_CATALOG_WAIT_SECONDS = 5
+GALLERY_CAPTURE_CHECK_TIMEOUT = 1.0
+GALLERY_CAPTURE_CLOSED = "This Gallery session is closed. Choose an open session to take photos."
 LAST_SESSION = DATA / "last-session.json"
 DISPLAY_FILE = DATA / "latest-display.jpg"
 NEXT_DISPLAY_FILE = DATA / "latest-display-next.jpg"
@@ -92,6 +94,11 @@ DEFAULT_ACCENT = "green"
 FOOTER_LOGO_UPLOAD_LIMIT = 2 * 1024 * 1024
 STANDARD_LOGO_DIR = BASE / "static" / "standard-logos"
 STANDARD_LOGOS = json.loads((STANDARD_LOGO_DIR / "logos.json").read_text())
+
+
+class GalleryCaptureClosed(RuntimeError):
+    def __init__(self):
+        super().__init__(GALLERY_CAPTURE_CLOSED)
 
 
 def valid_shared_logo_id(value):
@@ -167,6 +174,7 @@ class PhotoboothService:
         self.upload_wakeup = threading.Event()
         self.recovery = GalleryRecovery(GALLERY_RECOVERY, UPLOAD_QUEUE, self.write_gallery_file)
         self.gallery_catalog = (None, [])
+        self.gallery_capture_check = (None, None, 0, False)
         self.gallery_catalog_deadline = time.monotonic() + GALLERY_CATALOG_WAIT_SECONDS
         self.wifi = Wifi(self.stop_event, enabled=manage_wifi and not demo, on_change=self.gallery_status_wakeup.set)
         self.busy = False
@@ -890,6 +898,7 @@ class PhotoboothService:
                     active_footer_logo = None
             gallery_target = self.gallery_target()
             gallery_closed, gallery_held = self.recovery.warning(gallery_target, (session or {}).get("id"))
+            capture_target, capture_source, _, capture_blocked = self.gallery_capture_check
             return {
                 "session": session,
                 "last_session": dict(self.last_session) if self.last_session else None,
@@ -897,6 +906,8 @@ class PhotoboothService:
                 "gallery_events": self.gallery_join_choices(sessions),
                 "gallery_session_closed": gallery_closed,
                 "gallery_held_uploads": gallery_held,
+                "gallery_capture_blocked": bool(session and capture_target == gallery_target
+                                                and capture_source == session["id"] and capture_blocked),
                 "gallery_events_loading": (
                     all(gallery_target) and self.gallery_catalog[0] != gallery_target
                     and time.monotonic() < self.gallery_catalog_deadline
@@ -1278,12 +1289,50 @@ class PhotoboothService:
         interval = max(0, min(10, float(self.config.get("sequence_interval_seconds", 0))))
         self.start_capture(count, delay, interval, sequence_delay)
 
+    def record_gallery_capture_check(self, target, source_id, started, blocked):
+        previous_target, previous_source, previous_started, _ = self.gallery_capture_check
+        if (previous_target, previous_source) != (target, source_id) or started >= previous_started:
+            self.gallery_capture_check = (target, source_id, started, blocked)
+            if not blocked and self.session and not self.busy and self.status == GALLERY_CAPTURE_CLOSED:
+                self.status = f"Session ready · {self.session['name']}"
+
+    def gallery_capture_closed(self, selected, target):
+        endpoint, token = target
+        api = self.gallery_api(endpoint) if endpoint else None
+        if not api or not token:
+            return False
+        source_id = selected["id"]
+        path = f"{api}/sessions/{urllib.parse.quote(source_id, safe='')}/capture-status"
+        if selected.get("gallery_event_id"):
+            path += "?" + urllib.parse.urlencode({"event_id": selected["gallery_event_id"]})
+        started = time.monotonic()
+        try:
+            response = self.gallery_request(path, token, timeout=GALLERY_CAPTURE_CHECK_TIMEOUT)
+            blocked = response.get("uploads_closed") is True
+        except (OSError, ValueError, AttributeError):
+            blocked = False
+        with self.state_lock:
+            if target == self.gallery_target() and (self.session or {}).get("id") == source_id:
+                self.record_gallery_capture_check(target, source_id, started, blocked)
+        return blocked
+
     def start_capture(self, count, delay, interval, sequence_delay=None):
         with self.state_lock:
             if self.busy:
                 raise RuntimeError("A capture is already running")
             if not self.session:
                 raise RuntimeError("Choose or create a session first")
+            selected = dict(self.session)
+            target = self.gallery_target()
+        blocked = self.gallery_capture_closed(selected, target)
+        with self.state_lock:
+            if self.busy:
+                raise RuntimeError("A capture is already running")
+            if (self.session or {}).get("id") != selected["id"] or self.gallery_target() != target:
+                raise RuntimeError("The session changed. Try again.")
+            if blocked:
+                self.status = GALLERY_CAPTURE_CLOSED
+                raise GalleryCaptureClosed()
             self.busy = True
             self.gallery_status_wakeup.set()
             self.capture_generation += 1
@@ -1315,6 +1364,7 @@ class PhotoboothService:
         try:
             files = []
             camera_frames = []
+            captured_times = []
             previous_capture_target = None
             capture_lead = self.capture_lead(self.config)
             batch = False
@@ -1346,6 +1396,7 @@ class PhotoboothService:
                     if not self.demo or self.config["capture_aspect_ratio"] != DEFAULT_CAPTURE_ASPECT_RATIO:
                         self.normalize_photo(photo)
                     files.append(photo)
+                captured_times.append(result["captured_at"])
 
             setup_thread = None
             if count == 4:
@@ -1371,6 +1422,8 @@ class PhotoboothService:
 
                     def capture_in_background(result=capture_result):
                         try:
+                            if self.gallery_capture_closed(self.session, self.gallery_target()):
+                                raise GalleryCaptureClosed()
                             if self.flash:
                                 self.flash.on()
                                 time.sleep(float(self.config.get("flash_seconds", 0.18)))
@@ -1469,18 +1522,7 @@ class PhotoboothService:
             session = self.session
             display_result = self.make_overlaid_photo(result, session)
             self.make_display_image(display_result)
-            queued = UPLOAD_QUEUE / f"{session['id']}-{result.name}.json"
-            metadata = {
-                "file": str(result),
-                "session_id": session["id"],
-                "session_name": session["name"],
-                "idempotency_key": uuid.uuid4().hex,
-                "event_id": session.get("gallery_event_id"),
-                "captured_at": capture_result["captured_at"],
-            }
-            write_job(self, capture_receipt(SESSIONS, session["id"], result.name), metadata)
-            write_job(self, queued, metadata)
-            self.upload_wakeup.set()
+            self.queue_gallery_capture(result, session, capture_result["captured_at"])
             with self.state_lock:
                 self.photo_wall_revision += 1
                 self.gallery_admin.record_capture()
@@ -1499,6 +1541,23 @@ class PhotoboothService:
                     self.record_capture_timings(samples)
                 except OSError as exc:
                     print(f"Capture saved, but its timing could not be persisted: {exc}", flush=True)
+        except GalleryCaptureClosed:
+            self.set_status(GALLERY_CAPTURE_CLOSED)
+            try:
+                if batch and camera_frames:
+                    files = self.download_sequence(camera_frames)
+            except (OSError, RuntimeError, ValueError) as exc:
+                print(f"Could not download frames from the interrupted sequence: {exc}", flush=True)
+            for photo, captured_at in zip(files, captured_times):
+                try:
+                    stored = photo.replace(self.session_photo_dir(self.session) / photo.name)
+                    self.make_overlaid_photo(stored, self.session)
+                    self.queue_gallery_capture(stored, self.session, captured_at)
+                    with self.state_lock:
+                        self.photo_wall_revision += 1
+                        self.gallery_admin.record_capture()
+                except (OSError, RuntimeError, ValueError) as exc:
+                    print(f"Could not finish saving a frame from the interrupted sequence: {exc}", flush=True)
         except Exception as exc:
             with self.state_lock:
                 self.camera_available = False
@@ -1525,6 +1584,15 @@ class PhotoboothService:
                     self.phase = "idle"
                     self.photo_number = 0
                     self.photo_total = 0
+
+    def queue_gallery_capture(self, photo, session, captured_at):
+        metadata = {
+            "file": str(photo), "session_id": session["id"], "session_name": session["name"],
+            "idempotency_key": uuid.uuid4().hex, "event_id": session.get("gallery_event_id"), "captured_at": captured_at,
+        }
+        write_job(self, capture_receipt(SESSIONS, session["id"], photo.name), metadata)
+        write_job(self, UPLOAD_QUEUE / f"{session['id']}-{photo.name}.json", metadata)
+        self.upload_wakeup.set()
 
     def prepare_sequence_card(self):
         try:
@@ -1772,7 +1840,7 @@ class PhotoboothService:
         image.save(path, format="JPEG", quality=88)
 
     @staticmethod
-    def gallery_request(url, token, *, payload=None, binary=False, png=None):
+    def gallery_request(url, token, *, payload=None, binary=False, png=None, timeout=5):
         headers = {"Authorization": f"Bearer {token}"}
         data = None
         if payload is not None:
@@ -1782,7 +1850,7 @@ class PhotoboothService:
             data = png
             headers["Content-Type"] = "image/png"
         request = urllib.request.Request(url, data=data, headers=headers, method="PUT" if data else "GET")
-        with urllib.request.urlopen(request, timeout=5) as response:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             return response.read(8 * 1024 * 1024 + 1) if binary else json.load(response)
 
     @staticmethod
@@ -1927,21 +1995,38 @@ class PhotoboothService:
         api = self.gallery_api(endpoint)
         if not api or not token:
             return
-        events = self.gallery_request(f"{api}/events", token)["events"]
-        if not isinstance(events, list):
-            raise ValueError("Gallery returned an invalid event list")
+        started = time.monotonic()
+        try:
+            events = self.gallery_request(f"{api}/events", token)["events"]
+            if not isinstance(events, list):
+                raise ValueError("Gallery returned an invalid event list")
+        except (OSError, ValueError, KeyError, TypeError):
+            with self.state_lock:
+                if self.session and target == self.gallery_target():
+                    self.record_gallery_capture_check(target, self.session["id"], started, False)
+            raise
         with self.state_lock:
             if target != self.gallery_target():
                 return
             self.gallery_catalog = (target, events)
             local_sessions = self.list_sessions(include_hidden=True)
             active_session_id = (self.session or {}).get("id")
+            active_event_id = (self.session or {}).get("gallery_event_id")
+            active_binding = next((event for event in events if active_session_id and event["session_id"] == active_session_id), None)
+            active_event = active_binding or next((event for event in events if event["id"] == active_event_id), None)
+            if active_session_id and (active_event or not active_event_id):
+                self.record_gallery_capture_check(
+                    target, active_session_id, started, bool(active_event and active_event.get("uploads_closed")),
+                )
+            needs_capture_check = dict(self.session) if active_session_id and active_event_id and not active_event else None
             footer_logo_id = self.active_footer_logo
             if footer_logo_id:
                 try:
                     self.footer_logo_path(footer_logo_id)
                 except ValueError:
                     footer_logo_id = None
+        if needs_capture_check:
+            self.gallery_capture_closed(needs_capture_check, target)
         bindings = {event["session_id"]: event for event in events if event["session_id"]}
         for item in local_sessions:
             if self.stop_event.is_set() or target != self.gallery_target():
@@ -2543,6 +2628,8 @@ def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
             count = int(payload.get("count", 1))
             service.start_configured_capture(count)
             return jsonify({"started": True}), 202
+        except GalleryCaptureClosed as exc:
+            return jsonify({"error": str(exc)}), 409
         except (ValueError, RuntimeError) as exc:
             return jsonify({"error": str(exc)}), 400
 
@@ -2582,6 +2669,7 @@ def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
         public["gallery_events"] = state["gallery_events"]
         public["gallery_session_closed"] = state["gallery_session_closed"]
         public["gallery_held_uploads"] = state["gallery_held_uploads"]
+        public["gallery_capture_blocked"] = state["gallery_capture_blocked"]
         public["gallery_events_loading"] = state["gallery_events_loading"]
         public["kiosk_wifi_available"] = kiosk_wifi_available()
         public["gallery_logo"] = state["gallery_logo"]
@@ -2649,6 +2737,8 @@ def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
                 raise ValueError("Capture count must be one or four")
             service.start_capture(count, delay, interval, sequence_delay)
             return jsonify({"started": True}), 202
+        except GalleryCaptureClosed as exc:
+            return jsonify({"error": str(exc)}), 409
         except (ValueError, RuntimeError) as exc:
             return jsonify({"error": str(exc)}), 400
 

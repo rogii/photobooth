@@ -598,6 +598,23 @@ def create_app():
                 )
         return jsonify(event_id=event_id)
 
+    @app.get("/api/booth/sessions/<source_id>/capture-status")
+    def booth_capture_status(source_id):
+        connection = database()
+        booth_id = authenticated_booth(connection)
+        source_id = booth_session_id(source_id)
+        requested_event = parse_event_id(request.args.get("event_id"))
+        row = connection.execute(
+            """
+            SELECT event.uploads_closed_at IS NOT NULL AS closed FROM events AS event
+            WHERE event.id = COALESCE((
+                SELECT binding.event_id FROM event_booths AS binding
+                WHERE binding.booth_id = %s AND binding.booth_session_id = %s
+            ), %s)
+            """, (booth_id, source_id, requested_event),
+        ).fetchone()
+        return jsonify(uploads_closed=bool(row and row["closed"]))
+
     @app.post("/api/uploads")
     def upload():
         connection = database()

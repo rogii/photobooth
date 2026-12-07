@@ -105,7 +105,7 @@ To erase captures from a session, open the photo grid in local admin or **Remove
 
 ### Recover uploads to a closed Gallery session
 
-Once the booth learns that Gallery closed a session, the kiosk shows an amber **Gallery session closed** warning beside the footer upload indicator, with a waiting capture count when available. Capturing continues locally. The queue and warning survive a reboot or loss of connectivity. The warning clears once the booth has a valid active destination and no uploads held by the closure.
+Once the booth learns that Gallery closed a session, the kiosk shows an amber **Gallery session closed** warning beside the footer upload indicator, with a waiting capture count when available. Connected booths block the shutter for that session. Switch to an open session or reopen it to resume. If the booth cannot reach Gallery, captures continue locally, and a sequence interrupted by closure keeps its earlier frames as individual photos. The queue and warning survive a reboot or loss of connectivity. The warning clears once the booth has a valid active destination and no uploads held by the closure.
 
 1. On `session_closed`, hold affected jobs without repeatedly sending image files. Report their capture IDs on check-in and continue uploading other sessions. Resume on reopening or a confirmed route.
 2. Open **Upload recovery** from local or remote booth admin. Review the source and pending captures, select the captures to move, name a new Gallery session, and confirm. Enter the booth PIN when using remote admin. Save this exact list of IDs and a stable operation ID, even offline. Later captures stay outside the request.

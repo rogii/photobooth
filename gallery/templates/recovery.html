@@ -9,7 +9,7 @@
     {% if event.uploads_closed_at %}
       <div><button name="action" value="reopen">{{ gallery_t("Reopen session") }}</button></div>
     {% else %}
-      <p>{{ gallery_t("Connected booths can keep taking photos. New uploads will wait until the session reopens or the queued captures are reassigned.") }}</p>
+      <p>{{ gallery_t("Closing pauses captures on connected booths. Offline booths can keep taking photos, and their uploads will wait until the session reopens or the queued captures are reassigned.") }}</p>
       <label for="reason">{{ gallery_t("Reason for closing (optional)") }}</label>
       <input id="reason" name="reason" maxlength="500">
       <label><input type="checkbox" name="confirm" value="1" required> {{ gallery_t("Confirm closure") }}</label>

@@ -359,7 +359,7 @@ Interrupt the regular slide for the session's configured Live duration. Show eli
 
 ### Close a session and recover queued captures
 
-1. In **Manage events**, open **Upload recovery** for the event and select **Close session**. Warn about connected booths and known pending uploads. Accept an optional reason. Reject new captures, including queued ones taken before closure. Preserve guest visibility, regular TV playback and completion of accepted uploads, including missing variants.
+1. In **Manage events**, open **Upload recovery** for the event and select **Close session**. Review connected booths and known pending uploads. Enter an optional reason. Connected booths pause captures on that session. Offline booths keep taking photos, and Gallery rejects new uploads, including queued photos taken before closure. Preserve guest visibility, regular TV playback and completion of accepted uploads, including missing variants.
 2. Group warnings by booth and local session. Show the distinct blocked count and mark partial counts until the booth reports its pending capture IDs. The booth holds blocked jobs locally, continues capturing and processes other open sessions normally.
 3. Choose **Reassign queued captures**. Review one booth queue at a time, select the captures, and name a new private Gallery event. Confirm exactly those IDs. Later captures and previously unknown IDs stay outside this operation. If a booth has never reported its queue, Gallery shows **Waiting for booth**. The report time shows when Gallery last received the snapshot. Reopening the original resumes unrouted uploads.
 4. Track the destination and completed, waiting and failed counts until every capture is accounted for. Offer a separate, explicit switch for future captures through the booth session picker. Existing local files and the photo wall stay in their source session. The new event can be assigned to TVs independently.
@@ -374,7 +374,7 @@ Preserve timestamps and upload keys. A retry returns the same photo ID. Retire a
 
 The upload API authenticates each booth, enforces request and image size limits, and decodes each new JPEG before accepting it. The Gallery checks event access before serving preview images, and keeps originals in private storage.
 
-The booth event catalog includes the ISO calendar `event_date` and an `uploads_closed` flag. Closed events are listed only for booths already bound to them. On the upload and session endpoints, Gallery returns HTTP 409 with `error: session_closed` and the event ID when a lock blocks a new capture or join. Retries and variants of accepted captures, and purge requests from existing booth sessions, still work. The booth reports a queue snapshot to the recovery API and keeps its most recent hold state locally so it can continue to respect the closure offline.
+The booth event catalog includes the ISO calendar `event_date` and an `uploads_closed` flag. Booths also check the authenticated capture status before starting a capture and before firing each shutter. Closed events are listed only for booths already bound to them. On the upload and session endpoints, Gallery returns HTTP 409 with `error: session_closed` and the event ID when a lock blocks a new capture or join. Retries and variants of accepted captures, and purge requests from existing booth sessions, still work. The booth reports a queue snapshot to the recovery API and keeps its most recent hold state locally so it can continue to respect the closure offline.
 
 ## Implementation milestones
 
