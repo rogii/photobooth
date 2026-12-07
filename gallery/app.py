@@ -37,6 +37,7 @@ from owner_auth import (
     account_for_session, record_account_action, register_owner_commands, session_digest, sign_in_account, username_key,
 )
 from tv_display import register_tv_display
+from tv_rotation import live_uploads, publish_upload, upload_head
 
 PAGE_SIZE = 48
 REPORT_PAGE_SIZE = 24
@@ -659,6 +660,7 @@ def create_app():
                         "SELECT png FROM event_assets WHERE event_id = %s AND kind = 'overlay'", (event_id,),
                     ).fetchone()
                     save_photo(image, app.config["MEDIA_ROOT"], photo_id, overlay["png"] if overlay else None)
+                    publish_upload(connection, event_id, photo_id)
                 else:
                     updated = connection.execute(
                         """
@@ -833,8 +835,11 @@ def create_app():
 
     @app.get("/events/<uuid:event_id>/slideshow/photos")
     def slideshow_photos(event_id):
-        if not can_view(event_record(event_id)):
+        event = event_record(event_id)
+        if not can_view(event):
             abort(404)
+        include_live = "live_cursor" in request.args
+        head = upload_head(database(), event_id) if include_live else None
         photos = database().execute(
             """
             SELECT id, created_at, COALESCE(captured_at, created_at) AS capture_time
@@ -852,17 +857,29 @@ def create_app():
         if latest:
             revision_data += latest["id"].bytes
         revision = hashlib.sha256(revision_data).hexdigest()
-        if request.if_none_match.contains_weak(revision):
+        unchanged = request.if_none_match.contains_weak(revision)
+        if unchanged and not include_live:
             response = app.response_class(status=304)
         else:
-            payload = {"photos": [
+            payload = {} if unchanged else {"photos": [
                 url_for("photo", event_id=event_id, photo_id=photo_id, variant="display")
                 for photo_id in photo_ids
             ]}
-            if include_latest:
+            if include_latest and not unchanged:
                 payload["latest"] = (
                     url_for("photo", event_id=event_id, photo_id=latest["id"], variant="display") if latest else None
                 )
+            if include_live:
+                after = request.args.get("live_cursor", type=int)
+                available = event["uploads_closed_at"] is None
+                arrivals = live_uploads(database(), event_id, after, head, limit=100) if (
+                    available and after is not None and 0 <= after <= head
+                ) else []
+                payload["live_available"] = available
+                payload["live_cursor"] = str(arrivals[-1]["position"] if len(arrivals) == 100 else head)
+                payload["live"] = [
+                    url_for("photo", event_id=event_id, photo_id=row["id"], variant="display") for row in arrivals
+                ]
             response = jsonify(payload)
         response.set_etag(revision)
         return response

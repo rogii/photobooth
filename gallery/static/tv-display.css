@@ -39,3 +39,17 @@ body {
   font-size: clamp(2.5rem, 9vw, 7rem);
   letter-spacing: 0.1em;
 }
+
+#tv-live-label {
+  display: none;
+  position: fixed;
+  top: 1rem;
+  left: 1rem;
+  border-radius: .25rem;
+  background: #101010;
+  padding: .25rem .65rem;
+}
+
+#tv-player[data-live="true"] #tv-live-label {
+  display: block;
+}

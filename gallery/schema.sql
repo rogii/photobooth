@@ -173,10 +173,59 @@ CREATE TABLE IF NOT EXISTS tv_displays (
     id uuid PRIMARY KEY,
     name text NOT NULL,
     credential_hash bytea NOT NULL UNIQUE,
-    event_id uuid REFERENCES events (id) ON DELETE SET NULL,
     slide_seconds integer NOT NULL DEFAULT 5 CHECK (slide_seconds BETWEEN 1 AND 120),
     config_revision integer NOT NULL DEFAULT 1,
     revoked_at timestamptz
+);
+
+ALTER TABLE tv_displays ADD COLUMN IF NOT EXISTS cycle_hours numeric NOT NULL DEFAULT 12
+    CHECK (cycle_hours BETWEEN 0.01 AND 8760);
+ALTER TABLE tv_displays ADD COLUMN IF NOT EXISTS favor_recent boolean NOT NULL DEFAULT true;
+
+CREATE TABLE IF NOT EXISTS tv_assignments (
+    display_id uuid NOT NULL REFERENCES tv_displays (id) ON DELETE CASCADE,
+    event_id uuid NOT NULL REFERENCES events (id) ON DELETE CASCADE,
+    weight numeric NOT NULL DEFAULT 1 CHECK (weight BETWEEN 0.01 AND 1000),
+    is_live boolean NOT NULL DEFAULT false,
+    PRIMARY KEY (display_id, event_id)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS tv_one_live_assignment ON tv_assignments (display_id) WHERE is_live;
+
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_attribute WHERE attrelid = 'tv_displays'::regclass
+            AND attname = 'event_id' AND NOT attisdropped
+    ) THEN
+        INSERT INTO tv_assignments (display_id, event_id)
+        SELECT id, event_id FROM tv_displays WHERE event_id IS NOT NULL ON CONFLICT DO NOTHING;
+        ALTER TABLE tv_displays DROP COLUMN event_id;
+    END IF;
+END
+$$;
+
+CREATE TABLE IF NOT EXISTS tv_rotation (
+    display_id uuid PRIMARY KEY REFERENCES tv_displays (id) ON DELETE CASCADE,
+    cycle_started_at timestamptz,
+    last_regular_id uuid,
+    offer_photo_id uuid,
+    offer_token uuid,
+    offer_favorite boolean,
+    live_event_id uuid,
+    live_cursor bigint NOT NULL DEFAULT 0,
+    live_photo_id uuid,
+    live_acknowledged boolean NOT NULL DEFAULT false,
+    live_burst integer NOT NULL DEFAULT 0,
+    regular_break boolean NOT NULL DEFAULT false,
+    revision integer
+);
+
+CREATE TABLE IF NOT EXISTS tv_rotation_seen (
+    display_id uuid NOT NULL REFERENCES tv_displays (id) ON DELETE CASCADE,
+    photo_id uuid NOT NULL REFERENCES photos (id) ON DELETE CASCADE,
+    favorite boolean NOT NULL,
+    PRIMARY KEY (display_id, photo_id, favorite)
 );
 
 CREATE TABLE IF NOT EXISTS tv_pairings (
@@ -236,6 +285,18 @@ CREATE TABLE IF NOT EXISTS gallery_settings (
 INSERT INTO gallery_settings DEFAULT VALUES ON CONFLICT DO NOTHING;
 
 ALTER TABLE photos ADD COLUMN IF NOT EXISTS captured_at timestamptz;
+
+CREATE TABLE IF NOT EXISTS event_upload_heads (
+    event_id uuid PRIMARY KEY REFERENCES events (id) ON DELETE CASCADE,
+    position bigint NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS event_upload_feed (
+    event_id uuid NOT NULL REFERENCES events (id) ON DELETE CASCADE,
+    position bigint NOT NULL,
+    photo_id uuid NOT NULL UNIQUE REFERENCES photos (id) ON DELETE CASCADE,
+    PRIMARY KEY (event_id, position)
+);
 
 ALTER TABLE photos ADD COLUMN IF NOT EXISTS origin_event_id uuid;
 ALTER TABLE photos ADD COLUMN IF NOT EXISTS origin_booth_session_id text;

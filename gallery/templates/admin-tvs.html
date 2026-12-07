@@ -41,7 +41,31 @@
           <input type="hidden" name="csrf" value="{{ csrf_token() }}">
           <label for="tv-name-{{ display.id }}">{{ gallery_t("Display name") }}</label>
           <input id="tv-name-{{ display.id }}" name="name" maxlength="120" value="{{ display.name }}" required>
-          {{ event_picker("tv-event-" ~ display.id, display.event_id) }}
+          <fieldset>
+            <legend>{{ gallery_t("Assigned events") }}</legend>
+            {% for event in events %}
+              {% set existing = display.assignments.get(event.id, (1, false)) %}
+              <div>
+                <label><input type="checkbox" name="event_id" value="{{ event.id }}"{% if event.id in display.assignments %} checked{% endif %}>
+                  {{ event.name }} · {{ event.event_date }} · {{ gallery_t("Public" if event.is_public else "Link · guest password required" if event.enabled else "Anyone with the link" if event.is_link_shared else "Private") }}</label>
+                <label>{{ gallery_t("Weight") }} <input type="number" name="weight-{{ event.id }}" min="0.01" max="1000" step="any" value="{{ existing[0] }}"></label>
+              </div>
+            {% endfor %}
+          </fieldset>
+          <label for="tv-live-{{ display.id }}">{{ gallery_t("Live source") }}</label>
+          <select id="tv-live-{{ display.id }}" name="live_event">
+            <option value="">{{ gallery_t("Off") }}</option>
+            {% for event in events %}
+              <option value="{{ event.id }}"{% if display.assignments.get(event.id, (1, false))[1] %} selected{% endif %}>{{ event.name }} · {{ event.event_date }}</option>
+            {% endfor %}
+          </select>
+          <label for="tv-cycle-{{ display.id }}">{{ gallery_t("Cycle duration (hours)") }}</label>
+          <input id="tv-cycle-{{ display.id }}" name="cycle_hours" type="number" min="0.01" max="8760" step="any" value="{{ display.cycle_hours }}" required>
+          <label for="tv-recency-{{ display.id }}">{{ gallery_t("Event recency") }}</label>
+          <select id="tv-recency-{{ display.id }}" name="recency">
+            <option value="recent"{% if display.favor_recent %} selected{% endif %}>{{ gallery_t("Favor recent events") }}</option>
+            <option value="equal"{% if not display.favor_recent %} selected{% endif %}>{{ gallery_t("Equal by age") }}</option>
+          </select>
           <label for="tv-seconds-{{ display.id }}">{{ gallery_t("Interval (seconds)") }}</label>
           <input id="tv-seconds-{{ display.id }}" name="slide_seconds" type="number" min="1" max="120" value="{{ display.slide_seconds }}" required>
           <div>
@@ -49,6 +73,22 @@
             <button type="submit" name="action" value="revoke" class="quiet" formnovalidate>{{ gallery_t("Revoke display") }}</button>
           </div>
         </form>
+        <p><a href="{{ url_for('preview_tv', display_id=display.id) }}">{{ gallery_t("Preview rotation") }}</a></p>
+        {% if displays | rejectattr('revoked_at') | list | length > 1 %}
+          <details>
+            <summary>{{ gallery_t("Copy session settings") }}</summary>
+            <form action="{{ url_for('copy_tv', display_id=display.id) }}" method="post" class="event-editor">
+              <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+              <fieldset>
+                <legend>{{ gallery_t("Target displays") }}</legend>
+                {% for target in displays if target.id != display.id and not target.revoked_at %}
+                  <label><input type="checkbox" name="target" value="{{ target.id }}"> {{ target.name }}</label>
+                {% endfor %}
+              </fieldset>
+              <div><button name="action" value="review">{{ gallery_t("Review copy") }}</button></div>
+            </form>
+          </details>
+        {% endif %}
       {% endif %}
     </section>
   {% else %}

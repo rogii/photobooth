@@ -9,11 +9,11 @@
     const refreshMs = 2500;
     const authorizationMs = 30000;
     let pairing = false;
-    let eventId = null;
     let revision = null;
     let shown = null;
     let pending = null;
-    let slideSeconds = 5;
+    let interrupted = null;
+    let reconnect = true;
     let advanceAt = 0;
     let authorizedUntil = 0;
     let authorizationTimer;
@@ -39,11 +39,14 @@
     function clearSlides() {
         cancelPending();
         shown = null;
+        player.dataset.live = "false";
         slide.replaceChildren();
     }
 
     function expireAuthorization() {
         authorizedUntil = 0;
+        interrupted = null;
+        reconnect = true;
         clearTimeout(authorizationTimer);
         clearSlides();
         showMessage(player.dataset.reconnecting);
@@ -61,14 +64,14 @@
         refreshTimer = setTimeout(tick, delay);
     }
 
-    function loadSlide(photoId, url) {
-        if (pending?.id === photoId) {
+    function loadSlide(data) {
+        if (pending?.photo_id === data.photo_id && pending.live === data.live) {
             return;
         }
         cancelPending();
         const image = new Image();
         const candidate = {
-            id: photoId,
+            ...data,
             image,
             timeout: setTimeout(() => {
                 if (pending === candidate) {
@@ -88,9 +91,17 @@
             }
             clearTimeout(candidate.timeout);
             pending = null;
-            shown = photoId;
-            advanceAt = Date.now() + slideSeconds * 1000;
+            if (candidate.live && shown && !shown.live) {
+                interrupted = {id: shown.photo_id, remaining: Math.max(0, advanceAt - Date.now())};
+            }
+            shown = candidate;
+            const resume = !candidate.live && !candidate.regular_break && interrupted?.id === candidate.photo_id;
+            advanceAt = Date.now() + (resume ? interrupted.remaining : candidate.seconds * 1000);
+            if (!candidate.live) {
+                interrupted = null;
+            }
             slide.replaceChildren(image);
+            player.dataset.live = String(candidate.live);
             message.hidden = true;
             if (!busy) {
                 schedule(delayUntilRefresh());
@@ -103,7 +114,7 @@
                 advanceAt = Date.now() + refreshMs;
             }
         };
-        image.src = url;
+        image.src = data.photo_url;
     }
 
     async function post(url, payload) {
@@ -143,7 +154,9 @@
 
     async function refreshPlayback() {
         const advance = Boolean(shown && !pending && Date.now() >= advanceAt);
-        const {status: result, data} = await post(player.dataset.stateUrl, {current: shown, advance});
+        const {status: result, data} = await post(player.dataset.stateUrl, {
+            current: shown?.photo_id, offer: shown?.offer, live: shown?.live, advance, reconnect,
+        });
         if (result === 401 || result === 403) {
             expireAuthorization();
             pairing = true;
@@ -152,28 +165,32 @@
         if (!data) {
             throw new Error("Display refresh failed");
         }
-        if (Date.now() >= authorizedUntil || eventId !== data.event_id || (shown && !data.current_allowed)) {
+        if (Date.now() >= authorizedUntil || (shown && !data.current_allowed)) {
             clearSlides();
         }
+        reconnect = false;
         authorizedUntil = Date.now() + authorizationMs;
         clearTimeout(authorizationTimer);
         authorizationTimer = setTimeout(expireAuthorization, authorizationMs);
         if (revision !== data.revision) {
+            cancelPending();
             revision = data.revision;
-            slideSeconds = data.slide_seconds;
-            advanceAt = Date.now() + slideSeconds * 1000;
+            if (shown) {
+                advanceAt = Date.now() + data.seconds * 1000;
+            }
         }
-        eventId = data.event_id;
         if (!data.photo_id) {
             clearSlides();
-            showMessage(eventId ? player.dataset.waitPhoto : player.dataset.waitEvent);
-        } else if (data.photo_id !== shown) {
+            interrupted = null;
+            showMessage(data.has_assignments ? player.dataset.waitPhoto : player.dataset.waitEvent);
+        } else if (data.photo_id !== shown?.photo_id || data.live !== shown.live) {
             if (!shown) {
                 showMessage(player.dataset.waitPhoto);
             }
-            loadSlide(data.photo_id, data.photo_url);
+            loadSlide(data);
         } else if (advance) {
-            advanceAt = Date.now() + slideSeconds * 1000;
+            shown.offer = data.offer;
+            advanceAt = Date.now() + data.seconds * 1000;
         }
         return delayUntilRefresh();
     }
@@ -187,6 +204,7 @@
         try {
             delay = pairing ? await refreshPairing() : await refreshPlayback();
         } catch {
+            reconnect = true;
             if (!shown || Date.now() >= authorizedUntil) {
                 expireAuthorization();
             }

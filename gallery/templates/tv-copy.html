@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}{{ gallery_t("Copy session settings") }} | Photobooth Gallery{% endblock %}
+{% block content %}
+  <h1>{{ gallery_t("Copy session settings") }} · {{ source.name }}</h1>
+  <form method="post" class="event-editor">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    {% for display in displays %}
+      <input type="hidden" name="revision-{{ display.id }}" value="{{ display.config_revision }}">
+      {% if display.id in targets %}
+        <input type="hidden" name="target" value="{{ display.id }}">
+        <fieldset>
+          <legend>{{ display.name }}</legend>
+          <p>{{ gallery_t("Add events") }} · {{ display.added | join(", ") or "—" }}</p>
+          <p>{{ gallery_t("Remove events") }} · {{ display.removed | join(", ") or "—" }}</p>
+          <p>{{ gallery_t("Change weight or Live source") }} · {{ display.changed | join(", ") or "—" }}</p>
+          <p>{{ gallery_t("Event recency") }} · {{ gallery_t("Favor recent events" if source.favor_recent else "Equal by age") }}</p>
+        </fieldset>
+      {% endif %}
+    {% endfor %}
+    <div><button name="action" value="copy">{{ gallery_t("Copy session settings") }}</button> <a href="{{ url_for('admin_tvs') }}">{{ gallery_t("Cancel") }}</a></div>
+  </form>
+{% endblock %}

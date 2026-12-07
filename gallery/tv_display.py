@@ -2,17 +2,18 @@
 
 import secrets
 import uuid
+from decimal import Decimal, InvalidOperation
 
 from flask import abort, jsonify, redirect, render_template, request, send_from_directory, url_for
 
 from owner_auth import session_digest
+from tv_rotation import PHOTO_ELIGIBLE, advance_playback, candidates, estimated_shares
 
 PAIR_COOKIE = "photobooth_tv_pair"
 DEVICE_COOKIE = "photobooth_tv_device"
 PAIR_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 PAIR_SECONDS = 300
 DEVICE_SECONDS = 365 * 24 * 60 * 60
-PHOTO_ELIGIBLE = "NOT booth_deleted AND deleted_at IS NULL AND hidden_at IS NULL AND purged_at IS NULL"
 
 
 def device_cookie(response, name, value, max_age):
@@ -41,34 +42,50 @@ def optional_uuid(value):
 
 def authorized_display(connection, *, lock=False):
     query = """
-        SELECT id, event_id, slide_seconds, config_revision FROM tv_displays
+        SELECT id, slide_seconds, config_revision, cycle_hours, favor_recent FROM tv_displays
         WHERE credential_hash = %s AND revoked_at IS NULL
     """
     return connection.execute(query + (" FOR SHARE" if lock else ""), (device_hash(),)).fetchone()
 
 
-def find_current_photo(connection, event_id, photo_id):
-    if not event_id or not photo_id:
-        return None
-    return connection.execute(
-        f"SELECT id, created_at FROM photos WHERE event_id = %s AND id = %s AND {PHOTO_ELIGIBLE}",
-        (event_id, photo_id),
-    ).fetchone()
+def bounded_decimal(value, minimum, maximum):
+    try:
+        result = Decimal(value)
+        if result.is_finite() and Decimal(minimum) <= result <= Decimal(maximum):
+            return result
+    except (InvalidOperation, TypeError):
+        pass
+    abort(400, description="Enter a valid cycle duration and event weight.")
 
 
-def next_photo(connection, event_id, current):
-    if not event_id:
-        return None
-    query = f"SELECT id FROM photos WHERE event_id = %s AND {PHOTO_ELIGIBLE}"
-    order = " ORDER BY created_at, id LIMIT 1"
-    if current:
-        following = connection.execute(
-            query + " AND (created_at, id) > (%s, %s)" + order,
-            (event_id, current["created_at"], current["id"]),
-        ).fetchone()
-        if following:
-            return following
-    return connection.execute(query + order, (event_id,)).fetchone()
+def assignments(connection, display_id):
+    return {row["event_id"]: (row["weight"], row["is_live"]) for row in connection.execute(
+        "SELECT event_id, weight, is_live FROM tv_assignments WHERE display_id = %s", (display_id,),
+    )}
+
+
+def save_assignments(connection, display_id, configured):
+    connection.execute("DELETE FROM tv_assignments WHERE display_id = %s", (display_id,))
+    with connection.cursor() as cursor:
+        cursor.executemany(
+            "INSERT INTO tv_assignments (display_id, event_id, weight, is_live) VALUES (%s, %s, %s, %s)",
+            [(display_id, event_id, weight, is_live) for event_id, (weight, is_live) in configured.items()],
+        )
+
+
+def edit_assignments(connection):
+    ids = {optional_uuid(value) for value in request.form.getlist("event_id")}
+    live = optional_uuid(request.form.get("live_event"))
+    if None in ids or (live is not None and live not in ids):
+        abort(400, description="Select an assigned event as the Live source.")
+    if ids:
+        found = connection.execute("SELECT id FROM events WHERE id = ANY(%s)", (list(ids),)).fetchall()
+        if len(found) != len(ids):
+            abort(400)
+    return {
+        event_id: (bounded_decimal(request.form.get(f"weight-{event_id}", "1"), "0.01", "1000"), event_id == live)
+        for event_id in ids
+    }
 
 
 def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audit_action):
@@ -93,9 +110,11 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
             if pending and pending["approved_name"]:
                 credential = secrets.token_urlsafe(32)
                 connection.execute(
-                    "INSERT INTO tv_displays (id, name, credential_hash, event_id) VALUES (%s, %s, %s, %s)",
-                    (pending["id"], pending["approved_name"], session_digest(credential), pending["approved_event_id"]),
+                    "INSERT INTO tv_displays (id, name, credential_hash) VALUES (%s, %s, %s)",
+                    (pending["id"], pending["approved_name"], session_digest(credential)),
                 )
+                if pending["approved_event_id"]:
+                    save_assignments(connection, pending["id"], {pending["approved_event_id"]: (1, False)})
                 connection.execute("DELETE FROM tv_pairings WHERE id = %s", (pending["id"],))
                 response = jsonify(state="paired")
                 device_cookie(response, DEVICE_COOKIE, credential, DEVICE_SECONDS)
@@ -135,9 +154,15 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
             display = authorized_display(connection, lock=True)
             if not display:
                 abort(401)
-            event_id = display["event_id"]
-            current = find_current_photo(connection, event_id, current_id)
-            photo = next_photo(connection, event_id, current) if payload.get("advance") is True or not current else current
+            playback = advance_playback(
+                connection, display, current_id, optional_uuid(payload.get("offer")),
+                payload.get("live") is True, payload.get("advance") is True, payload.get("reconnect") is True,
+                legacy="reconnect" not in payload,
+            )
+            current = playback.pop("current")
+            assignment = connection.execute(
+                "SELECT event_id FROM tv_assignments WHERE display_id = %s ORDER BY event_id LIMIT 1", (display["id"],),
+            ).fetchone()
             connection.execute(
                 """
                 INSERT INTO tv_display_status (display_id, last_seen, current_photo_id) VALUES (%s, now(), %s)
@@ -146,10 +171,11 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
                     OR tv_display_status.current_photo_id IS DISTINCT FROM EXCLUDED.current_photo_id
                 """, (display["id"], current["id"] if current else None),
             )
+        photo_id = playback["photo_id"]
         return jsonify(
-            event_id=event_id, revision=display["config_revision"], slide_seconds=display["slide_seconds"],
-            current_allowed=current is not None, photo_id=photo["id"] if photo else None,
-            photo_url=url_for("tv_photo", photo_id=photo["id"]) if photo else None,
+            **playback, revision=display["config_revision"], has_assignments=bool(assignment),
+            event_id=assignment["event_id"] if assignment else None, slide_seconds=display["slide_seconds"],
+            current_allowed=current is not None, photo_url=url_for("tv_photo", photo_id=photo_id) if photo_id else None,
         )
 
     @app.get("/tv/photos/<uuid:photo_id>")
@@ -157,7 +183,8 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
         token_hash = device_hash()
         if not token_hash or not database().execute(
             f"""
-            SELECT 1 FROM tv_displays JOIN photos ON photos.event_id = tv_displays.event_id
+            SELECT 1 FROM tv_displays JOIN tv_assignments ON tv_assignments.display_id = tv_displays.id
+            JOIN photos ON photos.event_id = tv_assignments.event_id
             WHERE credential_hash = %s AND revoked_at IS NULL AND photos.id = %s AND {PHOTO_ELIGIBLE}
             """, (token_hash, photo_id),
         ).fetchone():
@@ -204,12 +231,13 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
 
         displays = connection.execute(
             """
-            SELECT tv.id, tv.name, tv.event_id, tv.slide_seconds, tv.revoked_at, status.last_seen,
+            SELECT tv.id, tv.name, tv.slide_seconds, tv.cycle_hours, tv.favor_recent, tv.revoked_at, status.last_seen,
                 status.last_seen > now() - interval '30 seconds' AS online,
-                CASE WHEN photo.event_id = tv.event_id AND NOT photo.booth_deleted AND photo.deleted_at IS NULL
+                CASE WHEN assignment.event_id IS NOT NULL AND NOT photo.booth_deleted AND photo.deleted_at IS NULL
                     AND photo.hidden_at IS NULL AND photo.purged_at IS NULL THEN photo.source_filename END AS current_capture
             FROM tv_displays AS tv LEFT JOIN tv_display_status AS status ON status.display_id = tv.id
                 LEFT JOIN photos AS photo ON photo.id = status.current_photo_id
+                LEFT JOIN tv_assignments AS assignment ON assignment.display_id = tv.id AND assignment.event_id = photo.event_id
             ORDER BY tv.revoked_at NULLS FIRST, lower(tv.name), tv.id
             """,
         ).fetchall()
@@ -219,6 +247,8 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
             FROM events ORDER BY event_date DESC, created_at DESC, id DESC
             """,
         ).fetchall()
+        for display in displays:
+            display["assignments"] = assignments(connection, display["id"])
         return render_template("admin-tvs.html", displays=displays, events=events, approved=request.args.get("approved") == "1")
 
     @app.post("/admin/tvs/<uuid:display_id>")
@@ -230,15 +260,17 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
         action = request.form.get("action")
         with connection.transaction():
             if action == "save":
-                name, event_id = display_name(), event_choice(connection)
+                name = display_name()
+                configured = edit_assignments(connection)
+                cycle = bounded_decimal(request.form.get("cycle_hours", "12"), "0.01", "8760")
                 seconds = request.form.get("slide_seconds", type=int)
                 if seconds is None or not 1 <= seconds <= 120:
                     abort(400, description="Enter a slideshow interval of 1–120 whole seconds.")
                 result = connection.execute(
                     """
-                    UPDATE tv_displays SET name = %s, event_id = %s, slide_seconds = %s,
+                    UPDATE tv_displays SET name = %s, slide_seconds = %s, cycle_hours = %s, favor_recent = %s,
                         config_revision = config_revision + 1 WHERE id = %s AND revoked_at IS NULL
-                    """, (name, event_id, seconds, display_id),
+                    """, (name, seconds, cycle, request.form.get("recency") != "equal", display_id),
                 )
                 audit_label = "TV settings updated"
             elif action == "revoke":
@@ -250,6 +282,70 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
                 abort(400)
             if not result.rowcount:
                 abort(404)
+            if action == "save":
+                save_assignments(connection, display_id, configured)
             connection.execute("DELETE FROM tv_display_status WHERE display_id = %s", (display_id,))
             audit_action(connection, display_id, audit_label)
+        return redirect(url_for("admin_tvs"), code=303)
+
+    @app.get("/admin/tvs/<uuid:display_id>/preview")
+    def preview_tv(display_id):
+        if not is_admin():
+            abort(403)
+        connection = database()
+        display = connection.execute(
+            "SELECT name, favor_recent FROM tv_displays WHERE id = %s AND revoked_at IS NULL", (display_id,),
+        ).fetchone()
+        if not display:
+            abort(404)
+        shares = estimated_shares(candidates(connection, display_id), display["favor_recent"])
+        events = connection.execute(
+            """
+            SELECT event.id, event.name FROM tv_assignments AS assignment JOIN events AS event ON event.id = assignment.event_id
+            WHERE assignment.display_id = %s ORDER BY event.event_date DESC, event.name, event.id
+            """, (display_id,),
+        ).fetchall()
+        return render_template("tv-preview.html", display=display, events=events, shares=shares)
+
+    @app.post("/admin/tvs/<uuid:display_id>/copy")
+    def copy_tv(display_id):
+        if not is_admin():
+            abort(403)
+        check_csrf()
+        action = request.form.get("action")
+        targets = {optional_uuid(value) for value in request.form.getlist("target")}
+        if not targets or None in targets or display_id in targets or action not in {"review", "copy"}:
+            abort(400)
+        connection = database()
+        with connection.transaction():
+            rows = connection.execute(
+                """
+                SELECT id, name, config_revision, favor_recent FROM tv_displays
+                WHERE id = ANY(%s) AND revoked_at IS NULL ORDER BY id FOR UPDATE
+                """, ([display_id, *targets],),
+            ).fetchall()
+            if len(rows) != len(targets) + 1:
+                abort(409)
+            source = next(row for row in rows if row["id"] == display_id)
+            settings = assignments(connection, display_id)
+            names = {row["id"]: row["name"] for row in connection.execute("SELECT id, name FROM events")}
+            for row in rows:
+                if row["id"] == display_id:
+                    continue
+                existing = assignments(connection, row["id"])
+                row["added"] = sorted(names[event] for event in settings.keys() - existing.keys())
+                row["removed"] = sorted(names[event] for event in existing.keys() - settings.keys())
+                row["changed"] = sorted(names[event] for event in settings.keys() & existing.keys()
+                                        if settings[event] != existing[event])
+            if action == "review":
+                return render_template("tv-copy.html", source=source, displays=rows, targets=targets)
+            if any(request.form.get(f"revision-{row['id']}", type=int) != row["config_revision"] for row in rows):
+                abort(409, description="A display changed. Review the copy again.")
+            for target in targets:
+                save_assignments(connection, target, settings)
+                connection.execute(
+                    "UPDATE tv_displays SET favor_recent = %s, config_revision = config_revision + 1 WHERE id = %s",
+                    (source["favor_recent"], target),
+                )
+                audit_action(connection, target, "TV session settings copied")
         return redirect(url_for("admin_tvs"), code=303)

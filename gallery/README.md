@@ -2,13 +2,11 @@
 
 ## Purpose
 
-Photobooth Gallery is a separately hosted web app for browsing photos uploaded by photobooth installations. Guests can browse existing photos while a booth is offline. The Gallery supports individually registered booths, shared events, event branding, private-by-default photo browsing and slideshows, remote booth administration, and configurable off-device backups. The Gallery also supports capture previews, upvotes, and report review. A paired browser TV can play one assigned event.
+Photobooth Gallery is a separately hosted web app for browsing photos uploaded by photobooth installations. Guests can browse existing photos while a booth is offline. The Gallery supports individually registered booths, shared events, event branding, private-by-default photo browsing and slideshows, remote booth administration, and configurable off-device backups. The Gallery also supports capture previews, upvotes, and report review. A paired browser TV can rotate through assigned events and show new uploads from one optional Live source.
 
 ## Planned capabilities
 
 - Set up a named Owner at installation. The Owner can invite Admins, Event coordinators and Users. [Account setup and permissions](#gallery-accounts-and-roles)
-- Extend paired browser TV playback to multiple assigned sessions, with weighted rotation and an optional Live session.
-- Favor upvoted captures in regular playback. Each TV has its own configurable rotation cycle, defaulting to 12 hours.
 - Allow one TV upvote per regular automatic appearance. Live views in Gallery and on TVs are read-only, with no upvotes or reports.
 - Close a session to new uploads and recover the queued captures through Gallery or booth administration.
 - Import a ZIP of historical captures as a closed, Gallery-only session with its original event date.
@@ -48,7 +46,7 @@ The Owner cannot be disabled, demoted, deleted or created through **Users**.
 
 ### Permission matrix
 
-Only the Owner can assign roles and grant event access to named accounts. Multi-event TV rotation, historical imports, and session closing and recovery in the matrix describe planned features.
+Only the Owner can assign roles and grant event access to named accounts. Historical imports and session closing and recovery in the matrix describe planned features.
 
 | Gallery action | Owner | Admin | Event coordinator | User |
 |---|:---:|:---:|:---:|:---:|
@@ -92,7 +90,7 @@ sudo useradd --system --user-group --home-dir /var/lib/photobooth-gallery \
   --shell /usr/sbin/nologin photobooth_gallery
 sudo install -d -m 0755 /opt/photobooth-gallery
 sudo install -d -o photobooth_gallery -g photobooth_gallery -m 0700 /var/lib/photobooth-gallery/media
-sudo install -m 0644 gallery/account_admin.py gallery/app.py gallery/backup.py gallery/booth_admin.py gallery/capture_media.py gallery/localization.py gallery/owner_auth.py gallery/tv_display.py gallery/schema.sql gallery/requirements.txt /opt/photobooth-gallery/
+sudo install -m 0644 gallery/account_admin.py gallery/app.py gallery/backup.py gallery/booth_admin.py gallery/capture_media.py gallery/localization.py gallery/owner_auth.py gallery/tv_display.py gallery/tv_rotation.py gallery/schema.sql gallery/requirements.txt /opt/photobooth-gallery/
 sudo cp -R gallery/templates gallery/static gallery/locales /opt/photobooth-gallery/
 sudo install -m 0755 gallery/deploy/galleryctl /usr/local/bin/galleryctl
 
@@ -326,13 +324,13 @@ Each TV API and media request checks the device's current assignment independent
 
 ### Manage TV displays
 
-Under **Gallery Admin → TV Displays**, select an event by name, date, and guest visibility. Each TV can play one event. Several TVs can play the same event, including private events. Set a slide interval of 1–120 seconds. Basic playback moves through eligible captures from all booths in upload order. Hidden, deleted, and purged photos are excluded. Displays with no event or eligible photos wait.
+Under **Gallery Admin → TV Displays**, select an event by name, date, and guest visibility. Each TV can play multiple events. Several TVs can play the same event, including private events. Set a slide interval of 1–120 seconds. Weighted playback draws from eligible captures across all assigned events. Hidden, deleted, and purged photos are excluded. Displays with no event or eligible photos wait.
 
-The page shows the current event, connection status, last contact, and the reported capture filename when available. Change an assignment without pairing again, select **No event assigned** to end playback, or select **Revoke display** to invalidate the TV credential.
+The page shows the current event, connection status, last contact, and the reported capture filename when available. Change an assignment without pairing again, clear all event selections to end playback, or select **Revoke display** to invalidate the TV credential.
 
-#### Planned multi-event settings
+#### Multi-event settings
 
-Select multiple events and set their weights (default 1×), recency mode, and **Cycle duration** (default 12 hours). Optionally select one assigned event for **Live**. Preview the rotation and estimated event shares without consuming history or issuing votes. **Copy session settings** will replace assignments, weights, recency mode and Live selection after reviewing the changes for each target. Each target keeps its name, pairing, slide interval, cycle duration and playback history.
+Select events and set their weights (default 1×), recency mode, and **Cycle duration** (default 12 hours). Optionally choose one selected event as the **Live source**. **Preview rotation** estimates the event shares without consuming history. **Copy session settings** replaces assignments, weights, recency mode and Live selection after you review the changes for each target. Each target keeps its name, pairing, slide interval, cycle duration and playback history. Existing single-event assignments carry forward with weight 1×. Reload an already open TV page to enable Live.
 
 #### Rotation cycles
 
@@ -346,7 +344,7 @@ Avoid repeating the last slide across pass and cycle boundaries when the selecte
 
 1. For each regular slot, target **90% favorites and 10% unvoted captures** when both groups have candidates. Use the available group alone if the other is empty. This split keeps unvoted captures rare even in a large archive. Reevaluate votes and eligibility at each draw. A newly upvoted capture joins the favorites on the next draw.
 2. Within that group, choose a session by weight, then a capture. A session's photo count gives it no extra weight. In **Favor recent sessions** mode, measure age relative to the newest eligible assigned event. Multiply the manual weight by `max(0.10, 2^(-age_in_days / 30))`. **Equal by age** uses the manual weight alone. Normalize over sessions with remaining candidates in the group. Admins can correct an event date. Uploads never change it.
-3. Within a session, weight favorites by `1 + 2 × votes / highest_votes` using the session's highest eligible vote count. Count Gallery upvotes and valid TV votes. Draw unvoted captures uniformly within the selected session. Record a capture only once it appears. These weights affect selection order, especially when the cycle ends before a pass finishes.
+3. Within a session, weight favorites by `1 + 2 × votes / highest_votes` using the session's highest eligible vote count. Count Gallery upvotes. A future TV feedback feature can add TV votes. Draw unvoted captures uniformly within the selected session. Record a capture only once it appears. These weights affect selection order, especially when the cycle ends before a pass finishes.
 
 With candidates in all three sessions and equal manual weights, sessions dated today, 30 days ago and 60 days ago have selection probabilities of 57%, 29% and 14%. Setting the oldest to 2× gives 50%, 25% and 25%. Combine the two groups' probabilities for the admin estimate. Actual shares change as candidates run out.
 
@@ -385,8 +383,8 @@ The current release covers booth registration and administration, shared events,
 
 1. Implemented Owner setup and recovery, named accounts, event assignments, and permissions for existing Gallery features.
 2. Implemented event dates, upload-lock enforcement, and capture origins.
-3. Implemented browser pairing, revocation, TV administration, and basic playback of one assigned event.
-4. Add multiple assignments, copying, weighted cycles, Gallery upvotes and read-only Live playback.
+3. Implemented browser pairing, revocation, TV administration, and basic playback.
+4. Implemented multiple assignments, copy and preview, weighted cycles using Gallery upvotes, and read-only Live in the TV and Gallery players.
 5. Add closing, upload holds and recovery across all admin surfaces.
 6. Add historical ZIP imports and background batch processing.
 7. Add Pi setup, GPIO controls and regular automatic TV voting.

@@ -17,6 +17,8 @@ function feedbackUrl(photo) {
 
 function renderFeedback() {
     const state = reactions.get(displayedPhoto);
+    upvote.hidden = !displayedPhoto;
+    report.hidden = !displayedPhoto;
     const label = state?.upvoted ? captureMessages.upvoted : captureMessages.upvote;
     upvote.textContent = state?.ready ? captureMessages.voteCount
         .replace("{action}", label).replace("{count}", state.upvotes) : label;
@@ -27,6 +29,7 @@ function renderFeedback() {
 
 async function changeFeedbackPhoto(photo) {
     displayedPhoto = photo;
+    if (reportDialog.open && reportPhoto !== photo) reportDialog.close();
     status.textContent = "";
     renderFeedback();
     if (!photo || reactions.has(photo)) return;
@@ -45,7 +48,7 @@ async function changeFeedbackPhoto(photo) {
 async function submitFeedback(photo, kind, reason = "") {
     const state = reactions.get(photo);
     const alreadySent = kind === "upvote" ? state?.upvoted : state?.reported;
-    if (!state?.ready || state.pending || alreadySent) return;
+    if (photo !== displayedPhoto || !state?.ready || state.pending || alreadySent) return;
     state.pending = true;
     status.textContent = "";
     renderFeedback();

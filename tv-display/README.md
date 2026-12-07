@@ -2,17 +2,17 @@
 
 ## Purpose
 
-The TV Display is a fullscreen browser player for Photobooth Gallery. Each paired browser plays one event assigned in [Gallery Admin → TV Displays](../gallery/README.md#manage-tv-displays). A later Raspberry Pi Zero client will open the same Gallery TV URL and add local Wi-Fi setup and physical controls.
+The TV Display is a fullscreen browser player for Photobooth Gallery. Each paired browser plays events assigned in [Gallery Admin → TV Displays](../gallery/README.md#manage-tv-displays). A later Raspberry Pi Zero client will open the same Gallery TV URL and add local Wi-Fi setup and physical controls.
 
 ## Use a browser display
 
 1. On the TV or its connected computer, open `/tv` at the Gallery's HTTPS address. Switch the browser to fullscreen if desired.
 2. On another device or browser profile, sign in to Gallery as Owner or Admin and open **TV Displays**. Enter the code, give the TV a name and choose its event.
-3. Playback starts after the TV connects. Keep its browser cookies to reconnect after a restart. Change the event or interval in Gallery Admin without re-pairing.
+3. Playback starts after the TV connects. Keep its browser cookies to reconnect after a restart. Add more events, set their weights, choose one optional Live source, or change the slide interval in Gallery Admin without re-pairing.
 
 If the TV shows a new code, approve it again. The TV waits if it has no assigned event or the event has no eligible photos. [Gallery pairing and media access](../gallery/README.md#tv-setup-and-pairing)
 
-## Planned behavior
+## Browser playback and planned Pi controls
 
 - If no saved Wi-Fi connection reaches the internet, automatically start a temporary, password-protected Wi-Fi hotspot and local setup page.
 - Show the hotspot name, password, and setup address on the TV screen, with a QR code where practical, so the installer can connect a phone without attaching a keyboard or using GPIO buttons for setup.
