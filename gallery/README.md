@@ -8,7 +8,6 @@ Photobooth Gallery is a separately hosted web app for browsing photos uploaded b
 
 - Set up a named Owner at installation. The Owner can invite Admins, Event coordinators and Users. [Account setup and permissions](#gallery-accounts-and-roles)
 - Allow one TV upvote per regular automatic appearance. Live views in Gallery and on TVs are read-only, with no upvotes or reports.
-- Close a session to new uploads and recover the queued captures through Gallery or booth administration.
 - Import a ZIP of historical captures as a closed, Gallery-only session with its original event date.
 
 ## Architecture and planned extensions
@@ -46,7 +45,7 @@ The Owner cannot be disabled, demoted, deleted or created through **Users**.
 
 ### Permission matrix
 
-Only the Owner can assign roles and grant event access to named accounts. Historical imports and session closing and recovery in the matrix describe planned features.
+Only the Owner can assign roles and grant event access to named accounts. Historical imports in the matrix describe planned features.
 
 | Gallery action | Owner | Admin | Event coordinator | User |
 |---|:---:|:---:|:---:|:---:|
@@ -90,7 +89,7 @@ sudo useradd --system --user-group --home-dir /var/lib/photobooth-gallery \
   --shell /usr/sbin/nologin photobooth_gallery
 sudo install -d -m 0755 /opt/photobooth-gallery
 sudo install -d -o photobooth_gallery -g photobooth_gallery -m 0700 /var/lib/photobooth-gallery/media
-sudo install -m 0644 gallery/account_admin.py gallery/app.py gallery/backup.py gallery/booth_admin.py gallery/capture_media.py gallery/localization.py gallery/owner_auth.py gallery/tv_display.py gallery/tv_rotation.py gallery/schema.sql gallery/requirements.txt /opt/photobooth-gallery/
+sudo install -m 0644 gallery/account_admin.py gallery/app.py gallery/backup.py gallery/booth_admin.py gallery/capture_media.py gallery/localization.py gallery/owner_auth.py gallery/recovery.py gallery/tv_display.py gallery/tv_rotation.py gallery/schema.sql gallery/requirements.txt /opt/photobooth-gallery/
 sudo cp -R gallery/templates gallery/static gallery/locales /opt/photobooth-gallery/
 sudo install -m 0755 gallery/deploy/galleryctl /usr/local/bin/galleryctl
 
@@ -304,7 +303,7 @@ Gallery stores each booth capture's original event and local session from its fi
 
 The historical import milestone adds Gallery-owned captures with source-specific constraints, includes them in exports and moderation, and blocks booth bindings, uploads and asset requests to imported events.
 
-## TV displays and planned session recovery
+## TV displays and session recovery
 
 ### Planned TV vote eligibility
 
@@ -360,9 +359,9 @@ Interrupt the regular slide for the session's configured Live duration. Show eli
 
 ### Close a session and recover queued captures
 
-1. In **Manage events**, select **Close session**. Warn about connected booths and known pending uploads. Accept an optional reason. Reject new captures, including queued ones taken before closure. Preserve guest visibility, regular TV playback and completion of accepted uploads, including missing variants.
+1. In **Manage events**, open **Upload recovery** for the event and select **Close session**. Warn about connected booths and known pending uploads. Accept an optional reason. Reject new captures, including queued ones taken before closure. Preserve guest visibility, regular TV playback and completion of accepted uploads, including missing variants.
 2. Group warnings by booth and local session. Show the distinct blocked count and mark partial counts until the booth reports its pending capture IDs. The booth holds blocked jobs locally, continues capturing and processes other open sessions normally.
-3. Choose **Reassign queued captures**. Review a snapshot of the pending IDs and name a new private Gallery event. Confirm exactly those IDs. Later captures and previously unknown IDs stay outside this operation. If the snapshot is incomplete, show **Waiting for booth** before confirmation. Reopening the original resumes unrouted uploads.
+3. Choose **Reassign queued captures**. Review one booth queue at a time, select the captures, and name a new private Gallery event. Confirm exactly those IDs. Later captures and previously unknown IDs stay outside this operation. If a booth has never reported its queue, Gallery shows **Waiting for booth**. The report time shows when Gallery last received the snapshot. Reopening the original resumes unrouted uploads.
 4. Track the destination and completed, waiting and failed counts until every capture is accounted for. Offer a separate, explicit switch for future captures through the booth session picker. Existing local files and the photo wall stay in their source session. The new event can be assigned to TVs independently.
 
 Gallery Admin and both booth admin surfaces share the same durable operation. [Local admin](../photobooth/README.md#recover-uploads-to-a-closed-gallery-session) can save a snapshot offline. Remote admin waits for check-in. Atomically validate the snapshot, create the event and claim the IDs. The first accepted route wins. For overlapping or stale requests, show existing destinations and require confirmation of any remaining IDs before creating another event. Retry the same operation ID safely. Record the actor or originating admin surface, time and reason for closure, reopening and routing.
@@ -375,7 +374,7 @@ Preserve timestamps and upload keys. A retry returns the same photo ID. Retire a
 
 The upload API authenticates each booth, enforces request and image size limits, and decodes each new JPEG before accepting it. The Gallery checks event access before serving preview images, and keeps originals in private storage.
 
-The booth event catalog includes the ISO calendar `event_date` and an `uploads_closed` flag. Closed events are listed only for booths already bound to them. On the upload and session endpoints, Gallery returns HTTP 409 with `error: session_closed` and the event ID when a lock blocks a new capture or join. Retries and variants of accepted captures, and purge requests from existing booth sessions, still work. Admin close and reopen controls and booth-side queue holds are part of the planned recovery workflow.
+The booth event catalog includes the ISO calendar `event_date` and an `uploads_closed` flag. Closed events are listed only for booths already bound to them. On the upload and session endpoints, Gallery returns HTTP 409 with `error: session_closed` and the event ID when a lock blocks a new capture or join. Retries and variants of accepted captures, and purge requests from existing booth sessions, still work. The booth reports a queue snapshot to the recovery API and keeps its most recent hold state locally so it can continue to respect the closure offline.
 
 ## Implementation milestones
 
@@ -385,7 +384,7 @@ The current release covers booth registration and administration, shared events,
 2. Implemented event dates, upload-lock enforcement, and capture origins.
 3. Implemented browser pairing, revocation, TV administration, and basic playback.
 4. Implemented multiple assignments, copy and preview, weighted cycles using Gallery upvotes, and read-only Live in the TV and Gallery players.
-5. Add closing, upload holds and recovery across all admin surfaces.
+5. Implemented closing and reopening, persistent booth holds, and recovery across Gallery and both booth admin surfaces.
 6. Add historical ZIP imports and background batch processing.
 7. Add Pi setup, GPIO controls and regular automatic TV voting.
 8. Add retention controls.

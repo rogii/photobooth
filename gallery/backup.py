@@ -33,6 +33,7 @@ def transfer_backup(database_url, media_root, destination):
              "--exclude-table-data=public.gallery_account_links",
              "--exclude-table-data=public.tv_pairings",
              "--exclude-table-data=public.tv_display_status",
+             "--exclude-table-data=public.recovery_manifests",
              "--exclude-table-data=public.booth_admin_commands",
              "--exclude-table-data=public.booth_admin_status", "--file", str(dump), database_url],
             check=True,

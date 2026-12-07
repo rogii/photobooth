@@ -33,6 +33,7 @@ from PIL import Image, ImageDraw, ImageOps
 
 from bluetooth_remote import BluetoothRemote
 from gallery_admin import GalleryAdmin
+from gallery_recovery import GalleryRecovery
 from gallery_media import (
     capture_assets, capture_receipt, capture_sha256, capture_variant_paths, queue_deleted_capture,
     sync_gallery_deletions, sync_gallery_purges, sync_local_purges, upload_capture, write_job,
@@ -47,6 +48,7 @@ SESSIONS = DATA / "sessions"
 UPLOAD_QUEUE = DATA / "upload-queue"
 GALLERY_BRANDING = DATA / ".gallery-branding"
 CAPTURE_PURGES = DATA / ".capture-purges"
+GALLERY_RECOVERY = DATA / ".gallery-recovery.json"
 GALLERY_CATALOG_WAIT_SECONDS = 5
 LAST_SESSION = DATA / "last-session.json"
 DISPLAY_FILE = DATA / "latest-display.jpg"
@@ -163,6 +165,7 @@ class PhotoboothService:
         self.gallery_wakeup = threading.Event()
         self.gallery_status_wakeup = threading.Event()
         self.upload_wakeup = threading.Event()
+        self.recovery = GalleryRecovery(GALLERY_RECOVERY, UPLOAD_QUEUE, self.write_gallery_file)
         self.gallery_catalog = (None, [])
         self.gallery_catalog_deadline = time.monotonic() + GALLERY_CATALOG_WAIT_SECONDS
         self.wifi = Wifi(self.stop_event, enabled=manage_wifi and not demo, on_change=self.gallery_status_wakeup.set)
@@ -886,11 +889,14 @@ class PhotoboothService:
                 except ValueError:
                     active_footer_logo = None
             gallery_target = self.gallery_target()
+            gallery_closed, gallery_held = self.recovery.warning(gallery_target, (session or {}).get("id"))
             return {
                 "session": session,
                 "last_session": dict(self.last_session) if self.last_session else None,
                 "sessions": [item for item in sessions if not item["hidden"]],
                 "gallery_events": self.gallery_join_choices(sessions),
+                "gallery_session_closed": gallery_closed,
+                "gallery_held_uploads": gallery_held,
                 "gallery_events_loading": (
                     all(gallery_target) and self.gallery_catalog[0] != gallery_target
                     and time.monotonic() < self.gallery_catalog_deadline
@@ -1159,7 +1165,8 @@ class PhotoboothService:
             return []
         local_ids = {item["id"] for item in sessions}
         linked_ids = {item["gallery_event_id"] for item in sessions}
-        return [event for event in events if event["session_id"] not in local_ids and event["id"] not in linked_ids]
+        return [event for event in events if not event.get("uploads_closed")
+                and event["session_id"] not in local_ids and event["id"] not in linked_ids]
 
     def join_gallery_event(self, event_id):
         with self.state_lock:
@@ -1167,7 +1174,7 @@ class PhotoboothService:
                 raise RuntimeError("Wait for the current capture to finish")
             target, events = self.gallery_catalog
             event = next((item for item in events if item["id"] == event_id), None)
-            if not event or target != self.gallery_target():
+            if not event or event.get("uploads_closed") or target != self.gallery_target():
                 raise ValueError("Gallery event is unavailable")
         try:
             self.sync_gallery_assets(*target, event)
@@ -1994,6 +2001,13 @@ class PhotoboothService:
                         if target == self.gallery_target() and self.gallery_catalog[0] != target:
                             self.gallery_catalog = (target, [])
                 try:
+                    api = self.gallery_api(endpoint)
+                    if api and token and target == self.gallery_target():
+                        self.recovery.sync(target, api, self.gallery_request)
+                        self.upload_wakeup.set()
+                except (OSError, ValueError, KeyError) as error:
+                    print(f"Gallery recovery sync pending: {error}")
+                try:
                     self.sync_logo_library(endpoint, token)
                 except urllib.error.HTTPError as error:
                     if error.code not in {401, 403, 404}:
@@ -2066,11 +2080,13 @@ def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
         local_admin.add("local_admin_purge_photos")
         local_admin.update({"local_admin_wifi_page", "local_admin_wifi_status", "local_admin_wifi_scan", "local_admin_wifi_connect"})
         regular_admin.add("admin_layout")
+        regular_admin.add("admin_recovery_page")
+        local_admin.add("local_admin_recovery_page")
         local_admin.update({"local_admin_bluetooth_remote", "local_admin_layout", "local_admin_capture_ratio", "local_admin_language"})
         if request.endpoint in regular_admin and int(request.environ.get("SERVER_PORT", 0)) != admin_port:
             return jsonify({"error": f"Open the admin interface on port {admin_port}"}), 404
         if request.endpoint in local_admin and not session.get("admin_unlocked"):
-            if request.endpoint in {"local_admin_page", "local_admin_wifi_page", "local_admin_layout"}:
+            if request.endpoint in {"local_admin_page", "local_admin_wifi_page", "local_admin_layout", "local_admin_recovery_page"}:
                 kiosk_url = request.url_root.replace(f":{admin_port}/", ":8080/")
                 return redirect(kiosk_url)
             return jsonify({"error": "Admin PIN required"}), 401
@@ -2103,6 +2119,31 @@ def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
             "admin-photos.html", local=True, capture_aspect_ratios=CAPTURE_ASPECT_RATIOS,
             capture_aspect_ratio=service.config["capture_aspect_ratio"],
         )
+
+    @web.route("/admin/recovery", methods=["GET", "POST"], endpoint="admin_recovery_page")
+    @web.route("/local-admin/recovery", methods=["GET", "POST"])
+    def local_admin_recovery_page():
+        local = request.endpoint == "local_admin_recovery_page"
+        target = service.gallery_target()
+        error = None
+        csrf = session.setdefault("recovery_csrf", uuid.uuid4().hex)
+        if request.method == "POST":
+            if not hmac.compare_digest(csrf.encode(), request.form.get("csrf", "").encode()):
+                return jsonify({"error": "Refresh the admin page and try again."}), 403
+            if not local and not valid_admin_pin(request.form.get("pin")):
+                error = "Invalid admin PIN"
+            else:
+                try:
+                    keys = {str(uuid.UUID(key)) for key in request.form.getlist("key")}
+                    service.recovery.queue_operation(target, request.form.get("session_id", ""), keys,
+                                                     request.form.get("name", ""), "local" if local else "remote")
+                    service.gallery_wakeup.set()
+                    return redirect(request.path, code=303)
+                except (ValueError, OSError) as exc:
+                    error = str(exc)
+        blocked, operations, destinations = service.recovery.page(target)
+        return render_template("admin-recovery.html", local=local, blocked=blocked, operations=operations,
+                               destinations=destinations, csrf=csrf, error=error), 400 if error else 200
 
     @web.post("/api/local-admin/capture-aspect-ratio")
     def local_admin_capture_ratio():
@@ -2539,6 +2580,8 @@ def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
         state = service.state()
         public = {key: state[key] for key in ("session", "busy", "status", "countdown", "prepare_elapsed", "prepare_estimate", "photo_number", "photo_total", "recent_photo", "recent_photo_version", "result_duration_seconds", "result_remaining_seconds", "phase", "photo_wall_version", "photo_wall_columns", "capture_layout", "event_font", "active_footer_logo", "capture_count", "queued_uploads", "gallery_upload_configured", "sessions", "locked_session", "host_info", "camera_available", "camera_error", "selfie_button_status")}
         public["gallery_events"] = state["gallery_events"]
+        public["gallery_session_closed"] = state["gallery_session_closed"]
+        public["gallery_held_uploads"] = state["gallery_held_uploads"]
         public["gallery_events_loading"] = state["gallery_events_loading"]
         public["kiosk_wifi_available"] = kiosk_wifi_available()
         public["gallery_logo"] = state["gallery_logo"]

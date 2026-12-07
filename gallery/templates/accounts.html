@@ -18,7 +18,7 @@
   <ul>
     {% for entry in audit %}
       <li><time datetime="{{ entry.created_at.isoformat() }}">{{ entry.created_at.strftime('%Y-%m-%d %H:%M %Z') }}</time>
-        · {{ entry.actor }} · {{ gallery_t(entry.action) }}{% if entry.target %} · {{ entry.target }}{% endif %}</li>
+        · {{ entry.actor }} · {{ gallery_t(entry.action) }}{% if entry.target %} · {{ entry.target }}{% endif %}{% if entry.detail %} · {{ entry.detail }}{% endif %}</li>
     {% endfor %}
   </ul>
 {% endblock %}

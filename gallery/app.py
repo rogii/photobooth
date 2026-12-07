@@ -36,6 +36,7 @@ from localization import LANGUAGES, gallery_language, translate
 from owner_auth import (
     account_for_session, record_account_action, register_owner_commands, session_digest, sign_in_account, username_key,
 )
+from recovery import capture_route, register_recovery
 from tv_display import register_tv_display
 from tv_rotation import live_uploads, publish_upload, upload_head
 
@@ -131,8 +132,8 @@ def can_manage_event(event_id):
     return is_admin() or (event_id is not None and account_role() == "coordinator" and event_id in assigned_event_ids())
 
 
-def audit_action(connection, resource_id, action):
-    record_account_action(connection, current_account()["id"], resource_id, action)
+def audit_action(connection, resource_id, action, *, detail=None):
+    record_account_action(connection, current_account()["id"], resource_id, action, detail=detail)
 
 
 def can_view(event):
@@ -617,18 +618,21 @@ def create_app():
         deleted = request.form.get("booth_deleted") == "1"
         captured_at = parse_capture_time(request.form.get("captured_at"))
         with connection.transaction():
-            event_id = bind_event(connection, booth_id, source_id, name, requested_event)
-            closed = event_upload_closed(connection, event_id)
+            origin_event_id = bind_event(connection, booth_id, source_id, name, requested_event)
+            closed = event_upload_closed(connection, origin_event_id)
+            route = capture_route(connection, booth_id, source_id, upload_key)
+            event_id = route["destination_event_id"] if route else origin_event_id
             legacy_lookup = request.form.get("legacy_lookup") == "1"
             legacy_id = None
-            if closed or legacy_lookup:
-                known_key = connection.execute(
-                    "SELECT 1 FROM photos WHERE booth_id = %s AND origin_booth_session_id = %s AND upload_key = %s",
-                    (booth_id, source_id, upload_key),
-                ).fetchone()
-                if legacy_lookup and not known_key:
-                    legacy_id = find_legacy_upload(connection, booth_id, source_id, filename, image.stream)
-                if closed and not (known_key or legacy_id):
+            known_key = connection.execute(
+                "SELECT 1 FROM photos WHERE booth_id = %s AND origin_booth_session_id = %s AND upload_key = %s",
+                (booth_id, source_id, upload_key),
+            ).fetchone()
+            if legacy_lookup and not known_key and not route:
+                legacy_id = find_legacy_upload(connection, booth_id, source_id, filename, image.stream)
+            if not (known_key or legacy_id):
+                destination_closed = event_upload_closed(connection, event_id) if route else closed
+                if destination_closed:
                     raise SessionClosed(event_id)
             if legacy_id:
                 photo_id = legacy_id
@@ -644,7 +648,7 @@ def create_app():
                     abort(410)
                 created = False
             else:
-                photo_id = uuid.uuid5(event_id, f"{booth_id}:{upload_key}")
+                photo_id = uuid.uuid5(origin_event_id, f"{booth_id}:{upload_key}")
                 inserted = connection.execute(
                     """
                     INSERT INTO photos (id, event_id, origin_event_id, booth_id, origin_booth_session_id,
@@ -652,7 +656,7 @@ def create_app():
                     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
                     ON CONFLICT (booth_id, origin_booth_session_id, upload_key) DO NOTHING RETURNING id
                     """,
-                    (photo_id, event_id, event_id, booth_id, source_id, upload_key, filename, deleted, captured_at),
+                    (photo_id, event_id, origin_event_id, booth_id, source_id, upload_key, filename, deleted, captured_at),
                 ).fetchone()
                 created = inserted is not None
                 if created:
@@ -675,7 +679,7 @@ def create_app():
                     if not updated:
                         abort(410)
                     photo_id = updated["id"]
-        return jsonify(photo_id=photo_id, capture_assets=True), 201 if created else 200
+        return jsonify(photo_id=photo_id, capture_assets=True, recovery=route is not None), 201 if created else 200
 
     @app.put("/api/booth/sessions/<source_id>/purges/<uuid:upload_key>")
     def booth_purge_capture(source_id, upload_key):
@@ -695,11 +699,14 @@ def create_app():
         connection = database()
         with connection.transaction():
             booth_id = authenticated_booth(connection)
-            event_id = bind_event(connection, booth_id, source_id, name, requested_event)
-            new_id = uuid.uuid5(event_id, f"{booth_id}:{upload_key}")
+            origin_event_id = bind_event(connection, booth_id, source_id, name, requested_event)
+            event_upload_closed(connection, origin_event_id)
+            route = capture_route(connection, booth_id, source_id, upload_key)
+            event_id = route["destination_event_id"] if route else origin_event_id
+            new_id = uuid.uuid5(origin_event_id, f"{booth_id}:{upload_key}")
             matching_id = (
                 find_capture_by_digest(connection, booth_id, source_id, filename, digests)
-                if payload.get("legacy_lookup") is True else None
+                if payload.get("legacy_lookup") is True and not route else None
             )
             photo = connection.execute(
                 """
@@ -710,7 +717,7 @@ def create_app():
                 ON CONFLICT (booth_id, origin_booth_session_id, upload_key)
                     DO UPDATE SET upload_key = EXCLUDED.upload_key
                 RETURNING id
-                """, (new_id, event_id, event_id, booth_id, source_id, upload_key, filename, digests[0]),
+                """, (new_id, event_id, origin_event_id, booth_id, source_id, upload_key, filename, digests[0]),
             ).fetchone()
             ids = {photo["id"]}
             if matching_id:
@@ -1351,4 +1358,6 @@ def create_app():
     register_owner_commands(app, database)
     register_account_admin(app, database, current_account, is_owner, check_csrf, login_allowed)
     register_tv_display(app, database, is_admin, check_csrf, login_allowed, audit_action)
+    register_recovery(app, database, authenticated_booth, booth_session_id, can_manage_event, is_admin,
+                      check_csrf, current_account, audit_action)
     return app

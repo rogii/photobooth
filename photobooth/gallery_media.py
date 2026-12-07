@@ -8,6 +8,8 @@ import urllib.parse
 import urllib.request
 import uuid
 
+from gallery_recovery import http_json
+
 
 def capture_receipt(sessions, session_id, filename):
     return sessions / session_id / "gallery-uploads" / f"{filename}.json"
@@ -83,7 +85,16 @@ def capture_assets(original, primary):
 
 def upload_capture(service, endpoint, token, job, sessions):
     metadata = json.loads(job.read_text())
-    original, primary = locate_capture(metadata)
+    target = (endpoint, token)
+    api = service.gallery_api(endpoint)
+    if api and service.recovery.held(target, metadata):
+        return
+    try:
+        original, primary = locate_capture(metadata)
+    except FileNotFoundError:
+        if api and service.recovery.routed(target, metadata):
+            service.recovery.report_transfer_failure(target, api, service.gallery_request, metadata)
+        raise
     boundary = uuid.uuid4().hex
     fields = {key: metadata[key] for key in ("session_id", "session_name", "idempotency_key", "event_id", "captured_at")
               if metadata.get(key)}
@@ -105,14 +116,13 @@ def upload_capture(service, endpoint, token, job, sessions):
         headers["Authorization"] = f"Bearer {token}"
     request = urllib.request.Request(endpoint, data=b"".join(parts), headers=headers, method="POST")
     assets = list(capture_assets(original, primary))
+    result = {}
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
-            result = {}
-            if assets and service.gallery_api(endpoint) and response.headers.get_content_type() == "application/json":
+            if api and response.headers.get_content_type() == "application/json":
                 result = json.load(response)
         if assets and isinstance(result, dict) and result.get("capture_assets"):
             photo_id = str(uuid.UUID(result["photo_id"]))
-            api = service.gallery_api(endpoint)
             for role, path in assets:
                 request = urllib.request.Request(
                     f"{api}/captures/{photo_id}/assets/{role}", data=path.read_bytes(), method="PUT",
@@ -120,11 +130,25 @@ def upload_capture(service, endpoint, token, job, sessions):
                 )
                 with urllib.request.urlopen(request, timeout=30):
                     pass
+        if api and isinstance(result, dict) and result.get("recovery"):
+            service.recovery.mark_transfer(target, api, service.gallery_request, metadata, "complete")
     except urllib.error.HTTPError as error:
-        if error.code != 410 or not service.gallery_api(endpoint):
+        if api and error.code == 409:
+            response = http_json(error)
+            if response.get("error") == "session_closed":
+                service.recovery.mark_closed(target, metadata, response.get("event_id"))
+                service.gallery_wakeup.set()
+                return
+        if error.code != 410 or not api:
+            if api and isinstance(result, dict) and result.get("recovery"):
+                service.recovery.report_transfer_failure(target, api, service.gallery_request, metadata)
             raise
         job.unlink(missing_ok=True)
         return
+    except OSError:
+        if api and isinstance(result, dict) and result.get("recovery"):
+            service.recovery.report_transfer_failure(target, api, service.gallery_request, metadata)
+        raise
     receipt = capture_receipt(sessions, metadata["session_id"], original.name)
     with service.state_lock:
         if not receipt.exists() and primary.is_file():

@@ -92,7 +92,7 @@ def register_account_admin(app, database, current_account, is_owner, check_csrf,
         ).fetchall()
         audit = connection.execute(
             """
-            SELECT audit.action, audit.created_at, actor.username AS actor,
+            SELECT audit.action, audit.detail, audit.created_at, actor.username AS actor,
                 COALESCE(target.username, booth.name, event.name, tv.name, audit.resource_id::text) AS target
             FROM gallery_account_audit AS audit
             JOIN gallery_accounts AS actor ON actor.id = audit.actor_id

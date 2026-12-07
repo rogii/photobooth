@@ -74,6 +74,7 @@ CREATE TABLE IF NOT EXISTS gallery_account_audit (
     action text NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE gallery_account_audit ADD COLUMN IF NOT EXISTS detail text;
 
 CREATE TABLE IF NOT EXISTS backup_settings (
     singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
@@ -168,6 +169,38 @@ UPDATE events SET event_date = (created_at AT TIME ZONE 'UTC')::date WHERE event
 ALTER TABLE events ALTER COLUMN event_date SET DEFAULT ((CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date);
 ALTER TABLE events ALTER COLUMN event_date SET NOT NULL;
 ALTER TABLE events ADD COLUMN IF NOT EXISTS uploads_closed_at timestamptz;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS upload_closure_reason text;
+
+CREATE TABLE IF NOT EXISTS recovery_manifests (
+    booth_id uuid PRIMARY KEY REFERENCES booths (id) ON DELETE CASCADE,
+    captures jsonb NOT NULL,
+    reported_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS recovery_operations (
+    id uuid PRIMARY KEY,
+    booth_id uuid NOT NULL,
+    booth_session_id text NOT NULL,
+    source_event_id uuid NOT NULL REFERENCES events (id),
+    destination_event_id uuid NOT NULL REFERENCES events (id),
+    actor_id uuid REFERENCES gallery_accounts (id),
+    surface text NOT NULL CHECK (surface IN ('gallery', 'local', 'remote')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    FOREIGN KEY (booth_id, booth_session_id) REFERENCES event_booths (booth_id, booth_session_id)
+);
+
+CREATE INDEX IF NOT EXISTS recovery_operations_event ON recovery_operations (source_event_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS recovery_routes (
+    booth_id uuid NOT NULL,
+    booth_session_id text NOT NULL,
+    upload_key uuid NOT NULL,
+    operation_id uuid NOT NULL REFERENCES recovery_operations (id),
+    completed_at timestamptz,
+    failed_at timestamptz,
+    PRIMARY KEY (booth_id, booth_session_id, upload_key),
+    FOREIGN KEY (booth_id, booth_session_id) REFERENCES event_booths (booth_id, booth_session_id)
+);
 
 CREATE TABLE IF NOT EXISTS tv_displays (
     id uuid PRIMARY KEY,

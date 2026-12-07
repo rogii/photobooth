@@ -33,6 +33,6 @@ Gallery setup prompts for an **Owner** username and password. The Owner manages 
 
 Open `/tv` on a browser display and approve its pairing code in Gallery Admin. Each TV can play multiple assigned events, with weighted rotation and an optional Live source. [Browser TV setup](tv-display/README.md#use-a-browser-display)
 
-The planned session-closing workflow lets operators keep capturing locally and route uploads blocked by a closed session to a new Gallery session. [Session closing and recovery design](gallery/README.md#close-a-session-and-recover-queued-captures)
+Operators can close a Gallery session, keep capturing locally on the booth, and route selected queued uploads to a new Gallery session. [Session closing and recovery](gallery/README.md#close-a-session-and-recover-queued-captures)
 
 Gallery admins will also be able to import photos from older events as closed, Gallery-only sessions. [Historical session import design](gallery/README.md#import-a-historical-session)

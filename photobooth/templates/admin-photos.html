@@ -29,6 +29,7 @@
         {% if local %}
         <a id="kiosk-link" class="button secondary" href="/">{{ t("Back to kiosk") }}</a>
         <a class="button secondary" href="/local-admin/layout">{{ t("Capture layout") }}</a>
+        <a class="button secondary" href="{{ url_for('local_admin_recovery_page') }}">{{ t("Upload recovery") }}</a>
         <button id="open-settings" class="secondary" type="button" aria-haspopup="dialog" aria-controls="settings-panel">{{ t("Persistent settings") }}</button>
         <a class="button secondary" href="{{ url_for('local_admin_wifi_page') }}">{{ t("Wi-Fi setup") }}</a>
         <button class="button secondary" type="button" aria-haspopup="dialog" aria-controls="selfie-panel" data-open-bluetooth-remote>{{ t("Bluetooth remote") }}</button>

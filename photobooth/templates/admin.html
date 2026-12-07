@@ -28,7 +28,9 @@
         <div><dt>{{ t("Active session") }}</dt><dd id="admin-session">—</dd></div>
         <div><dt>{{ t("Capture") }}</dt><dd id="admin-capture-status">—</dd></div>
         <div><dt>{{ t("Flash") }}</dt><dd id="admin-flash">—</dd></div>
-        <div><dt>{{ t("Gallery queue") }}</dt><dd id="admin-uploads">—</dd></div>
+        <div><dt>{{ t("Gallery queue") }}</dt><dd id="admin-uploads">—</dd>
+          <dd><a href="{{ url_for('admin_recovery_page') }}">{{ t("Upload recovery") }}</a></dd>
+        </div>
         <div>
           <dt>{{ t("Internet") }}</dt>
           <dd>

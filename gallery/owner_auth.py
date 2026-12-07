@@ -65,10 +65,10 @@ def revoke_account_access(connection, account_id):
     connection.execute("DELETE FROM gallery_account_links WHERE account_id = %s", (account_id,))
 
 
-def record_account_action(connection, actor_id, resource_id, action):
+def record_account_action(connection, actor_id, resource_id, action, *, detail=None):
     connection.execute(
-        "INSERT INTO gallery_account_audit (actor_id, resource_id, action) VALUES (%s, %s, %s)",
-        (actor_id, resource_id, action),
+        "INSERT INTO gallery_account_audit (actor_id, resource_id, action, detail) VALUES (%s, %s, %s, %s)",
+        (actor_id, resource_id, action, detail),
     )
 
 

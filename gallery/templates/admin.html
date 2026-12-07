@@ -77,6 +77,7 @@
       <h2><a href="{{ url_for('browse', event_id=event.id) }}">{{ session_title(event, event_logos) }}</a></h2>
       <p><time datetime="{{ event.event_date }}">{{ event.event_date }}</time> · {{ event.booth_names | join(', ') if event.booth_names else gallery_t("Ready for booths to join") }} · {{ gallery_t("{count} photo" if event.photo_count == 1 else "{count} photos", count=event.photo_count) }} · {{ gallery_t("Public" if event.is_public else "Link · guest password required" if event.enabled else "Anyone with the link" if event.is_link_shared else "Private") }}</p>
       <p><a href="{{ url_for('prepare_event', event_id=event.id) }}">{{ gallery_t("Edit event and branding") }}</a>
+        · <a href="{{ url_for('recover_event', event_id=event.id) }}">{{ gallery_t("Upload recovery") }}</a>
         {% if is_admin() %} · <a href="{{ url_for('download_event_zip', event_id=event.id) }}">{{ gallery_t("Download event ZIP") }}</a>{% endif %}</p>
       {% if event.is_public or event.is_link_shared or event.enabled %}
         {{ session_qr(event) }}

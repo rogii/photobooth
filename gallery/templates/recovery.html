@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}{{ gallery_t("Upload recovery") }} | Photobooth Gallery{% endblock %}
+{% block content %}
+  <h1>{{ event.name }} · {{ gallery_t("Upload recovery") }}</h1>
+  <p>{{ gallery_t("Closed to uploads" if event.uploads_closed_at else "Open to uploads") }}
+    {% if event.upload_closure_reason %} · {{ event.upload_closure_reason }}{% endif %}</p>
+  <form method="post" class="event-editor">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    {% if event.uploads_closed_at %}
+      <div><button name="action" value="reopen">{{ gallery_t("Reopen session") }}</button></div>
+    {% else %}
+      <p>{{ gallery_t("Connected booths can keep taking photos. New uploads will wait until the session reopens or the queued captures are reassigned.") }}</p>
+      <label for="reason">{{ gallery_t("Reason for closing (optional)") }}</label>
+      <input id="reason" name="reason" maxlength="500">
+      <label><input type="checkbox" name="confirm" value="1" required> {{ gallery_t("Confirm closure") }}</label>
+      <div><button name="action" value="close">{{ gallery_t("Close session") }}</button></div>
+    {% endif %}
+  </form>
+  {% if error %}<p role="alert">{{ gallery_t(error) }}{% if destinations %} · {{ destinations | join(", ") }}{% endif %}</p>{% endif %}
+  <h2>{{ gallery_t("Booth queues") }}</h2>
+  {% for queue in queues %}
+    <section class="event">
+      <h3>{{ queue.name }} · {{ queue.booth_session_id }}</h3>
+      <p>{{ gallery_t("Online" if queue.online else "Offline") }} ·
+        {% if queue.reported_at %}
+          {{ gallery_t("{count} pending", count=queue.pending_count) }} · {{ gallery_t("Last queue report") }}
+          <time datetime="{{ queue.reported_at.isoformat() }}">{{ queue.reported_at.strftime('%Y-%m-%d %H:%M %Z') }}</time>
+        {% else %}
+          {{ gallery_t("Waiting for booth") }}
+        {% endif %}
+      </p>
+      {% if is_admin() and event.uploads_closed_at and queue.entries %}
+        <form method="post" class="event-editor">
+          <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+          <input type="hidden" name="booth_id" value="{{ queue.id }}">
+          <input type="hidden" name="session_id" value="{{ queue.booth_session_id }}">
+          <input type="hidden" name="operation_id" value="{{ queue.operation_id }}">
+          <fieldset>
+            <legend>{{ gallery_t("Captures to reassign") }}</legend>
+            {% for key, name in queue.entries.items() %}
+              <label><input type="checkbox" name="key" value="{{ key }}" checked> {{ name }}</label>
+            {% endfor %}
+          </fieldset>
+          <label>{{ gallery_t("New Gallery session name") }} <input name="name" maxlength="200" required></label>
+          <div><button name="action" value="reassign">{{ gallery_t("Reassign queued captures") }}</button></div>
+        </form>
+      {% endif %}
+    </section>
+  {% else %}
+    <p>{{ gallery_t("No booths have joined this event.") }}</p>
+  {% endfor %}
+  {% if operations %}
+    <h2>{{ gallery_t("Reassignments") }}</h2>
+    <ul>
+      {% for operation in operations %}
+        <li>{{ operation.booth_name }} · <a href="{{ url_for('browse', event_id=operation.destination_id) }}">{{ operation.destination }}</a>
+          · {{ gallery_t("{completed} of {total} completed", completed=operation.completed, total=operation.total) }}
+          · {{ gallery_t("{count} waiting", count=operation.total - operation.completed - operation.failed) }}
+          · {{ gallery_t("{count} failed", count=operation.failed) }}
+          · {{ operation.actor if operation.actor else gallery_t("Booth local admin" if operation.surface == 'local' else "Booth remote admin") }}
+          · <time datetime="{{ operation.created_at.isoformat() }}">{{ operation.created_at.strftime('%Y-%m-%d %H:%M %Z') }}</time></li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+  <p><a href="{{ url_for('admin') }}">{{ gallery_t("Manage events") }}</a></p>
+{% endblock %}
