@@ -29,7 +29,7 @@ Deploy the Gallery independently of the booth and the planned [TV Display](../tv
 
 ### Create the Owner during installation
 
-During installation, run `sudo -u photobooth_gallery galleryctl setup-owner` on the Gallery host after initializing the schema. Choose a username and enter a password of 12 to 256 characters twice at the hidden prompt. Usernames are case-insensitive and use 3 to 64 ASCII letters, digits, dots, underscores or hyphens, starting with a letter or digit.
+During installation, run `sudo -u photobooth_gallery galleryctl setup-owner` on the Gallery host after initializing the schema. Choose a username and enter a password of 8 to 256 characters twice at the hidden prompt. Usernames are case-insensitive and use 3 to 64 ASCII letters, digits, dots, underscores or hyphens, starting with a letter or digit.
 
 Run `sudo -u photobooth_gallery galleryctl verify-owner` to check the credentials before starting the web service. PostgreSQL allows only one Owner. You can resume cancelled setup locally, and repeating setup preserves the existing account.
 

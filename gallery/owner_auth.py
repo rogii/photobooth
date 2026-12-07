@@ -69,9 +69,9 @@ def prompt_password_hash():
     require_terminal()
     while True:
         password = click.prompt("Owner password", hide_input=True, confirmation_prompt=True)
-        if 12 <= len(password) <= 256:
+        if 8 <= len(password) <= 256:
             return generate_password_hash(password)
-        click.echo("Use an Owner password between 12 and 256 characters.", err=True)
+        click.echo("Use an Owner password between 8 and 256 characters.", err=True)
 
 
 def register_owner_commands(app, database):
