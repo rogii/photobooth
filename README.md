@@ -29,7 +29,9 @@ Register each physical booth with its own Gallery credential. Start an event on 
 
 Gallery Admin shows each booth's last check-in and current system status. Settings changed locally while a booth is offline update the Gallery when it reconnects. A queued Gallery edit based on older settings is rejected if the booth has since changed them locally.
 
-Gallery setup prompts for an **Owner** username and password. The Owner manages accounts and grants access. **Admins** can enroll booths, **Event coordinators** manage assigned events, and **Users** can view events shared with them. [Gallery Owner setup and permissions](gallery/README.md#gallery-accounts-and-roles)
+Gallery setup prompts for an **Owner** username and password. The Owner manages accounts and grants access. **Admins** can enroll booths and TVs, **Event coordinators** manage assigned events, and **Users** can view events shared with them. [Gallery Owner setup and permissions](gallery/README.md#gallery-accounts-and-roles)
+
+Open `/tv` on a browser display and approve its pairing code in Gallery Admin. Each TV plays one assigned event. [Browser TV setup](tv-display/README.md#use-a-browser-display)
 
 The planned session-closing workflow lets operators keep capturing locally and route uploads blocked by a closed session to a new Gallery session. [Session closing and recovery design](gallery/README.md#close-a-session-and-recover-queued-captures)
 

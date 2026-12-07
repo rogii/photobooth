@@ -17,6 +17,7 @@
     {% endif %}
     {% if is_admin() %}
       <a href="{{ url_for('admin_booths') }}">{{ gallery_t("Booths") }}</a>
+      <a href="{{ url_for('admin_tvs') }}">{{ gallery_t("TV Displays") }}</a>
       <a href="{{ url_for('admin_settings') }}"{% if request.endpoint == 'admin_settings' %} aria-current="page"{% endif %}>{{ gallery_t("Settings") }}</a>
     {% endif %}
     {% if is_owner() %}

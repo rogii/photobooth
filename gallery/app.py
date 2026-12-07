@@ -36,6 +36,7 @@ from localization import LANGUAGES, gallery_language, translate
 from owner_auth import (
     account_for_session, record_account_action, register_owner_commands, session_digest, sign_in_account, username_key,
 )
+from tv_display import register_tv_display
 
 PAGE_SIZE = 48
 REPORT_PAGE_SIZE = 24
@@ -1332,4 +1333,5 @@ def create_app():
     register_booth_admin(app, database, authenticated_booth, is_admin, check_csrf)
     register_owner_commands(app, database)
     register_account_admin(app, database, current_account, is_owner, check_csrf, login_allowed)
+    register_tv_display(app, database, is_admin, check_csrf, login_allowed, audit_action)
     return app

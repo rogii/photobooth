@@ -93,12 +93,13 @@ def register_account_admin(app, database, current_account, is_owner, check_csrf,
         audit = connection.execute(
             """
             SELECT audit.action, audit.created_at, actor.username AS actor,
-                COALESCE(target.username, booth.name, event.name, audit.resource_id::text) AS target
+                COALESCE(target.username, booth.name, event.name, tv.name, audit.resource_id::text) AS target
             FROM gallery_account_audit AS audit
             JOIN gallery_accounts AS actor ON actor.id = audit.actor_id
             LEFT JOIN gallery_accounts AS target ON target.id = audit.resource_id
             LEFT JOIN booths AS booth ON booth.id = audit.resource_id
             LEFT JOIN events AS event ON event.id = audit.resource_id
+            LEFT JOIN tv_displays AS tv ON tv.id = audit.resource_id
             ORDER BY audit.id DESC LIMIT 50
             """,
         ).fetchall()

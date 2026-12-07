@@ -2,12 +2,12 @@
 
 ## Purpose
 
-Photobooth Gallery is a separately hosted web app for browsing photos uploaded by photobooth installations. Guests can browse existing photos while a booth is offline. The Gallery supports individually registered booths, shared events, event branding, private-by-default photo browsing and slideshows, remote booth administration, and configurable off-device backups. The Gallery also supports capture previews, upvotes, and report review. TV pairing is planned.
+Photobooth Gallery is a separately hosted web app for browsing photos uploaded by photobooth installations. Guests can browse existing photos while a booth is offline. The Gallery supports individually registered booths, shared events, event branding, private-by-default photo browsing and slideshows, remote booth administration, and configurable off-device backups. The Gallery also supports capture previews, upvotes, and report review. A paired browser TV can play one assigned event.
 
 ## Planned capabilities
 
 - Set up a named Owner at installation. The Owner can invite Admins, Event coordinators and Users. [Account setup and permissions](#gallery-accounts-and-roles)
-- Provide fullscreen playback across one or more sessions per paired TV display, with weighted rotation and an optional Live session.
+- Extend paired browser TV playback to multiple assigned sessions, with weighted rotation and an optional Live session.
 - Favor upvoted captures in regular playback. Each TV has its own configurable rotation cycle, defaulting to 12 hours.
 - Allow one TV upvote per regular automatic appearance. Live views in Gallery and on TVs are read-only, with no upvotes or reports.
 - Close a session to new uploads and recover the queued captures through Gallery or booth administration.
@@ -48,7 +48,7 @@ The Owner cannot be disabled, demoted, deleted or created through **Users**.
 
 ### Permission matrix
 
-Only the Owner can assign roles and grant event access to named accounts. TV pairing, historical imports, and session closing and recovery in the matrix describe planned features.
+Only the Owner can assign roles and grant event access to named accounts. Multi-event TV rotation, historical imports, and session closing and recovery in the matrix describe planned features.
 
 | Gallery action | Owner | Admin | Event coordinator | User |
 |---|:---:|:---:|:---:|:---:|
@@ -92,7 +92,7 @@ sudo useradd --system --user-group --home-dir /var/lib/photobooth-gallery \
   --shell /usr/sbin/nologin photobooth_gallery
 sudo install -d -m 0755 /opt/photobooth-gallery
 sudo install -d -o photobooth_gallery -g photobooth_gallery -m 0700 /var/lib/photobooth-gallery/media
-sudo install -m 0644 gallery/account_admin.py gallery/app.py gallery/backup.py gallery/booth_admin.py gallery/capture_media.py gallery/localization.py gallery/owner_auth.py gallery/schema.sql gallery/requirements.txt /opt/photobooth-gallery/
+sudo install -m 0644 gallery/account_admin.py gallery/app.py gallery/backup.py gallery/booth_admin.py gallery/capture_media.py gallery/localization.py gallery/owner_auth.py gallery/tv_display.py gallery/schema.sql gallery/requirements.txt /opt/photobooth-gallery/
 sudo cp -R gallery/templates gallery/static gallery/locales /opt/photobooth-gallery/
 sudo install -m 0755 gallery/deploy/galleryctl /usr/local/bin/galleryctl
 
@@ -306,9 +306,9 @@ Gallery stores each booth capture's original event and local session from its fi
 
 The historical import milestone adds Gallery-owned captures with source-specific constraints, includes them in exports and moderation, and blocks booth bindings, uploads and asset requests to imported events.
 
-## Planned TV displays and session recovery
+## TV displays and planned session recovery
 
-### TV vote eligibility
+### Planned TV vote eligibility
 
 Issue an appearance ID only when a regular automatic slide is actually shown. Accept at most one upvote for that display, capture and current appearance. Verify the credential, assignment and capture eligibility on submission. A later automatic appearance can earn another vote.
 
@@ -318,20 +318,21 @@ Manual previous/next controls must not create a new vote opportunity. When manua
 
 ### TV setup and pairing
 
-1. Open the stable TV URL in a regular browser. Gallery assigns a random display identity. The later Pi client can also supply its persistent hardware-derived identifier after [Wi-Fi setup](../tv-display/README.md#planned-setup-and-pairing-flow). Flag duplicate device registrations for review.
-2. Issue a short, single-use code and a separate high-entropy registration secret. Show only the code on the TV. Expire the code after five minutes, rate-limit attempts and invalidate superseded requests.
-3. An authenticated Owner or Admin approves the code. Only the requesting client proving possession of the private secret can redeem the approval once for a revocable device credential. Use HTTPS and a persistent Secure, HttpOnly, SameSite cookie for the browser. Keep secrets out of URLs. Require fresh pairing after revocation or loss of credentials.
+1. Open `https://gallery.example.com/tv` in the display's browser. Gallery issues an eight-character code valid for five minutes and sets a separate private registration cookie.
+2. Sign in as Owner or Admin on a separate device or browser profile. Open **TV Displays**, enter the on-screen code, name the display, choose an event, and select **Approve pairing**. The TV can also wait for an assignment.
+3. The registering browser redeems the approval once. Its device credential stays in a Secure, HttpOnly, SameSite cookie scoped to `/tv`. Keep cookies for the browser profile to reconnect using the same display. Revocation or loss of the cookie requires fresh pairing.
 
-Authorize each TV API and media request against the current assignments and moderation state, independently of guest and admin cookies. Serve only processed display images with private, no-store caching. On revocation or assignment removal, deny access immediately on the server and clear affected slides, pending loads and queued images on the next client refresh. If authorization cannot be refreshed for 30 seconds, blank the display and reconnect. Resume only after revalidation.
+Each TV API and media request checks the device's current assignment independently of Gallery accounts and guest passwords. The player gets processed display images with private, no-store caching. Gallery denies new media requests as soon as an assignment is removed or a display is revoked. The player clears its screen and pending loads on the next refresh. It also clears the screen after 30 seconds without authorization and resumes only after revalidating. A hardware-derived identity for a later Pi client remains part of its [planned setup](../tv-display/README.md#planned-setup-and-pairing-flow).
 
 ### Manage TV displays
 
-1. In **Gallery Admin → TV Displays**, pair the display using its on-screen code and give it a name.
-2. Select sessions by name and date. Show their current guest visibility in the picker. The same session can be assigned to several TVs with different weights. Each assignment covers eligible captures from all booths that contributed to that Gallery event. A paired TV can play its assigned sessions regardless of their guest visibility or password. Removing an assignment ends that TV's access to the session. Revoking the display ends all of its access.
-3. Set the slide interval (default five seconds), **Cycle duration** (`cycle_hours`, a positive number of hours, default **12**), recency mode and per-session weights (default 1×). Optionally select one assigned session for **Live**. Preview the rotation and estimated session shares without consuming history or issuing votes.
-4. Select **Copy session settings** and choose one or more targets. Review added and removed sessions and changed settings per target. Replace assignments, weights, recency mode and Live selection in one save. Each target keeps its name, pairing, slide interval, cycle duration and playback history.
+Under **Gallery Admin → TV Displays**, select an event by name, date, and guest visibility. Each TV can play one event. Several TVs can play the same event, including private events. Set a slide interval of 1–120 seconds. Basic playback moves through eligible captures from all booths in upload order. Hidden, deleted, and purged photos are excluded. Displays with no event or eligible photos wait.
 
-Show connection status, last contact, current session and capture in Gallery Admin. Running displays check the configuration revision and apply changes without re-pairing. Preload at most two upcoming images and discard obsolete loads. An empty display waits for eligible captures. Newly populated sessions enter rotation automatically. Exclude hidden, deleted and purged captures from regular and Live playback.
+The page shows the current event, connection status, last contact, and the reported capture filename when available. Change an assignment without pairing again, select **No event assigned** to end playback, or select **Revoke display** to invalidate the TV credential.
+
+#### Planned multi-event settings
+
+Select multiple events and set their weights (default 1×), recency mode, and **Cycle duration** (default 12 hours). Optionally select one assigned event for **Live**. Preview the rotation and estimated event shares without consuming history or issuing votes. **Copy session settings** will replace assignments, weights, recency mode and Live selection after reviewing the changes for each target. Each target keeps its name, pairing, slide interval, cycle duration and playback history.
 
 #### Rotation cycles
 
@@ -384,7 +385,7 @@ The current release covers booth registration and administration, shared events,
 
 1. Implemented Owner setup and recovery, named accounts, event assignments, and permissions for existing Gallery features.
 2. Implemented event dates, upload-lock enforcement, and capture origins.
-3. Add browser pairing, revocation, TV administration and basic playback.
+3. Implemented browser pairing, revocation, TV administration, and basic playback of one assigned event.
 4. Add multiple assignments, copying, weighted cycles, Gallery upvotes and read-only Live playback.
 5. Add closing, upload holds and recovery across all admin surfaces.
 6. Add historical ZIP imports and background batch processing.

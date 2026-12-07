@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="{{ gallery_language }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ gallery_t("TV player") }} | Photobooth Gallery</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='tv-display.css') }}">
+  <script src="{{ url_for('static', filename='tv-display.js') }}" defer></script>
+</head>
+<body>
+  <main id="tv-player"
+        data-pair-url="{{ url_for('tv_pair') }}"
+        data-state-url="{{ url_for('tv_state') }}"
+        data-reconnecting="{{ gallery_t('Connecting to Gallery…') }}"
+        data-pairing="{{ gallery_t('Enter this code in Gallery Admin under TV Displays.') }}"
+        data-wait-event="{{ gallery_t('Waiting for an event assignment.') }}"
+        data-wait-photo="{{ gallery_t('Waiting for photos.') }}"
+        data-rate-limited="{{ gallery_t('Too many attempts. Try again later.') }}">
+    <div id="tv-slide"></div>
+    <section id="tv-message" role="status">
+      <p id="tv-status">{{ gallery_t("Connecting to Gallery…") }}</p>
+      <strong id="tv-code" hidden></strong>
+    </section>
+    <noscript>{{ gallery_t("The TV player needs JavaScript.") }}</noscript>
+  </main>
+</body>
+</html>

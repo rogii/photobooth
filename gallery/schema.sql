@@ -169,6 +169,33 @@ ALTER TABLE events ALTER COLUMN event_date SET DEFAULT ((CURRENT_TIMESTAMP AT TI
 ALTER TABLE events ALTER COLUMN event_date SET NOT NULL;
 ALTER TABLE events ADD COLUMN IF NOT EXISTS uploads_closed_at timestamptz;
 
+CREATE TABLE IF NOT EXISTS tv_displays (
+    id uuid PRIMARY KEY,
+    name text NOT NULL,
+    credential_hash bytea NOT NULL UNIQUE,
+    event_id uuid REFERENCES events (id) ON DELETE SET NULL,
+    slide_seconds integer NOT NULL DEFAULT 5 CHECK (slide_seconds BETWEEN 1 AND 120),
+    config_revision integer NOT NULL DEFAULT 1,
+    revoked_at timestamptz
+);
+
+CREATE TABLE IF NOT EXISTS tv_pairings (
+    id uuid PRIMARY KEY,
+    code text NOT NULL UNIQUE,
+    registration_hash bytea NOT NULL UNIQUE,
+    expires_at timestamptz NOT NULL,
+    approved_name text,
+    approved_event_id uuid REFERENCES events (id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS tv_pairings_expiry ON tv_pairings (expires_at);
+
+CREATE TABLE IF NOT EXISTS tv_display_status (
+    display_id uuid PRIMARY KEY REFERENCES tv_displays (id) ON DELETE CASCADE,
+    last_seen timestamptz NOT NULL,
+    current_photo_id uuid REFERENCES photos (id) ON DELETE SET NULL
+);
+
 ALTER TABLE photos ADD COLUMN IF NOT EXISTS purged_at timestamptz;
 ALTER TABLE photos ADD COLUMN IF NOT EXISTS purge_sha256 text;
 ALTER TABLE photos ADD COLUMN IF NOT EXISTS purge_ack_at timestamptz;
