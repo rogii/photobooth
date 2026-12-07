@@ -260,7 +260,9 @@ To erase a capture, open **Deleted**, expand **Delete permanently…** on the ca
 
 The Owner and Admins can choose **Delete session…** from Gallery Admin or the session page. The confirmation names any online TVs currently showing a capture from that session. Gallery checks again when you confirm and asks you to review the warning again if the list changed.
 
-Deletion immediately closes booth uploads, invalidates the session link, and removes all TV assignments for the session. A background worker permanently removes its Gallery media. Booth copies, existing backups and downloaded ZIPs are kept. Gallery preserves a record of the deleted session and its capture origins so a booth cannot restore the session by retrying an upload.
+Deletion immediately closes booth uploads, invalidates the session link, and removes all TV assignments for the session. A background worker permanently removes its Gallery media. Gallery preserves a record of the deleted session and its capture origins so a booth cannot restore it by retrying an upload.
+
+Select **Also permanently delete this session from its booths** to remove the local sessions from their linked booths. The option starts unchecked. Gallery keeps the request queued while a booth is offline. An updated booth removes the entire local session, including captures that never uploaded and their queued transfers, then acknowledges the request. Captures already recovered into another Gallery session remain available there. Existing backups and downloaded ZIPs are kept.
 
 ### Configure off-device backups
 

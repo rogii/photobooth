@@ -36,7 +36,7 @@ from gallery_admin import GalleryAdmin
 from gallery_recovery import GalleryRecovery
 from gallery_media import (
     capture_assets, capture_receipt, capture_sha256, capture_variant_paths, queue_deleted_capture,
-    sync_gallery_deletions, sync_gallery_purges, sync_local_purges, upload_capture, write_job,
+    sync_gallery_deletions, sync_gallery_purges, sync_gallery_session_purges, sync_local_purges, upload_capture, write_job,
 )
 from wifi import Wifi
 from localization import DEFAULT_LANGUAGE, LANGUAGES, localization_context, translate
@@ -193,6 +193,7 @@ class PhotoboothService:
         self.flash = None
         self.flash_available = False
         self.recent_photo = None
+        self.recent_photo_session_id = None
         self.recent_photo_version = ""
         self.recent_photo_time = None
         self.result_duration = 0
@@ -579,37 +580,70 @@ class PhotoboothService:
             (folder / "session.json").write_text(json.dumps(session, ensure_ascii=False, indent=2))
             return session
 
-    def delete_session(self, session_id):
+    def delete_session(self, session_id, *, gallery_purge=None):
         with self.state_lock:
+            if gallery_purge:
+                target, event_id = gallery_purge
+                if self.stop_event.is_set() or self.gallery_target() != target:
+                    return None
+                if not isinstance(session_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", session_id):
+                    raise ValueError("Invalid Gallery session ID")
             if self.busy:
                 raise RuntimeError("Wait for the current capture to finish")
             folder = SESSIONS / session_id
-            if folder.name != session_id or folder.is_symlink() or not folder.is_dir():
+            if folder.name != session_id or session_id in ("", ".", "..") or folder.is_symlink():
                 raise ValueError("Session not found")
-            item = next((item for item in self.list_sessions(include_hidden=True) if item["id"] == session_id), None)
-            if not item:
+            if folder.is_dir():
+                sessions = self.list_sessions(include_hidden=True)
+                item = next((item for item in sessions if item["id"] == session_id), None)
+                if not item:
+                    raise ValueError("Session not found")
+                if gallery_purge:
+                    metadata = folder / "session.json"
+                    saved = None if metadata.is_symlink() else self._read_session_file(metadata)
+                    if not saved or saved.get("id") != session_id or saved.get("gallery_event_id") not in (None, event_id):
+                        raise ValueError("The booth session does not match the Gallery purge request")
+                photo_dir = self.session_photo_dir(item)
+                protected = {SESSIONS, UPLOAD_QUEUE, CAPTURE_PURGES, GALLERY_BRANDING, self.footer_logo_dir}
+                if (photo_dir.is_symlink() or photo_dir.resolve().parent != DATA.resolve()
+                        or photo_dir.resolve() in {path.resolve() for path in protected}):
+                    raise ValueError("Invalid session photo directory")
+                if any(other["id"] != session_id and self.session_photo_dir(other).resolve() == photo_dir.resolve()
+                       for other in sessions):
+                    raise ValueError("This photo directory is shared by multiple sessions")
+                if photo_dir.exists():
+                    shutil.rmtree(photo_dir)
+                shutil.rmtree(folder)
+            elif not gallery_purge or folder.exists():
                 raise ValueError("Session not found")
-            photo_dir = self.session_photo_dir(item)
-            if photo_dir.is_dir() and not photo_dir.is_symlink():
-                shutil.rmtree(photo_dir, ignore_errors=True)
-            shutil.rmtree(folder)
             for job in UPLOAD_QUEUE.glob("*.json"):
                 try:
-                    if json.loads(job.read_text()).get("session_id") == session_id:
-                        job.unlink(missing_ok=True)
-                except (OSError, json.JSONDecodeError):
+                    queued = json.loads(job.read_text())
+                except (FileNotFoundError, json.JSONDecodeError):
                     continue
+                if isinstance(queued, dict) and queued.get("session_id") == session_id:
+                    job.unlink(missing_ok=True)
+            if self.recent_photo_session_id in (None, session_id):
+                DISPLAY_FILE.unlink(missing_ok=True)
+                NEXT_DISPLAY_FILE.unlink(missing_ok=True)
+                self.recent_photo = None
+                self.recent_photo_session_id = None
+                self.recent_photo_version = ""
+                self.recent_photo_time = None
             if self.session and self.session.get("id") == session_id:
                 self.session = None
                 self.selfie_seen = False
                 self.status = "Choose or create a session"
                 self.phase = "idle"
             if self.last_session and self.last_session.get("id") == session_id:
-                self.last_session = None
                 LAST_SESSION.unlink(missing_ok=True)
+                self.last_session = None
             if self.locked_session and self.locked_session.get("id") == session_id:
-                self.locked_session = None
                 LOCKED_SESSION.unlink(missing_ok=True)
+                self.locked_session = None
+            if gallery_purge:
+                self.recovery.forget_session(target, session_id)
+            self.photo_wall_revision += 1
             self.gallery_status_wakeup.set()
             return {"deleted": session_id}
 
@@ -1527,6 +1561,7 @@ class PhotoboothService:
                 self.photo_wall_revision += 1
                 self.gallery_admin.record_capture()
                 self.recent_photo = DISPLAY_FILE
+                self.recent_photo_session_id = session["id"]
                 self.recent_photo_version = result.name
                 self.result_duration = max(1, int(self.config.get("result_timeout_seconds", 8)))
                 self.recent_photo_time = time.monotonic()
@@ -2067,9 +2102,11 @@ class PhotoboothService:
                 print(f"Gallery purge pending: {error}")
             if endpoint and token:
                 try:
-                    self.sync_gallery(endpoint, token)
                     api = self.gallery_api(endpoint)
-                    if api and token:
+                    if api:
+                        sync_gallery_session_purges(self, api, target)
+                    self.sync_gallery(endpoint, token)
+                    if api:
                         sync_gallery_purges(self, api, token, SESSIONS)
                         sync_gallery_deletions(self, api, token)
                 except urllib.error.HTTPError as error:
@@ -2511,7 +2548,7 @@ def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
         payload = request.get_json(silent=True) or {}
         try:
             return jsonify(service.delete_session(str(payload.get("session_id", ""))))
-        except (ValueError, RuntimeError) as exc:
+        except (ValueError, RuntimeError, OSError) as exc:
             return jsonify({"error": str(exc)}), 400
 
     @web.post("/api/admin/footer-logos")

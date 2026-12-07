@@ -172,6 +172,8 @@ ALTER TABLE events ALTER COLUMN event_date SET NOT NULL;
 ALTER TABLE events ADD COLUMN IF NOT EXISTS uploads_closed_at timestamptz;
 ALTER TABLE events ADD COLUMN IF NOT EXISTS upload_closure_reason text;
 ALTER TABLE events ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS purge_booth_sessions boolean NOT NULL DEFAULT false;
+ALTER TABLE event_booths ADD COLUMN IF NOT EXISTS session_purge_ack_at timestamptz;
 ALTER TABLE events ADD COLUMN IF NOT EXISTS is_historical boolean NOT NULL DEFAULT false
     CHECK (NOT is_historical OR uploads_closed_at IS NOT NULL);
 

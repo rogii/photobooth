@@ -3,9 +3,9 @@
 {% block content %}
   <h1>{{ gallery_t("Delete session") }}</h1>
   <p><strong>{{ event.name }}</strong> · <time datetime="{{ event.event_date }}">{{ event.event_date }}</time></p>
-  <p>{{ gallery_t("This permanently removes the session and its Gallery captures, closes uploads, and removes it from TV assignments. Copies on booths and in backups are kept.") }}</p>
+  <p>{{ gallery_t("This permanently removes the session and its Gallery captures, closes uploads, and removes it from TV assignments. Existing backups are kept.") }}</p>
   {% if changed %}
-    <p role="alert">{{ gallery_t("TV playback changed. Review the current status before confirming again.") }}</p>
+    <p role="alert">{{ gallery_t("TV playback or the booth list changed. Review the current status before confirming again.") }}</p>
   {% endif %}
   {% if displays %}
     <section aria-labelledby="active-tvs">
@@ -21,6 +21,13 @@
   <form method="post">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
     <input type="hidden" name="review" value="{{ review }}">
+    {% if booths %}
+      <p><label><input type="checkbox" name="purge_booths" value="1" {% if purge_booths %}checked{% endif %}
+                       aria-describedby="booth-purge-details">
+        {{ gallery_t("Also permanently delete this session from its booths") }}</label></p>
+      <p id="booth-purge-details">{{ gallery_t("Each booth deletes the session and its captures, including queued uploads, when it reconnects.") }}
+        {{ booths | map(attribute='name') | join(', ') }}</p>
+    {% endif %}
     <a href="{{ url_for('browse', event_id=event.id) }}">{{ gallery_t("Cancel") }}</a>
     <button type="submit" name="confirm" value="1">{{ gallery_t("Permanently delete session") }}</button>
   </form>

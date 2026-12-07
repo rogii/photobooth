@@ -276,13 +276,16 @@ def parse_capture_time(value):
     return captured_at
 
 
-def event_upload_closed(connection, event_id):
+def event_upload_closed(connection, event_id, *, block_booth_purge=False):
     # A closure update must wait for uploads that have started accepting new captures.
     event = connection.execute(
-        "SELECT uploads_closed_at, is_historical, deleted_at FROM events WHERE id = %s FOR SHARE", (event_id,),
+        "SELECT uploads_closed_at, is_historical, deleted_at, purge_booth_sessions FROM events WHERE id = %s FOR SHARE",
+        (event_id,),
     ).fetchone()
     if event is None:
         abort(404, description="Gallery event not found.")
+    if block_booth_purge and event["purge_booth_sessions"]:
+        raise SessionClosed(event_id)
     return bool(event["is_historical"] or event["uploads_closed_at"] or event["deleted_at"])
 
 
@@ -645,7 +648,7 @@ def create_app():
         captured_at = parse_capture_time(request.form.get("captured_at"))
         with connection.transaction():
             origin_event_id = bind_event(connection, booth_id, source_id, name, requested_event)
-            closed = event_upload_closed(connection, origin_event_id)
+            closed = event_upload_closed(connection, origin_event_id, block_booth_purge=True)
             route = capture_route(connection, booth_id, source_id, upload_key)
             event_id = route["destination_event_id"] if route else origin_event_id
             legacy_lookup = request.form.get("legacy_lookup") == "1"

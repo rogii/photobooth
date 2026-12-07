@@ -48,13 +48,15 @@ def confirm_route(connection, operation_id, booth_id, source_id, keys, name, sur
         return {"destination": existing["name"], "event_id": existing["destination_event_id"]}
     source = connection.execute(
         """
-        SELECT event.id, event.uploads_closed_at FROM event_booths AS binding
+        SELECT event.id, event.uploads_closed_at, event.purge_booth_sessions FROM event_booths AS binding
         JOIN events AS event ON event.id = binding.event_id
         WHERE binding.booth_id = %s AND binding.booth_session_id = %s FOR UPDATE OF event
         """, (booth_id, source_id),
     ).fetchone()
     if not source or not source["uploads_closed_at"]:
         return {"error": "source_open"}
+    if source["purge_booth_sessions"]:
+        return {"error": "source_purged"}
     conflicts = connection.execute(
         """
         SELECT route.upload_key, event.name FROM recovery_routes AS route
@@ -278,6 +280,8 @@ def register_recovery(app, database, authenticated_booth, session_id, can_manage
                                        request.form.get("name", "").strip(), "gallery", current_account()["id"])
                 if "error" not in result:
                     return redirect(url_for("recover_event", event_id=event_id), code=303)
+                if result["error"] == "source_purged":
+                    abort(409, description="This Gallery session was deleted and its booth copies are queued for purge.")
                 error = "The event reopened. Queued uploads can continue." if result["error"] == "source_open" else (
                     "Some captures already have a destination. Review the remaining captures."
                 )

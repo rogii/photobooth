@@ -245,6 +245,25 @@ def sync_gallery_purges(service, api, token, sessions):
         service.gallery_request(f"{api}/purges/{photo_id}", token, payload={})
 
 
+def sync_gallery_session_purges(service, api, target):
+    try:
+        purges = service.gallery_request(f"{api}/session-purges", target[1])["purges"]
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return
+        raise
+    for purge in purges:
+        try:
+            event_id = str(uuid.UUID(str(purge["event_id"])))
+            deleted = service.delete_session(purge["session_id"], gallery_purge=(target, event_id))
+        except (KeyError, OSError, ValueError, RuntimeError) as error:
+            print(f"Gallery session purge pending: {error}")
+            continue
+        if deleted is None or service.gallery_target() != target:
+            return
+        service.gallery_request(f"{api}/session-purges/{event_id}", target[1], payload={})
+
+
 def find_legacy_photo(service, photos, digest):
     if digest:
         for photo in photos:

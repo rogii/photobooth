@@ -138,8 +138,10 @@ def active_event_displays(connection, event_id):
     ).fetchall()
 
 
-def deletion_review(event_id, displays):
-    return hashlib.sha256("|".join([str(event_id), *(str(tv["id"]) for tv in displays)]).encode()).hexdigest()
+def deletion_review(event_id, displays, booths):
+    tv_ids = ",".join(sorted(str(tv["id"]) for tv in displays))
+    booth_ids = ",".join(sorted(str(booth["id"]) for booth in booths))
+    return hashlib.sha256(f"{event_id}|{tv_ids}|{booth_ids}".encode()).hexdigest()
 
 
 def capture_files(photo, root):
@@ -336,6 +338,44 @@ def register_capture_media(app, database, authenticated_booth, event_record, is_
             abort(404)
         return jsonify(saved=True)
 
+    @app.get("/api/booth/session-purges")
+    def booth_session_purges():
+        connection = database()
+        booth_id = authenticated_booth(connection)
+        rows = connection.execute(
+            """
+            SELECT event.id AS event_id, binding.booth_session_id AS session_id
+            FROM event_booths AS binding JOIN events AS event ON event.id = binding.event_id
+            WHERE binding.booth_id = %s AND binding.session_purge_ack_at IS NULL
+                AND event.deleted_at IS NOT NULL AND event.purge_booth_sessions
+            ORDER BY event.deleted_at, event.id LIMIT 50
+            """, (booth_id,),
+        ).fetchall()
+        return jsonify(purges=rows)
+
+    @app.put("/api/booth/session-purges/<uuid:event_id>")
+    def booth_ack_session_purge(event_id):
+        connection = database()
+        booth_id = authenticated_booth(connection)
+        with connection.transaction():
+            binding = connection.execute(
+                """
+                UPDATE event_booths AS binding SET session_purge_ack_at = COALESCE(binding.session_purge_ack_at, now())
+                FROM events AS event WHERE event.id = binding.event_id AND event.id = %s AND binding.booth_id = %s
+                    AND event.deleted_at IS NOT NULL AND event.purge_booth_sessions
+                RETURNING binding.booth_session_id
+                """, (event_id, booth_id),
+            ).fetchone()
+            if not binding:
+                abort(404)
+            connection.execute(
+                """
+                UPDATE photos SET purge_ack_at = now()
+                WHERE booth_id = %s AND origin_booth_session_id = %s AND purged_at IS NOT NULL AND purge_ack_at IS NULL
+                """, (booth_id, binding["booth_session_id"]),
+            )
+        return jsonify(saved=True)
+
     @app.get("/admin/events/<uuid:event_id>/photos/<uuid:photo_id>/download/<role>")
     def download_capture(event_id, photo_id, role):
         if not is_admin():
@@ -440,6 +480,7 @@ def register_capture_media(app, database, authenticated_booth, event_record, is_
         if not is_admin():
             abort(403)
         connection = database()
+        purge_booths = request.method == "POST" and request.form.get("purge_booths") == "1"
         if request.method == "POST":
             check_csrf()
             if request.form.get("confirm") != "1":
@@ -459,14 +500,22 @@ def register_capture_media(app, database, authenticated_booth, event_record, is_
             ).fetchone()
             if not event:
                 abort(404)
+            booths = connection.execute(
+                """
+                SELECT booth.id, booth.name FROM event_booths AS binding JOIN booths AS booth ON booth.id = binding.booth_id
+                WHERE binding.event_id = %s ORDER BY lower(booth.name), booth.id
+                """, (event_id,),
+            ).fetchall()
             displays = active_event_displays(connection, event_id)
-            review = deletion_review(event_id, displays)
+            review = deletion_review(event_id, displays, booths)
             if request.method == "POST" and request.form.get("review") == review:
+                purge_booths = purge_booths and bool(booths)
                 connection.execute(
                     """
                     UPDATE events SET deleted_at = now(), uploads_closed_at = COALESCE(uploads_closed_at, now()),
-                        is_public = false, is_link_shared = false, guest_password_hash = NULL WHERE id = %s
-                    """, (event_id,),
+                        is_public = false, is_link_shared = false, guest_password_hash = NULL, purge_booth_sessions = %s
+                    WHERE id = %s
+                    """, (purge_booths, event_id),
                 )
                 connection.execute(
                     """
@@ -479,8 +528,10 @@ def register_capture_media(app, database, authenticated_booth, event_record, is_
                 connection.execute(
                     "UPDATE historical_sessions SET overlay = NULL, logo = NULL WHERE id = %s", (event_id,),
                 )
-                audit_action(connection, event_id, "Session permanently deleted from Gallery", detail=event["name"])
+                action = "Session deleted and booth purge requested" if purge_booths else "Session permanently deleted from Gallery"
+                audit_action(connection, event_id, action, detail=event["name"])
                 return redirect(url_for("admin"), code=303)
         return render_template(
-            "delete-event.html", event=event, displays=displays, review=review, changed=request.method == "POST",
+            "delete-event.html", event=event, displays=displays, booths=booths, purge_booths=purge_booths,
+            review=review, changed=request.method == "POST",
         ), 409 if request.method == "POST" else 200

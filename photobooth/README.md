@@ -112,6 +112,8 @@ Once the booth learns that Gallery closed a session, the kiosk shows an amber **
 3. Submit the saved request on reconnect. Booth admin shows **Waiting for Gallery** until it can submit its saved snapshot. Show the accepted destination and completed, waiting and failed counts. If another route overlaps, show its destination and ask for confirmation of the remaining captures.
 4. Keep queue files until Gallery acknowledges the capture and its variants or confirms a purge. Preserve the original booth session and upload key in receipts and deletion requests. A destination closure holds new transfers until it reopens. The originals and photo wall stay in their local session. Use the session picker to switch future captures separately.
 
+If a Gallery Owner or Admin also requests deletion on the booths, each linked booth processes that request when it next syncs. The booth waits for any capture in progress to finish, then permanently removes the local session and its queued captures. It acknowledges the request only after the local cleanup completes.
+
 Gallery Admin can also route the affected queue or reopen the original session. All three admin surfaces use the same routing decision. If another operator already routed the same uploads, the booth displays that destination and continues the existing transfer. [Gallery recovery workflow](../gallery/README.md#close-a-session-and-recover-queued-captures)
 
 ## Settings
