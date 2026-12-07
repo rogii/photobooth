@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}{{ batch.name }} · {{ gallery_t("Historical imports") }} | Photobooth Gallery{% endblock %}
+{% block content %}
+  <h1>{{ batch.name }}</h1>
+  <p>{{ batch.archive_name }} · <time datetime="{{ batch.event_date }}">{{ batch.event_date }}</time>
+    · {{ gallery_t({"draft": "Draft", "queued": "Queued", "running": "Processing", "complete": "Complete", "failed": "Failed"}[batch.state]) }}</p>
+  {% if batch.state == 'draft' %}
+    <h2>{{ gallery_t("Crop and overlay preview") }}</h2>
+    <ul class="photos">
+      {% for index in range([batch.total, 3] | min) %}
+        {% set url = url_for('historical_preview', batch_id=batch.id, index=index) %}
+        <li><a href="{{ url }}"><img src="{{ url }}" alt="{{ gallery_t('Sample capture preview') }}"></a></li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+  {% if batch.state in ['running', 'complete'] %}
+    <p>{{ gallery_t("{processed} of {total} processed", processed=batch.processed, total=batch.total) }}
+      · {{ gallery_t("{count} added", count=batch.added) }} · {{ gallery_t("{count} duplicates", count=batch.duplicates) }}</p>
+  {% endif %}
+  {% if batch.error %}<p role="alert">{{ gallery_t(batch.error) }}</p>{% endif %}
+  {% if batch.state in ['draft', 'failed'] %}
+    <form method="post">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <button>{{ gallery_t("Start import" if batch.state == 'draft' else "Retry import") }}</button>
+    </form>
+  {% endif %}
+  {% if batch.state in ['queued', 'running'] %}
+    <p><a href="{{ url_for('historical_batch', batch_id=batch.id) }}">{{ gallery_t("Refresh status") }}</a></p>
+    <script defer src="{{ url_for('static', filename='import-status.js') }}"></script>
+  {% endif %}
+  {% if batch.published %}
+    <p><a href="{{ url_for('browse', event_id=batch.event_id) }}">{{ gallery_t("View photos") }}</a>
+      · <a href="{{ url_for('stage_historical_import', event_id=batch.event_id) }}">{{ gallery_t("Add captures") }}</a></p>
+  {% endif %}
+  <p><a href="{{ url_for('historical_imports') }}">{{ gallery_t("Historical imports") }}</a></p>
+{% endblock %}

@@ -35,4 +35,4 @@ Open `/tv` on a browser display and approve its pairing code in Gallery Admin. E
 
 Closing a Gallery session pauses captures on connected booths. Offline booths keep taking photos, and operators can route selected queued uploads to a new Gallery session. [Session closing and recovery](gallery/README.md#close-a-session-and-recover-queued-captures)
 
-Gallery admins will also be able to import photos from older events as closed, Gallery-only sessions. [Historical session import design](gallery/README.md#import-a-historical-session)
+Gallery admins can import ZIPs of older photos as Gallery-only sessions, using browser uploads or archives copied over SCP. [Historical session imports](gallery/README.md#import-a-historical-session)

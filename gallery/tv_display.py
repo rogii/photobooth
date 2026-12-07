@@ -79,9 +79,11 @@ def edit_assignments(connection):
     if None in ids or (live is not None and live not in ids):
         abort(400, description="Select an assigned event as the Live source.")
     if ids:
-        found = connection.execute("SELECT id FROM events WHERE id = ANY(%s)", (list(ids),)).fetchall()
+        found = connection.execute("SELECT id, is_historical FROM events WHERE id = ANY(%s)", (list(ids),)).fetchall()
         if len(found) != len(ids):
             abort(400)
+        if any(event["id"] == live and event["is_historical"] for event in found):
+            abort(400, description="Historical events are unavailable as a Live source.")
     return {
         event_id: (bounded_decimal(request.form.get(f"weight-{event_id}", "1"), "0.01", "1000"), event_id == live)
         for event_id in ids
@@ -243,7 +245,7 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
         ).fetchall()
         events = connection.execute(
             """
-            SELECT id, name, event_date, is_public, is_link_shared, guest_password_hash IS NOT NULL AS enabled
+            SELECT id, name, event_date, is_public, is_link_shared, is_historical, guest_password_hash IS NOT NULL AS enabled
             FROM events ORDER BY event_date DESC, created_at DESC, id DESC
             """,
         ).fetchall()

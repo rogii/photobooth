@@ -138,7 +138,7 @@ def current_live_source(connection, display_id):
         """
         SELECT event.id, event.slideshow_live_seconds FROM tv_assignments AS assignment
         JOIN events AS event ON event.id = assignment.event_id
-        WHERE assignment.display_id = %s AND assignment.is_live AND event.uploads_closed_at IS NULL
+        WHERE assignment.display_id = %s AND assignment.is_live AND NOT event.is_historical AND event.uploads_closed_at IS NULL
         """, (display_id,),
     ).fetchone()
 

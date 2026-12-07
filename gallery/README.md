@@ -8,7 +8,6 @@ Photobooth Gallery is a separately hosted web app for browsing photos uploaded b
 
 - Set up a named Owner at installation. The Owner can invite Admins, Event coordinators and Users. [Account setup and permissions](#gallery-accounts-and-roles)
 - Allow one TV upvote per regular automatic appearance. Live views in Gallery and on TVs are read-only, with no upvotes or reports.
-- Import a ZIP of historical captures as a closed, Gallery-only session with its original event date.
 
 ## Architecture and planned extensions
 
@@ -45,7 +44,7 @@ The Owner cannot be disabled, demoted, deleted or created through **Users**.
 
 ### Permission matrix
 
-Only the Owner can assign roles and grant event access to named accounts. Historical imports in the matrix describe planned features.
+Only the Owner can assign roles and grant event access to named accounts. A historical session is available for regular TV playback and remains permanently closed to booth uploads.
 
 | Gallery action | Owner | Admin | Event coordinator | User |
 |---|:---:|:---:|:---:|:---:|
@@ -89,7 +88,8 @@ sudo useradd --system --user-group --home-dir /var/lib/photobooth-gallery \
   --shell /usr/sbin/nologin photobooth_gallery
 sudo install -d -m 0755 /opt/photobooth-gallery
 sudo install -d -o photobooth_gallery -g photobooth_gallery -m 0700 /var/lib/photobooth-gallery/media
-sudo install -m 0644 gallery/account_admin.py gallery/app.py gallery/backup.py gallery/booth_admin.py gallery/capture_media.py gallery/localization.py gallery/owner_auth.py gallery/recovery.py gallery/tv_display.py gallery/tv_rotation.py gallery/schema.sql gallery/requirements.txt /opt/photobooth-gallery/
+sudo install -d -o photobooth_gallery -g photobooth_gallery -m 0750 /var/lib/photobooth-gallery/import-inbox
+sudo install -m 0644 gallery/account_admin.py gallery/app.py gallery/backup.py gallery/booth_admin.py gallery/capture_media.py gallery/historical_import.py gallery/historical_media.py gallery/localization.py gallery/owner_auth.py gallery/recovery.py gallery/tv_display.py gallery/tv_rotation.py gallery/schema.sql gallery/requirements.txt /opt/photobooth-gallery/
 sudo cp -R gallery/templates gallery/static gallery/locales /opt/photobooth-gallery/
 sudo install -m 0755 gallery/deploy/galleryctl /usr/local/bin/galleryctl
 
@@ -112,11 +112,11 @@ sudo sed -i "s/^GALLERY_SECRET_KEY=$/GALLERY_SECRET_KEY=$(openssl rand -hex 32)/
 sudo -u photobooth_gallery galleryctl init-db
 sudo -u photobooth_gallery galleryctl setup-owner
 sudo -u photobooth_gallery galleryctl verify-owner
-sudo install -m 0644 gallery/deploy/photobooth-gallery.service \
+sudo install -m 0644 gallery/deploy/photobooth-gallery.service gallery/deploy/photobooth-gallery-import.service \
   gallery/deploy/photobooth-gallery-backup.service gallery/deploy/photobooth-gallery-backup.timer \
   /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now photobooth-gallery photobooth-gallery-backup.timer
+sudo systemctl enable --now photobooth-gallery photobooth-gallery-import.service photobooth-gallery-backup.timer
 curl --fail http://127.0.0.1:8000/healthz
 ```
 
@@ -192,32 +192,44 @@ Registered booths can join the prepared event immediately. The booth downloads t
 
 ### Import a historical session
 
-This workflow is planned for events captured before the current Photobooth software. In **Gallery Admin → Manage events**, choose **Import historical session** and submit the first ZIP for the event. For large archives, split the captures into several ZIPs and add the remaining batches to the same session.
+In **Gallery Admin → Historical imports**, choose **Import historical session**. Enter the event details and choose a ZIP from your browser or the SCP inbox. Select **Review import** to preview up to three JPEGs with the selected crop and overlay, then select **Start import**. Return to **Historical imports** to check progress and batch history.
 
 | Field | What to enter |
 |---|---|
 | **Event name** | The name shown in Gallery session lists and the TV session picker. |
 | **Date of event** | The original event date. Gallery sorts session lists by event date, newest first, and uses the same date for TV rotation weighting. Upload time is stored separately. |
 | **Aspect ratio** | Choose **Original** to preserve each image's framing, or choose 16:9, 3:2, 4:3, 1:1, or 9:16 for the entire import. Preview the crop and overlay on sample captures before confirming. |
-| **Visibility** | **Private** by default. The Owner and Admins can access private imports, along with accounts and TVs explicitly assigned to them. **Public** makes the imported session discoverable in Guest Gallery when the import completes. |
+| **Visibility** | **Private** by default. The Owner and Admins can access private imports, along with accounts and TVs explicitly assigned to them. **Anyone with the link** shares the event without listing it on the home page. **Public** lists it on the home page when the first batch completes. |
 | **Photo ZIP file** | An unencrypted ZIP with at least one JPEG capture. A ZIP can contain folders. Include one JPEG per displayable capture, such as a finished collage. Each JPEG imports as a separate capture. |
 | **Logo** (optional) | Event branding. Use the same image formats and size limits as **Prepare an event**. |
 | **Overlay** (optional) | Transparent artwork designed for the selected aspect ratio. Use the same formats and limits as **Prepare an event**. |
 
-Gallery corrects orientation, applies the selected center crop without stretching, then composites the optional overlay. With **Original**, preserve the full image and fit the artwork inside it without stretching. Use a valid EXIF capture date when available, falling back to the event date. Gallery and TVs show processed images stripped of private metadata. Admins can download the unchanged JPEGs individually or in an event ZIP under an **Imported** folder.
+Gallery corrects orientation, applies the selected center crop without stretching, then composites the optional overlay. With **Original**, preserve the full image and fit the artwork inside it without stretching. Use a valid EXIF capture date when available. Gallery treats EXIF times without an offset as UTC and falls back to the event date when the EXIF date is missing or invalid. Gallery and TVs show processed images stripped of private metadata. Admins can download the unchanged JPEGs individually or in an event ZIP under an **Imported** folder.
 
-Stage each archive outside the web root. A background worker processes a durable PostgreSQL job after the upload request returns. Check available space for staging, originals and previews. Limit compressed and actual decompressed bytes, file count and decoded image dimensions. Ignore known desktop metadata and reject unsafe paths, links, corrupt images or unsupported files. Report the offending filename and reason.
+Browser uploads accept one ZIP up to 20 MiB, leaving room for the optional artwork within Gallery’s 32 MiB request limit. The SCP inbox accepts up to 8 GiB per ZIP. Gallery accepts stored or deflated JPEG entries, limits expanded data to 32 GiB and enforces a 10,000-entry limit. It ignores common desktop metadata and rejects unsafe paths, links, encrypted entries, unsupported files and corrupt JPEGs.
 
-Publish the batch in one database transaction after all media is ready. Until then, keep it out of browsing, exports, booth discovery and TV playback. Resume interrupted jobs safely and clean up abandoned files. Reuse the job ID on retry, including after a lost success response. Show progress and keep a batch history with archive names, dates, added and skipped counts, and failures.
+The background worker publishes each batch only after all of its media is ready. Interrupted jobs resume on restart. A failed batch leaves earlier batches available. Choose **Retry import** to rerun a failed job against the same staged archive. Pending browser archives are temporary and excluded from off-device backups. To resume after a restore, submit the ZIP again if its staged copy is missing.
 
 The completed session has no booth association and is permanently **Closed** to booth uploads. It never appears in booth discovery or session pickers, and cannot be reopened or selected as a destination for rerouted uploads. Gallery admins can still edit its metadata, moderate its captures, and assign it to TVs. An imported session participates in regular weighted rotation using its event date and is unavailable as a Live source. Its visibility does not affect assigned TV playback.
 
+#### Use a ZIP copied over SCP
+
+Gallery lists regular `.zip` files in its import inbox. The default inbox is `/var/lib/photobooth-gallery/import-inbox`. Set `GALLERY_IMPORT_INBOX` to use another directory readable by the service. To let a trusted SSH operator write to the default inbox, give that account ownership and keep `photobooth_gallery` as its read-only group.
+
+```sh
+sudo install -d -o your-ssh-user -g photobooth_gallery -m 2750 /var/lib/photobooth-gallery/import-inbox
+scp archive.zip your-ssh-user@gallery-pi:/var/lib/photobooth-gallery/import-inbox/archive.zip.part
+ssh your-ssh-user@gallery-pi 'cd /var/lib/photobooth-gallery/import-inbox && chmod g+r archive.zip.part && mv -- archive.zip.part archive.zip'
+```
+
+Upload under a temporary suffix so Gallery cannot select a partial transfer. Once the copy is complete, choose the finished file under **ZIP already in the SCP inbox**. Keep it in place until the batch finishes. Gallery reads the file without removing it, so you can keep or reuse the original archive.
+
 #### Add captures to an existing import
 
-1. Choose **Add captures**. Show the effective ZIP limit before file selection for both initial and subsequent imports. Use the smallest configured proxy, server and application limit (currently 32 MiB in Flask), allowing for form overhead and branding files. Upload one ZIP per request. A multi-file picker can queue them sequentially.
-2. Reuse the original crop setting and an immutable copy of the original overlay revision, even after branding edits. Preserve the event date, visibility, TV assignments and permanent upload lock.
-3. Enforce uniqueness of the original JPEG's SHA-256 digest within the session, including duplicates inside a ZIP and concurrent batches. Apply the same rules to the first batch. Skip deleted and purged matches too. Retain a digest after purge and require an explicit admin override to reimport a purged image.
-4. Publish each batch independently. Earlier batches remain available if a later one fails. Newly published captures join regular TV rotation using the historical event date for session weighting.
+1. From the historical event in **Manage events**, choose **Add captures**, then pick one browser ZIP or a ZIP from the SCP inbox.
+2. Review and start the batch. It uses the original crop and overlay settings even if the event branding changed later. The event date, visibility and TV assignments stay as configured.
+3. Each batch skips byte-identical originals already in the event or repeated in its ZIP, including photos in Deleted. A purged photo stays excluded unless an Admin selects **Allow reimporting permanently deleted photos** for the new batch.
+4. Published captures join regular TV rotation using the historical event date for event weighting.
 
 ### Play an event slideshow
 
@@ -301,7 +313,7 @@ The signed Gallery session cookie identifies a browser session. Starting a new s
 
 Gallery stores each booth capture's original event and local session from its first binding. Existing captures and purge records are backfilled during `init-db`. Retries, legacy digest matching, and booth deletion and purge requests identify captures by their original session even if their destination event changes. The migration preserves those origins on subsequent runs.
 
-The historical import milestone adds Gallery-owned captures with source-specific constraints, includes them in exports and moderation, and blocks booth bindings, uploads and asset requests to imported events.
+Historical imports use Gallery-owned captures with source-specific constraints. They participate in exports and moderation. Gallery blocks booth bindings, uploads and asset requests for imported events.
 
 ## TV displays and session recovery
 
@@ -385,7 +397,7 @@ The current release covers booth registration and administration, shared events,
 3. Implemented browser pairing, revocation, TV administration, and basic playback.
 4. Implemented multiple assignments, copy and preview, weighted cycles using Gallery upvotes, and read-only Live in the TV and Gallery players.
 5. Implemented closing and reopening, persistent booth holds, and recovery across Gallery and both booth admin surfaces.
-6. Add historical ZIP imports and background batch processing.
+6. Implemented historical ZIP imports, preview, background batch processing, and the SCP inbox.
 7. Add Pi setup, GPIO controls and regular automatic TV voting.
 8. Add retention controls.
 

@@ -42,7 +42,7 @@ def transfer_backup(database_url, media_root, destination):
         # Send media first so every photo referenced by a published dump is already present.
         rsync = ["rsync", "--archive", "--protect-args", "--mkpath", "--timeout=120", "-e", SSH_OPTIONS]
         subprocess.run(
-            [*rsync, "--exclude=.upload-*", "--", f"{media_root}/", f"{destination}/media/"], check=True,
+            [*rsync, "--exclude=.upload-*", "--exclude=/.imports/", "--", f"{media_root}/", f"{destination}/media/"], check=True,
         )
         subprocess.run([*rsync, "--", str(dump), f"{destination}/database/"], check=True)
 

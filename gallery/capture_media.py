@@ -111,7 +111,7 @@ def capture_files(photo, root):
 
 def capture_page(connection, event_id, view, offset, limit, root, *, admin):
     query = """
-        SELECT id, source_filename, booth_deleted, deleted_at, delete_ack_at, hidden_at FROM photos
+        SELECT id, source_filename, source_type, booth_deleted, deleted_at, delete_ack_at, hidden_at FROM photos
         WHERE event_id = %s AND purged_at IS NULL AND (booth_deleted OR deleted_at IS NOT NULL) = %s
             AND (%s OR hidden_at IS NULL)
         ORDER BY created_at DESC, id DESC
@@ -135,7 +135,8 @@ def capture_tags(photo):
     if photo["booth_deleted"]:
         tags.append("Deleted on booth")
     if photo["deleted_at"]:
-        tags.append("Deleted in Gallery" if photo["delete_ack_at"] else "Deleted in Gallery · awaiting booth")
+        tags.append("Deleted in Gallery" if photo["delete_ack_at"] or photo["source_type"] == "historical_import"
+                    else "Deleted in Gallery · awaiting booth")
     return tags
 
 
@@ -366,7 +367,7 @@ def register_capture_media(app, database, authenticated_booth, event_record, is_
         rows = database().execute(
             """
             SELECT photos.*, booths.name AS booth_name
-            FROM photos JOIN booths ON booths.id = photos.booth_id
+            FROM photos LEFT JOIN booths ON booths.id = photos.booth_id
             WHERE photos.event_id = %s AND photos.purged_at IS NULL ORDER BY photos.created_at, photos.id
             """, (event_id,),
         ).fetchall()
@@ -376,7 +377,8 @@ def register_capture_media(app, database, authenticated_booth, event_record, is_
             booth_name = safe_entry(photo["booth_name"], "booth")
             primary_name = safe_entry(photo["source_filename"], "capture.jpg")
             capture_name = f"{primary_name.rsplit('.', 1)[0]}-{photo['id']}"
-            prefix = f"{event_name}/{booth_name}-{photo['booth_id']}"
+            prefix = (f"{event_name}/Imported" if photo["source_type"] == "historical_import"
+                      else f"{event_name}/{booth_name}-{photo['booth_id']}")
             if capture_tags(photo):
                 prefix += "/Deleted"
             for role in capture_files(photo, root):

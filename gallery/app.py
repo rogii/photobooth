@@ -32,6 +32,7 @@ from capture_media import (
     CAPTURE_VIEWS, capture_files, capture_page, capture_tags, decode_jpeg,
     find_capture_by_digest, find_legacy_upload, purge_capture, register_capture_media, save_previews,
 )
+from historical_import import register_historical_import
 from localization import LANGUAGES, gallery_language, translate
 from owner_auth import (
     account_for_session, record_account_action, register_owner_commands, session_digest, sign_in_account, username_key,
@@ -276,11 +277,11 @@ def parse_capture_time(value):
 def event_upload_closed(connection, event_id):
     # A closure update must wait for uploads that have started accepting new captures.
     event = connection.execute(
-        "SELECT uploads_closed_at FROM events WHERE id = %s FOR SHARE", (event_id,),
+        "SELECT uploads_closed_at, is_historical FROM events WHERE id = %s FOR SHARE", (event_id,),
     ).fetchone()
     if event is None:
         abort(404, description="Gallery event not found.")
-    return event["uploads_closed_at"] is not None
+    return event["is_historical"] or event["uploads_closed_at"] is not None
 
 
 def bind_event(connection, booth_id, source_id, name, requested_event):
@@ -395,6 +396,7 @@ def create_app():
     app.config.from_mapping(
         DATABASE_URL=os.environ["GALLERY_DATABASE_URL"],
         MEDIA_ROOT=Path(os.environ["GALLERY_MEDIA_ROOT"]).resolve(),
+        IMPORT_INBOX=Path(os.getenv("GALLERY_IMPORT_INBOX", "/var/lib/photobooth-gallery/import-inbox")),
         SECRET_KEY=os.environ["GALLERY_SECRET_KEY"],
         REPORT_HIDE_THRESHOLD=int(os.getenv("GALLERY_REPORT_HIDE_THRESHOLD", "3")),
         MAX_CONTENT_LENGTH=32 * 1024 * 1024,
@@ -495,7 +497,7 @@ def create_app():
                              WHERE event_id = events.id), '{}'::jsonb) AS assets
             FROM events LEFT JOIN event_booths ON event_booths.event_id = events.id
                 AND event_booths.booth_id = %s
-            WHERE events.uploads_closed_at IS NULL OR event_booths.booth_session_id IS NOT NULL
+            WHERE NOT events.is_historical AND (events.uploads_closed_at IS NULL OR event_booths.booth_session_id IS NOT NULL)
             ORDER BY events.event_date DESC, events.created_at DESC, events.id DESC
             """,
             (booth_id,),
@@ -508,6 +510,8 @@ def create_app():
     def booth_event_asset(event_id, kind, revision):
         connection = database()
         authenticated_booth(connection)
+        if event_record(event_id)["is_historical"]:
+            abort(404)
         return asset_png(connection, event_id, kind, revision)
 
     @app.get("/api/booth/logos")
@@ -606,7 +610,7 @@ def create_app():
         requested_event = parse_event_id(request.args.get("event_id"))
         row = connection.execute(
             """
-            SELECT event.uploads_closed_at IS NOT NULL AS closed FROM events AS event
+            SELECT event.is_historical OR event.uploads_closed_at IS NOT NULL AS closed FROM events AS event
             WHERE event.id = COALESCE((
                 SELECT binding.event_id FROM event_booths AS binding
                 WHERE binding.booth_id = %s AND binding.booth_session_id = %s
@@ -895,7 +899,7 @@ def create_app():
                 )
             if include_live:
                 after = request.args.get("live_cursor", type=int)
-                available = event["uploads_closed_at"] is None
+                available = not event["is_historical"] and event["uploads_closed_at"] is None
                 arrivals = live_uploads(database(), event_id, after, head, limit=100) if (
                     available and after is not None and 0 <= after <= head
                 ) else []
@@ -952,7 +956,7 @@ def create_app():
             abort(404)
         events = [] if archived else database().execute(
             """
-            SELECT events.id, events.name, events.event_date, events.is_public, events.is_link_shared,
+            SELECT events.id, events.name, events.event_date, events.is_public, events.is_link_shared, events.is_historical,
                    events.guest_password_hash IS NOT NULL AS enabled,
                    ARRAY(SELECT booths.name FROM event_booths JOIN booths ON booths.id = event_booths.booth_id
                          WHERE event_booths.event_id = events.id ORDER BY booths.name) AS booth_names,
@@ -1377,4 +1381,5 @@ def create_app():
     register_tv_display(app, database, is_admin, check_csrf, login_allowed, audit_action)
     register_recovery(app, database, authenticated_booth, booth_session_id, can_manage_event, is_admin,
                       check_csrf, current_account, audit_action)
+    register_historical_import(app, database, is_admin, check_csrf, current_account, prepared_asset)
     return app

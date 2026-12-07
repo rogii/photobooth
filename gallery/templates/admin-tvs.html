@@ -55,7 +55,7 @@
           <label for="tv-live-{{ display.id }}">{{ gallery_t("Live source") }}</label>
           <select id="tv-live-{{ display.id }}" name="live_event">
             <option value="">{{ gallery_t("Off") }}</option>
-            {% for event in events %}
+            {% for event in events if not event.is_historical %}
               <option value="{{ event.id }}"{% if display.assignments.get(event.id, (1, false))[1] %} selected{% endif %}>{{ event.name }} · {{ event.event_date }}</option>
             {% endfor %}
           </select>

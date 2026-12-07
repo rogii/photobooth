@@ -228,6 +228,8 @@ def register_recovery(app, database, authenticated_booth, session_id, can_manage
         event = connection.execute("SELECT * FROM events WHERE id = %s", (event_id,)).fetchone()
         if not event:
             abort(404)
+        if event["is_historical"]:
+            abort(409, description="Historical events are permanently closed to booth uploads.")
         error = None
         destinations = []
         if request.method == "POST":

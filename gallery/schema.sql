@@ -106,9 +106,10 @@ WHERE booth_id IS NOT NULL AND booth_session_id IS NOT NULL
 ON CONFLICT DO NOTHING;
 
 ALTER TABLE photos ADD COLUMN IF NOT EXISTS booth_id uuid REFERENCES booths (id);
+ALTER TABLE photos ADD COLUMN IF NOT EXISTS source_type text NOT NULL DEFAULT 'booth';
 UPDATE photos SET booth_id = events.booth_id FROM events
-WHERE photos.event_id = events.id AND photos.booth_id IS NULL;
-ALTER TABLE photos ALTER COLUMN booth_id SET NOT NULL;
+WHERE photos.event_id = events.id AND photos.booth_id IS NULL AND photos.source_type = 'booth';
+ALTER TABLE photos ALTER COLUMN booth_id DROP NOT NULL;
 ALTER TABLE photos DROP CONSTRAINT IF EXISTS photos_event_id_upload_key_key;
 
 CREATE TABLE IF NOT EXISTS event_assets (
@@ -170,6 +171,39 @@ ALTER TABLE events ALTER COLUMN event_date SET DEFAULT ((CURRENT_TIMESTAMP AT TI
 ALTER TABLE events ALTER COLUMN event_date SET NOT NULL;
 ALTER TABLE events ADD COLUMN IF NOT EXISTS uploads_closed_at timestamptz;
 ALTER TABLE events ADD COLUMN IF NOT EXISTS upload_closure_reason text;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS is_historical boolean NOT NULL DEFAULT false
+    CHECK (NOT is_historical OR uploads_closed_at IS NOT NULL);
+
+CREATE TABLE IF NOT EXISTS historical_sessions (
+    id uuid PRIMARY KEY,
+    name text NOT NULL,
+    event_date date NOT NULL,
+    ratio text NOT NULL CHECK (ratio IN ('original', '16:9', '3:2', '4:3', '1:1', '9:16')),
+    visibility text NOT NULL CHECK (visibility IN ('private', 'link', 'public')),
+    overlay bytea,
+    logo bytea
+);
+
+CREATE TABLE IF NOT EXISTS historical_import_batches (
+    id uuid PRIMARY KEY,
+    event_id uuid NOT NULL REFERENCES historical_sessions (id),
+    created_by uuid NOT NULL REFERENCES gallery_accounts (id),
+    archive_name text NOT NULL,
+    inbox_stat jsonb,
+    include_purged boolean NOT NULL DEFAULT false,
+    state text NOT NULL DEFAULT 'draft' CHECK (state IN ('draft', 'queued', 'running', 'complete', 'failed')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    processed integer NOT NULL DEFAULT 0,
+    total integer NOT NULL DEFAULT 0,
+    added integer NOT NULL DEFAULT 0,
+    duplicates integer NOT NULL DEFAULT 0,
+    error text,
+    UNIQUE (id, event_id)
+);
+
+CREATE INDEX IF NOT EXISTS historical_import_pending ON historical_import_batches (created_at, id)
+    WHERE state IN ('queued', 'running');
 
 CREATE TABLE IF NOT EXISTS recovery_manifests (
     booth_id uuid PRIMARY KEY REFERENCES booths (id) ON DELETE CASCADE,
@@ -333,16 +367,19 @@ CREATE TABLE IF NOT EXISTS event_upload_feed (
 
 ALTER TABLE photos ADD COLUMN IF NOT EXISTS origin_event_id uuid;
 ALTER TABLE photos ADD COLUMN IF NOT EXISTS origin_booth_session_id text;
+ALTER TABLE photos ADD COLUMN IF NOT EXISTS import_batch_id uuid;
+ALTER TABLE photos ADD COLUMN IF NOT EXISTS import_sha256 text;
 
 UPDATE photos
 SET origin_event_id = binding.event_id, origin_booth_session_id = binding.booth_session_id
 FROM event_booths AS binding
-WHERE photos.origin_event_id IS NULL AND photos.origin_booth_session_id IS NULL
+WHERE photos.source_type = 'booth' AND photos.origin_event_id IS NULL AND photos.origin_booth_session_id IS NULL
     AND photos.event_id = binding.event_id AND photos.booth_id = binding.booth_id;
 
 DO $$
 BEGIN
-    IF EXISTS (SELECT 1 FROM photos WHERE origin_event_id IS NULL OR origin_booth_session_id IS NULL) THEN
+    IF EXISTS (SELECT 1 FROM photos WHERE source_type = 'booth'
+               AND (origin_event_id IS NULL OR origin_booth_session_id IS NULL OR booth_id IS NULL)) THEN
         RAISE EXCEPTION 'Cannot migrate capture origins: one or more photos lack an original booth session binding';
     END IF;
     IF NOT EXISTS (
@@ -358,17 +395,39 @@ BEGIN
 END
 $$;
 
-ALTER TABLE photos ALTER COLUMN origin_event_id SET NOT NULL;
-ALTER TABLE photos ALTER COLUMN origin_booth_session_id SET NOT NULL;
+ALTER TABLE photos ALTER COLUMN origin_event_id DROP NOT NULL;
+ALTER TABLE photos ALTER COLUMN origin_booth_session_id DROP NOT NULL;
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'photos'::regclass
+                   AND conname = 'photos_source_integrity') THEN
+        ALTER TABLE photos ADD CONSTRAINT photos_source_integrity CHECK (
+            (source_type = 'booth' AND booth_id IS NOT NULL AND origin_event_id IS NOT NULL
+                AND origin_booth_session_id IS NOT NULL AND import_batch_id IS NULL AND import_sha256 IS NULL)
+            OR (source_type = 'historical_import' AND booth_id IS NULL AND origin_event_id IS NULL
+                AND origin_booth_session_id IS NULL AND import_batch_id IS NOT NULL
+                AND import_sha256 IS NOT NULL AND import_sha256 ~ '^[0-9a-f]{64}$')
+        );
+        ALTER TABLE photos ADD CONSTRAINT photos_import_batch_event
+            FOREIGN KEY (import_batch_id, event_id) REFERENCES historical_import_batches (id, event_id);
+    END IF;
+END
+$$;
+CREATE UNIQUE INDEX IF NOT EXISTS photos_import_active_digest ON photos (event_id, import_sha256)
+    WHERE source_type = 'historical_import' AND purged_at IS NULL;
+CREATE INDEX IF NOT EXISTS photos_import_digest ON photos (event_id, import_sha256)
+    WHERE source_type = 'historical_import';
 CREATE UNIQUE INDEX IF NOT EXISTS photos_origin_upload_key
     ON photos (booth_id, origin_booth_session_id, upload_key);
 DROP INDEX IF EXISTS photos_booth_upload_key;
 
 CREATE OR REPLACE FUNCTION preserve_photo_origin() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    IF (NEW.booth_id, NEW.origin_booth_session_id, NEW.origin_event_id, NEW.upload_key)
+    IF (NEW.booth_id, NEW.origin_booth_session_id, NEW.origin_event_id, NEW.upload_key,
+        NEW.source_type, NEW.import_batch_id, NEW.import_sha256)
         IS DISTINCT FROM
-        (OLD.booth_id, OLD.origin_booth_session_id, OLD.origin_event_id, OLD.upload_key) THEN
+        (OLD.booth_id, OLD.origin_booth_session_id, OLD.origin_event_id, OLD.upload_key,
+        OLD.source_type, OLD.import_batch_id, OLD.import_sha256) THEN
         RAISE EXCEPTION 'Cannot change a capture origin' USING ERRCODE = 'check_violation';
     END IF;
     RETURN NEW;
@@ -376,5 +435,6 @@ END
 $$;
 
 CREATE OR REPLACE TRIGGER photos_preserve_origin
-    BEFORE UPDATE OF booth_id, origin_booth_session_id, origin_event_id, upload_key ON photos
+    BEFORE UPDATE OF booth_id, origin_booth_session_id, origin_event_id, upload_key, source_type,
+        import_batch_id, import_sha256 ON photos
     FOR EACH ROW EXECUTE FUNCTION preserve_photo_origin();
