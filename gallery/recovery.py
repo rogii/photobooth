@@ -225,7 +225,7 @@ def register_recovery(app, database, authenticated_booth, session_id, can_manage
         if not can_manage_event(event_id):
             abort(403)
         connection = database()
-        event = connection.execute("SELECT * FROM events WHERE id = %s", (event_id,)).fetchone()
+        event = connection.execute("SELECT * FROM events WHERE id = %s AND deleted_at IS NULL", (event_id,)).fetchone()
         if not event:
             abort(404)
         if event["is_historical"]:
@@ -246,7 +246,7 @@ def register_recovery(app, database, authenticated_booth, session_id, can_manage
                         """
                         UPDATE events SET uploads_closed_at = CASE WHEN %s THEN now() END,
                             upload_closure_reason = %s
-                        WHERE id = %s AND (uploads_closed_at IS NOT NULL) <> %s
+                        WHERE id = %s AND deleted_at IS NULL AND (uploads_closed_at IS NOT NULL) <> %s
                         """, (action == "close", reason if action == "close" else None, event_id, action == "close"),
                     )
                     if changed.rowcount:

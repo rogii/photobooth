@@ -30,7 +30,7 @@ def save_event_access(connection, account_id, *, allow_assignments):
         saved = connection.execute(
             """
             INSERT INTO gallery_account_events (account_id, event_id)
-            SELECT %s, id FROM events WHERE id = ANY(%s)
+            SELECT %s, id FROM events WHERE deleted_at IS NULL AND id = ANY(%s)
             """, (account_id, list(ids)),
         )
         if saved.rowcount != len(ids):
@@ -72,7 +72,7 @@ def register_account_admin(app, database, current_account, is_owner, check_csrf,
 
     def account_editor(target=None):
         events = database().execute(
-            "SELECT id, name, event_date FROM events ORDER BY event_date DESC, created_at DESC, id DESC",
+            "SELECT id, name, event_date FROM events WHERE deleted_at IS NULL ORDER BY event_date DESC, created_at DESC, id DESC",
         ).fetchall()
         return render_template(
             "account-editor.html", target=target, roles=ASSIGNABLE_ROLES, events=events,

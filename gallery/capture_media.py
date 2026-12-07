@@ -8,7 +8,7 @@ import zipfile
 from itertools import islice
 from pathlib import Path
 
-from flask import Response, abort, current_app, jsonify, redirect, request, send_from_directory, url_for
+from flask import Response, abort, current_app, jsonify, redirect, render_template, request, send_from_directory, url_for
 from PIL import Image, ImageOps, UnidentifiedImageError
 from werkzeug.utils import secure_filename
 
@@ -88,7 +88,7 @@ def find_capture_by_digest(connection, booth_id, source_id, filename, digests):
     ), None)
 
 
-def purge_capture(connection, photo, root):
+def purge_capture(connection, photo, root, *, purge_on_booth=True):
     directory = root / str(photo["id"])
     digest = photo["purge_sha256"] or original_digest(directory / "original.jpg")
     try:
@@ -99,9 +99,47 @@ def purge_capture(connection, photo, root):
     connection.execute(
         """
         UPDATE photos SET purged_at = COALESCE(purged_at, now()), purge_sha256 = %s,
-            deleted_at = COALESCE(deleted_at, now()) WHERE id = %s
-        """, (digest, photo["id"]),
+            deleted_at = COALESCE(deleted_at, now()), purge_on_booth = %s WHERE id = %s
+        """, (digest, purge_on_booth, photo["id"]),
     )
+
+
+def purge_deleted_event_captures(connection, root, *, limit=25):
+    pending = connection.execute(
+        """
+        SELECT photo.id FROM events AS event JOIN photos AS photo ON photo.event_id = event.id
+        WHERE event.deleted_at IS NOT NULL AND photo.purged_at IS NULL
+        ORDER BY event.deleted_at, photo.id LIMIT %s
+        """, (limit,),
+    ).fetchall()
+    purged = False
+    for row in pending:
+        with connection.transaction():
+            photo = connection.execute(
+                "SELECT id, purge_sha256 FROM photos WHERE id = %s AND purged_at IS NULL FOR UPDATE SKIP LOCKED",
+                (row["id"],),
+            ).fetchone()
+            if photo:
+                purge_capture(connection, photo, root, purge_on_booth=False)
+                purged = True
+    return purged
+
+
+def active_event_displays(connection, event_id):
+    return connection.execute(
+        """
+        SELECT tv.id, tv.name FROM tv_display_status AS status
+        JOIN tv_displays AS tv ON tv.id = status.display_id
+        JOIN photos AS photo ON photo.id = status.current_photo_id
+        JOIN tv_assignments AS assignment ON assignment.display_id = tv.id AND assignment.event_id = photo.event_id
+        WHERE photo.event_id = %s AND tv.revoked_at IS NULL AND status.last_seen > now() - interval '30 seconds'
+        ORDER BY lower(tv.name), tv.id
+        """, (event_id,),
+    ).fetchall()
+
+
+def deletion_review(event_id, displays):
+    return hashlib.sha256("|".join([str(event_id), *(str(tv["id"]) for tv in displays)]).encode()).hexdigest()
 
 
 def capture_files(photo, root):
@@ -180,6 +218,7 @@ def stream_zip(entries):
 
 def register_capture_media(app, database, authenticated_booth, event_record, is_admin, check_csrf, audit_action):
     def photo_record(event_id, photo_id, *, lock=False):
+        event_record(event_id)
         row = database().execute(
             "SELECT * FROM photos WHERE id = %s AND event_id = %s" + (" FOR UPDATE" if lock else ""),
             (photo_id, event_id),
@@ -197,11 +236,14 @@ def register_capture_media(app, database, authenticated_booth, event_record, is_
         connection = database()
         booth_id = authenticated_booth(connection)
         capture = connection.execute(
-            "SELECT purged_at FROM photos WHERE id = %s AND booth_id = %s", (photo_id, booth_id),
+            """
+            SELECT photo.purged_at, event.deleted_at FROM photos AS photo JOIN events AS event ON event.id = photo.event_id
+            WHERE photo.id = %s AND photo.booth_id = %s
+            """, (photo_id, booth_id),
         ).fetchone()
         if not capture:
             abort(404)
-        if capture["purged_at"]:
+        if capture["purged_at"] or capture["deleted_at"]:
             abort(410)
         root = app.config["MEDIA_ROOT"]
         directory = root / str(photo_id)
@@ -216,12 +258,15 @@ def register_capture_media(app, database, authenticated_booth, event_record, is_
                 save_previews(image, temporary)
             with connection.transaction():
                 capture = connection.execute(
-                    "SELECT purged_at FROM photos WHERE id = %s AND booth_id = %s FOR UPDATE",
+                    """
+                    SELECT photo.purged_at, event.deleted_at FROM photos AS photo JOIN events AS event ON event.id = photo.event_id
+                    WHERE photo.id = %s AND photo.booth_id = %s FOR SHARE OF event FOR UPDATE OF photo
+                    """,
                     (photo_id, booth_id),
                 ).fetchone()
                 if not capture:
                     abort(404)
-                if capture["purged_at"]:
+                if capture["purged_at"] or capture["deleted_at"]:
                     abort(410)
                 if not directory.is_dir():
                     abort(409, description="Upload the capture original first.")
@@ -271,6 +316,7 @@ def register_capture_media(app, database, authenticated_booth, event_record, is_
                    photos.upload_key, photos.origin_booth_session_id AS session_id
             FROM photos
             WHERE photos.booth_id = %s AND photos.purged_at IS NOT NULL AND photos.purge_ack_at IS NULL
+                AND photos.purge_on_booth
             ORDER BY photos.purged_at, photos.id LIMIT 50
             """, (booth_id,),
         ).fetchall()
@@ -388,3 +434,53 @@ def register_capture_media(app, database, authenticated_booth, event_record, is_
             stream_zip(entries), mimetype="application/zip",
             headers={"Content-Disposition": f'attachment; filename="{event_name}.zip"'},
         )
+
+    @app.route("/admin/events/<uuid:event_id>/delete", methods=["GET", "POST"])
+    def delete_event(event_id):
+        if not is_admin():
+            abort(403)
+        connection = database()
+        if request.method == "POST":
+            check_csrf()
+            if request.form.get("confirm") != "1":
+                abort(400, description="Confirm permanent deletion.")
+        with connection.transaction():
+            if request.method == "POST":
+                # TV state updates lock the same display row before reporting the current photo.
+                connection.execute(
+                    """
+                    SELECT tv.id FROM tv_displays AS tv JOIN tv_assignments AS assignment ON assignment.display_id = tv.id
+                    WHERE assignment.event_id = %s ORDER BY tv.id FOR UPDATE OF tv
+                    """, (event_id,),
+                ).fetchall()
+            event = connection.execute(
+                "SELECT id, name, event_date FROM events WHERE id = %s AND deleted_at IS NULL"
+                + (" FOR UPDATE" if request.method == "POST" else ""), (event_id,),
+            ).fetchone()
+            if not event:
+                abort(404)
+            displays = active_event_displays(connection, event_id)
+            review = deletion_review(event_id, displays)
+            if request.method == "POST" and request.form.get("review") == review:
+                connection.execute(
+                    """
+                    UPDATE events SET deleted_at = now(), uploads_closed_at = COALESCE(uploads_closed_at, now()),
+                        is_public = false, is_link_shared = false, guest_password_hash = NULL WHERE id = %s
+                    """, (event_id,),
+                )
+                connection.execute(
+                    """
+                    WITH removed AS (DELETE FROM tv_assignments WHERE event_id = %s RETURNING display_id)
+                    UPDATE tv_displays SET config_revision = config_revision + 1
+                    WHERE id IN (SELECT display_id FROM removed)
+                    """, (event_id,),
+                )
+                connection.execute("DELETE FROM event_assets WHERE event_id = %s", (event_id,))
+                connection.execute(
+                    "UPDATE historical_sessions SET overlay = NULL, logo = NULL WHERE id = %s", (event_id,),
+                )
+                audit_action(connection, event_id, "Session permanently deleted from Gallery", detail=event["name"])
+                return redirect(url_for("admin"), code=303)
+        return render_template(
+            "delete-event.html", event=event, displays=displays, review=review, changed=request.method == "POST",
+        ), 409 if request.method == "POST" else 200

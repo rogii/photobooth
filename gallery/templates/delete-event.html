@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}{{ gallery_t("Delete session") }} | Photobooth Gallery{% endblock %}
+{% block content %}
+  <h1>{{ gallery_t("Delete session") }}</h1>
+  <p><strong>{{ event.name }}</strong> · <time datetime="{{ event.event_date }}">{{ event.event_date }}</time></p>
+  <p>{{ gallery_t("This permanently removes the session and its Gallery captures, closes uploads, and removes it from TV assignments. Copies on booths and in backups are kept.") }}</p>
+  {% if changed %}
+    <p role="alert">{{ gallery_t("TV playback changed. Review the current status before confirming again.") }}</p>
+  {% endif %}
+  {% if displays %}
+    <section aria-labelledby="active-tvs">
+      <h2 id="active-tvs">{{ gallery_t("TVs currently showing this session") }}</h2>
+      <p>{{ gallery_t("These displays will stop showing this session after you delete it.") }}</p>
+      <ul>
+        {% for display in displays %}<li>{{ display.name }}</li>{% endfor %}
+      </ul>
+    </section>
+  {% else %}
+    <p>{{ gallery_t("No online TVs are currently showing this session.") }}</p>
+  {% endif %}
+  <form method="post">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="review" value="{{ review }}">
+    <a href="{{ url_for('browse', event_id=event.id) }}">{{ gallery_t("Cancel") }}</a>
+    <button type="submit" name="confirm" value="1">{{ gallery_t("Permanently delete session") }}</button>
+  </form>
+{% endblock %}

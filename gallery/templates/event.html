@@ -7,6 +7,7 @@
   {% if admin %}
     <nav class="event-actions" aria-label='{{ gallery_t("Event actions") }}'>
       <a href="{{ url_for('download_event_zip', event_id=event.id) }}">{{ gallery_t("Download event ZIP") }}</a>
+      <a href="{{ url_for('delete_event', event_id=event.id) }}">{{ gallery_t("Delete session…") }}</a>
     </nav>
   {% endif %}
   {% if event.is_public or event.is_link_shared or event.guest_password_hash %}

@@ -64,7 +64,15 @@ def assignments(connection, display_id):
     )}
 
 
-def save_assignments(connection, display_id, configured):
+def save_assignments(connection, display_id, configured, *, allow_removed=False):
+    if configured:
+        available = connection.execute(
+            "SELECT id FROM events WHERE id = ANY(%s) AND deleted_at IS NULL ORDER BY id FOR SHARE",
+            (list(configured),),
+        ).fetchall()
+        if len(available) != len(configured) and not allow_removed:
+            abort(409, description="A selected session was deleted. Review the assignments again.")
+        configured = {row["id"]: configured[row["id"]] for row in available}
     connection.execute("DELETE FROM tv_assignments WHERE display_id = %s", (display_id,))
     with connection.cursor() as cursor:
         cursor.executemany(
@@ -79,7 +87,9 @@ def edit_assignments(connection):
     if None in ids or (live is not None and live not in ids):
         abort(400, description="Select an assigned event as the Live source.")
     if ids:
-        found = connection.execute("SELECT id, is_historical FROM events WHERE id = ANY(%s)", (list(ids),)).fetchall()
+        found = connection.execute(
+            "SELECT id, is_historical FROM events WHERE deleted_at IS NULL AND id = ANY(%s)", (list(ids),),
+        ).fetchall()
         if len(found) != len(ids):
             abort(400)
         if any(event["id"] == live and event["is_historical"] for event in found):
@@ -116,7 +126,7 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
                     (pending["id"], pending["approved_name"], session_digest(credential)),
                 )
                 if pending["approved_event_id"]:
-                    save_assignments(connection, pending["id"], {pending["approved_event_id"]: (1, False)})
+                    save_assignments(connection, pending["id"], {pending["approved_event_id"]: (1, False)}, allow_removed=True)
                 connection.execute("DELETE FROM tv_pairings WHERE id = %s", (pending["id"],))
                 response = jsonify(state="paired")
                 device_cookie(response, DEVICE_COOKIE, credential, DEVICE_SECONDS)
@@ -186,8 +196,9 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
         if not token_hash or not database().execute(
             f"""
             SELECT 1 FROM tv_displays JOIN tv_assignments ON tv_assignments.display_id = tv_displays.id
-            JOIN photos ON photos.event_id = tv_assignments.event_id
-            WHERE credential_hash = %s AND revoked_at IS NULL AND photos.id = %s AND {PHOTO_ELIGIBLE}
+            JOIN photos AS photo ON photo.event_id = tv_assignments.event_id
+            JOIN events ON events.id = photo.event_id
+            WHERE credential_hash = %s AND revoked_at IS NULL AND photo.id = %s AND events.deleted_at IS NULL AND {PHOTO_ELIGIBLE}
             """, (token_hash, photo_id),
         ).fetchone():
             abort(404)
@@ -195,7 +206,9 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
 
     def event_choice(connection):
         event_id = optional_uuid(request.form.get("event_id"))
-        if event_id and not connection.execute("SELECT id FROM events WHERE id = %s", (event_id,)).fetchone():
+        if event_id and not connection.execute(
+            "SELECT id FROM events WHERE id = %s AND deleted_at IS NULL", (event_id,),
+        ).fetchone():
             abort(400)
         return event_id
 
@@ -246,7 +259,7 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
         events = connection.execute(
             """
             SELECT id, name, event_date, is_public, is_link_shared, is_historical, guest_password_hash IS NOT NULL AS enabled
-            FROM events ORDER BY event_date DESC, created_at DESC, id DESC
+            FROM events WHERE deleted_at IS NULL ORDER BY event_date DESC, created_at DESC, id DESC
             """,
         ).fetchall()
         for display in displays:

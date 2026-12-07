@@ -171,6 +171,7 @@ ALTER TABLE events ALTER COLUMN event_date SET DEFAULT ((CURRENT_TIMESTAMP AT TI
 ALTER TABLE events ALTER COLUMN event_date SET NOT NULL;
 ALTER TABLE events ADD COLUMN IF NOT EXISTS uploads_closed_at timestamptz;
 ALTER TABLE events ADD COLUMN IF NOT EXISTS upload_closure_reason text;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
 ALTER TABLE events ADD COLUMN IF NOT EXISTS is_historical boolean NOT NULL DEFAULT false
     CHECK (NOT is_historical OR uploads_closed_at IS NOT NULL);
 
@@ -313,6 +314,8 @@ CREATE TABLE IF NOT EXISTS tv_display_status (
 );
 
 ALTER TABLE photos ADD COLUMN IF NOT EXISTS purged_at timestamptz;
+ALTER TABLE photos ADD COLUMN IF NOT EXISTS purge_on_booth boolean NOT NULL DEFAULT true;
+CREATE INDEX IF NOT EXISTS photos_gallery_purge_pending ON photos (event_id, id) WHERE purged_at IS NULL;
 ALTER TABLE photos ADD COLUMN IF NOT EXISTS purge_sha256 text;
 ALTER TABLE photos ADD COLUMN IF NOT EXISTS purge_ack_at timestamptz;
 CREATE INDEX IF NOT EXISTS photos_pending_purge ON photos (booth_id, purged_at)

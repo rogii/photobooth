@@ -56,6 +56,7 @@ Only the Owner can assign roles and grant event access to named accounts. A hist
 | Create events, import or append historical batches and reassign queued uploads | Yes | Yes | — | — |
 | Publish events or change guest passwords | Yes | Yes | — | — |
 | Download originals or event ZIPs, move captures to Deleted or purge them | Yes | Yes | — | — |
+| Permanently delete a session and its Gallery captures | Yes | Yes | — | — |
 | Edit event details, branding and slideshow settings | All | All | Assigned | — |
 | Close or reopen ordinary events | All | All | Assigned | — |
 | Review reports and hide or unhide captures | All | All | Assigned | — |
@@ -255,6 +256,12 @@ Photos moved to **Deleted** at the booth still upload as a complete capture grou
 
 To erase a capture, open **Deleted**, expand **Delete permanently…** on the capture, and confirm. This removes the Gallery's files, including the original, overlay and sequence shots. The originating booth erases its copies when it next connects. A permanent deletion initiated on a booth also syncs to the Gallery. Permanently deleted captures are excluded from future ZIP downloads. Copies already in backups, downloaded ZIPs, or on a camera card are outside this action.
 
+### Delete a session from Gallery
+
+The Owner and Admins can choose **Delete session…** from Gallery Admin or the session page. The confirmation names any online TVs currently showing a capture from that session. Gallery checks again when you confirm and asks you to review the warning again if the list changed.
+
+Deletion immediately closes booth uploads, invalidates the session link, and removes all TV assignments for the session. A background worker permanently removes its Gallery media. Booth copies, existing backups and downloaded ZIPs are kept. Gallery preserves a record of the deleted session and its capture origins so a booth cannot restore the session by retrying an upload.
+
 ### Configure off-device backups
 
 Backups start unconfigured. When a NAS or another Linux host is available, create a dedicated account with SSH access and write permission to a private backup directory. Install rsync on the destination. On the Gallery Pi, create a dedicated key:
@@ -399,7 +406,7 @@ The current release covers booth registration and administration, shared events,
 5. Implemented closing and reopening, persistent booth holds, and recovery across Gallery and both booth admin surfaces.
 6. Implemented historical ZIP imports, preview, background batch processing, and the SCP inbox.
 7. Add Pi setup, GPIO controls and regular automatic TV voting.
-8. Add retention controls.
+8. Implemented manual session deletion with a warning for displays currently showing it.
 
 ### Acceptance checks for the planned features
 
