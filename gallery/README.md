@@ -6,7 +6,7 @@ Photobooth Gallery is a separately hosted web app for browsing photos uploaded b
 
 ## Planned capabilities
 
-- Set up a named Owner at installation. Additional Admin, Event coordinator and User roles are planned. [Account setup and permissions](#gallery-owner-and-planned-roles)
+- Set up a named Owner at installation. The Owner can invite Admins, Event coordinators and Users. [Account setup and permissions](#gallery-accounts-and-roles)
 - Provide fullscreen playback across one or more sessions per paired TV display, with weighted rotation and an optional Live session.
 - Favor upvoted captures in regular playback. Each TV has its own configurable rotation cycle, defaulting to 12 hours.
 - Allow one TV upvote per regular automatic appearance. Live views in Gallery and on TVs are read-only, with no upvotes or reports.
@@ -25,7 +25,7 @@ Photobooth Gallery is a separately hosted web app for browsing photos uploaded b
 
 Deploy the Gallery independently of the booth and the planned [TV Display](../tv-display/). The booth handles capture and upload retries, and the Gallery keeps browsing available when a booth is offline.
 
-## Gallery Owner and planned roles
+## Gallery accounts and roles
 
 ### Create the Owner during installation
 
@@ -35,20 +35,20 @@ Run `sudo -u photobooth_gallery galleryctl verify-owner` to check the credential
 
 For an existing Gallery, stage the new release separately from the running app. Use its Flask CLI with the existing service environment and database credentials to run `init-db`, `setup-owner` and `verify-owner` as `photobooth_gallery`. After verifying the account, install the new release, remove the `GALLERY_ADMIN_PASSWORD` entry from `/etc/photobooth-gallery.env`, and restart the Gallery service. Keep the existing application signing key. Shared-password credentials and administrator cookies lose access at cutover. Guest access and booth credentials still work.
 
-To recover access, run `sudo -u photobooth_gallery galleryctl reset-owner-password` on the Gallery host. This resets the existing account and signs it out of all browsers. The Owner can use all current Gallery administration features. Additional accounts, event assignments, and finer permissions are planned.
+To recover access, run `sudo -u photobooth_gallery galleryctl reset-owner-password` on the Gallery host. This resets the existing account and signs it out of all browsers.
 
-### Planned account management and event access
+### Account management and event access
 
 1. Sign in as Owner and open **Gallery Admin → Users**. Choose **Add user**, enter a unique username and select **Admin**, **Event coordinator** or **User**. Default to **User** with no private events selected.
 2. For a coordinator or user, select events by name and date. Review the effective access before saving. Only the Owner can change these assignments. New events start with no coordinator or user assignments.
-3. Give the new account holder a short-lived, single-use setup link to choose a personal password. The Owner can invalidate or replace an unused link. There is no public registration. Anyone signed in can change their own password after confirming the current one.
-4. The Owner can change a role, edit event access, issue a password reset or disable an account. Require the Owner to reauthenticate for these changes. On role changes, review event assignments afresh so a promotion cannot silently turn viewing access into management rights. Disable access immediately and retain the account ID for audit history.
+3. Give the account holder the single-use setup link privately. It expires in one hour. The Owner can cancel it or issue a replacement. Signed-in users can change their password by confirming the current one.
+4. Open an account to change its role, edit event access, issue a password reset link, or disable it. Enter the Owner password to confirm. A role change clears the old event assignments. Save the new role and then select the events it should have. Permissions, password, and status changes revoke the account's existing browser sessions.
 
 The Owner cannot be disabled, demoted, deleted or created through **Users**.
 
 ### Permission matrix
 
-Only the Owner can assign roles and grant event access to named accounts. The Owner and Admins can select what a paired TV plays and configure guest sharing.
+Only the Owner can assign roles and grant event access to named accounts. TV pairing, historical imports, and session closing and recovery in the matrix describe planned features.
 
 | Gallery action | Owner | Admin | Event coordinator | User |
 |---|:---:|:---:|:---:|:---:|
@@ -74,8 +74,8 @@ Only the Owner can assign roles and grant event access to named accounts. The Ow
 
 - Store a stable account ID, unique case-insensitive username, salted password hash, role and enabled state in PostgreSQL. Store event assignments as unique account and event pairs. Keep passwords out of command arguments, environment files, logs and cookies. Store only hashes of setup and reset tokens.
 - Use a shared sign-in form with generic failure messages, rate limits by username and client address, CSRF protection and secure session cookies. Invalidate existing sessions and outstanding setup or reset links when passwords, roles, assignments or account status change. Exclude active sessions and temporary tokens from backups.
-- Replace the shared `is_admin()` check with server-side permission checks for the action and target event or device. Deny unlisted actions by default. Filter lists, counts, report reasons, previews, media and exports before returning results. Reject unauthorized fields in combined forms, such as a coordinator submitting a visibility change alongside a title edit.
-- Keep Gallery accounts separate from booth credentials, TV credentials, local booth PINs and guest passwords. A device credential cannot sign in as a person. Record the acting account, time, action, affected resource and outcome for permission changes, enrollment, recovery and destructive actions. Keep secrets out of audit records.
+- Gallery checks access on the server for each action. Event access scopes apply to every event page, list, report, and media request. Coordinators can edit event details but cannot change guest sharing.
+- Gallery accounts are separate from booth credentials, local booth PINs and guest passwords. The Owner's account activity view records successful account changes, web-based booth enrollment and credential changes, guest access changes, and capture moderation and deletion.
 
 ## Raspberry Pi setup
 
@@ -92,7 +92,7 @@ sudo useradd --system --user-group --home-dir /var/lib/photobooth-gallery \
   --shell /usr/sbin/nologin photobooth_gallery
 sudo install -d -m 0755 /opt/photobooth-gallery
 sudo install -d -o photobooth_gallery -g photobooth_gallery -m 0700 /var/lib/photobooth-gallery/media
-sudo install -m 0644 gallery/app.py gallery/backup.py gallery/booth_admin.py gallery/capture_media.py gallery/localization.py gallery/owner_auth.py gallery/schema.sql gallery/requirements.txt /opt/photobooth-gallery/
+sudo install -m 0644 gallery/account_admin.py gallery/app.py gallery/backup.py gallery/booth_admin.py gallery/capture_media.py gallery/localization.py gallery/owner_auth.py gallery/schema.sql gallery/requirements.txt /opt/photobooth-gallery/
 sudo cp -R gallery/templates gallery/static gallery/locales /opt/photobooth-gallery/
 sudo install -m 0755 gallery/deploy/galleryctl /usr/local/bin/galleryctl
 
@@ -374,7 +374,7 @@ The upload API authenticates each booth, enforces request and image size limits,
 
 The current release covers booth registration and administration, shared events, booth uploads, event browsing and slideshows, event branding, backups, capture upvotes, and report review.
 
-1. Add named accounts beyond the Owner, event assignments and permission checks across Gallery routes. Local Owner setup, sign-in and recovery are implemented.
+1. Implemented Owner setup and recovery, named accounts, event assignments, and permissions for existing Gallery features.
 2. Migrate event dates and upload locks. Capture origins are already implemented.
 3. Add browser pairing, revocation, TV administration and basic playback.
 4. Add multiple assignments, copying, weighted cycles, Gallery upvotes and read-only Live playback.

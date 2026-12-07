@@ -177,7 +177,7 @@ def stream_zip(entries):
     yield from output.drain()
 
 
-def register_capture_media(app, database, authenticated_booth, event_record, is_admin, check_csrf):
+def register_capture_media(app, database, authenticated_booth, event_record, is_admin, check_csrf, audit_action):
     def photo_record(event_id, photo_id, *, lock=False):
         row = database().execute(
             "SELECT * FROM photos WHERE id = %s AND event_id = %s" + (" FOR UPDATE" if lock else ""),
@@ -330,8 +330,11 @@ def register_capture_media(app, database, authenticated_booth, event_record, is_
         if not is_admin():
             abort(403)
         check_csrf()
-        photo_record(event_id, photo_id)
-        database().execute("UPDATE photos SET deleted_at = COALESCE(deleted_at, now()) WHERE id = %s", (photo_id,))
+        connection = database()
+        with connection.transaction():
+            photo_record(event_id, photo_id, lock=True)
+            connection.execute("UPDATE photos SET deleted_at = COALESCE(deleted_at, now()) WHERE id = %s", (photo_id,))
+            audit_action(connection, photo_id, "Capture moved to Deleted")
         view = request.form.get("view")
         return redirect(url_for(
             "browse", event_id=event_id, page=request.form.get("page", 1, type=int),
@@ -351,6 +354,7 @@ def register_capture_media(app, database, authenticated_booth, event_record, is_
             if not (photo["booth_deleted"] or photo["deleted_at"]):
                 abort(409, description="Move the capture to Deleted first.")
             purge_capture(connection, photo, app.config["MEDIA_ROOT"])
+            audit_action(connection, photo_id, "Capture permanently deleted")
         return redirect(url_for("browse", event_id=event_id, view="deleted"), code=303)
 
     @app.get("/admin/events/<uuid:event_id>/download")

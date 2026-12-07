@@ -43,6 +43,8 @@ CREATE TABLE IF NOT EXISTS gallery_accounts (
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS gallery_single_owner ON gallery_accounts (role) WHERE role = 'owner';
+ALTER TABLE gallery_accounts ALTER COLUMN password_hash DROP NOT NULL;
+ALTER TABLE gallery_accounts ADD COLUMN IF NOT EXISTS enabled boolean NOT NULL DEFAULT true;
 
 CREATE TABLE IF NOT EXISTS gallery_account_sessions (
     token_hash bytea PRIMARY KEY,
@@ -52,6 +54,26 @@ CREATE TABLE IF NOT EXISTS gallery_account_sessions (
 
 CREATE INDEX IF NOT EXISTS gallery_account_sessions_expiry ON gallery_account_sessions (expires_at);
 CREATE INDEX IF NOT EXISTS gallery_account_sessions_account ON gallery_account_sessions (account_id);
+
+CREATE TABLE IF NOT EXISTS gallery_account_events (
+    account_id uuid NOT NULL REFERENCES gallery_accounts (id) ON DELETE CASCADE,
+    event_id uuid NOT NULL REFERENCES events (id) ON DELETE CASCADE,
+    PRIMARY KEY (account_id, event_id)
+);
+
+CREATE TABLE IF NOT EXISTS gallery_account_links (
+    token_hash bytea PRIMARY KEY,
+    account_id uuid NOT NULL UNIQUE REFERENCES gallery_accounts (id) ON DELETE CASCADE,
+    expires_at timestamptz NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS gallery_account_audit (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    actor_id uuid NOT NULL REFERENCES gallery_accounts (id),
+    resource_id uuid NOT NULL,
+    action text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
 
 CREATE TABLE IF NOT EXISTS backup_settings (
     singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),

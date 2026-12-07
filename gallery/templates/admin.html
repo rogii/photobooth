@@ -3,7 +3,9 @@
 {% block title %}{{ gallery_t("Manage events") }} | Photobooth Gallery{% endblock %}
 {% block content %}
   <h1>{{ gallery_t("Manage events") }}</h1>
-  <p><a href="{{ url_for('prepare_event') }}">{{ gallery_t("Prepare an event") }}</a> · <a href="{{ url_for('admin_logos') }}">{{ gallery_t("Manage logos") }}</a></p>
+  {% if is_admin() %}
+    <p><a href="{{ url_for('prepare_event') }}">{{ gallery_t("Prepare an event") }}</a> · <a href="{{ url_for('admin_logos') }}">{{ gallery_t("Manage logos") }}</a></p>
+  {% endif %}
   <section class="event" id="reported-captures" aria-labelledby="reports-heading">
     <h2 id="reports-heading">{{ gallery_t("Reported captures") }}</h2>
     <nav class="capture-views report-tabs" aria-label='{{ gallery_t("Reported captures") }}'>
@@ -16,7 +18,7 @@
       <ul class="photos report-captures">
         {% for report in reports %}
           <li class="capture-card">
-            {% if not report.purged_at %}
+            {% if report.available or (is_admin() and not report.purged_at) %}
             <a href="{{ url_for('photo', event_id=report.event_id, photo_id=report.id, variant='display') }}">
               <img src="{{ url_for('photo', event_id=report.event_id, photo_id=report.id, variant='thumb') }}"
                    alt="{{ gallery_t('View reported capture from {event}', event=report.event_name) }}" loading="lazy" decoding="async">
@@ -75,11 +77,11 @@
       <h2><a href="{{ url_for('browse', event_id=event.id) }}">{{ session_title(event, event_logos) }}</a></h2>
       <p>{{ event.booth_names | join(', ') if event.booth_names else gallery_t("Ready for booths to join") }} · {{ gallery_t("{count} photo" if event.photo_count == 1 else "{count} photos", count=event.photo_count) }} · {{ gallery_t("Public" if event.is_public else "Unlisted · guest password required" if event.enabled else "Private") }}</p>
       <p><a href="{{ url_for('prepare_event', event_id=event.id) }}">{{ gallery_t("Edit event and branding") }}</a>
-        · <a href="{{ url_for('download_event_zip', event_id=event.id) }}">{{ gallery_t("Download event ZIP") }}</a></p>
+        {% if is_admin() %} · <a href="{{ url_for('download_event_zip', event_id=event.id) }}">{{ gallery_t("Download event ZIP") }}</a>{% endif %}</p>
       {% if event.is_public or event.enabled %}
         {{ session_qr(event) }}
       {% endif %}
-      {% if not event.is_public %}
+      {% if is_admin() and not event.is_public %}
       <form method="post" action="{{ url_for('update_event', event_id=event.id) }}">
         <input type="hidden" name="csrf" value="{{ csrf_token() }}">
         <label for="password-{{ event.id }}">{{ gallery_t("New guest password") }}</label>

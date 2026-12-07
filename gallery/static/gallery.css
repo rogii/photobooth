@@ -250,3 +250,6 @@ body:has(.slideshow.is-fullscreen) { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
   .slideshow.is-fullscreen .slideshow-controls { transition: none; }
 }
+.account-link {
+  overflow-wrap: anywhere;
+}

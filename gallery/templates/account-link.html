@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}{{ gallery_t("Account link") }} | Photobooth Gallery{% endblock %}
+{% block content %}
+  <h1>{{ gallery_t("Account link") }}</h1>
+  <p>{{ gallery_t("Share this link privately with the account holder. It expires in one hour and can only be used once.") }}</p>
+  <p class="account-link"><a href="{{ link }}">{{ link }}</a></p>
+  <p><a href="{{ url_for('manage_accounts') }}">{{ gallery_t("Back to users") }}</a></p>
+{% endblock %}

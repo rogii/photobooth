@@ -8,7 +8,7 @@ import uuid
 import click
 from werkzeug.security import check_password_hash, generate_password_hash
 
-OWNER_SESSION_SECONDS = 12 * 60 * 60
+ACCOUNT_SESSION_SECONDS = 12 * 60 * 60
 DUMMY_PASSWORD_HASH = generate_password_hash(secrets.token_urlsafe(32))
 
 
@@ -24,29 +24,29 @@ def session_digest(token):
     return None
 
 
-def is_owner_session(connection, token_hash):
-    return bool(connection.execute(
+def account_for_session(connection, token_hash):
+    return connection.execute(
         """
-        SELECT 1 FROM gallery_account_sessions AS session
+        SELECT account.id, account.username, account.role FROM gallery_account_sessions AS session
         JOIN gallery_accounts AS account ON account.id = session.account_id
-        WHERE session.token_hash = %s AND session.expires_at > now() AND account.role = 'owner'
+        WHERE session.token_hash = %s AND session.expires_at > now() AND account.enabled
         """, (token_hash,),
-    ).fetchone())
+    ).fetchone()
 
 
-def authenticated_owner(connection, username, password, *, lock=False):
-    query = "SELECT id, password_hash FROM gallery_accounts WHERE username_key = %s AND role = 'owner'"
+def authenticated_account(connection, username, password, *, lock=False):
+    query = "SELECT id, role, password_hash FROM gallery_accounts WHERE username_key = %s AND enabled"
     if lock:
         query += " FOR SHARE"
     account = connection.execute(query, (username_key(username),)).fetchone()
-    password_hash = account["password_hash"] if account else DUMMY_PASSWORD_HASH
-    valid = len(password) <= 256 and check_password_hash(password_hash, password)
-    return account if valid else None
+    password_hash = account["password_hash"] if account else None
+    valid = len(password) <= 256 and check_password_hash(password_hash or DUMMY_PASSWORD_HASH, password)
+    return account if valid and password_hash else None
 
 
-def sign_in_owner(connection, username, password):
+def sign_in_account(connection, username, password):
     with connection.transaction():
-        account = authenticated_owner(connection, username, password, lock=True)
+        account = authenticated_account(connection, username, password, lock=True)
         if account is None:
             return None
         token = secrets.token_urlsafe(32)
@@ -55,9 +55,21 @@ def sign_in_owner(connection, username, password):
             """
             INSERT INTO gallery_account_sessions (token_hash, account_id, expires_at)
             VALUES (%s, %s, now() + make_interval(secs => %s))
-            """, (session_digest(token), account["id"], OWNER_SESSION_SECONDS),
+            """, (session_digest(token), account["id"], ACCOUNT_SESSION_SECONDS),
         )
     return token
+
+
+def revoke_account_access(connection, account_id):
+    connection.execute("DELETE FROM gallery_account_sessions WHERE account_id = %s", (account_id,))
+    connection.execute("DELETE FROM gallery_account_links WHERE account_id = %s", (account_id,))
+
+
+def record_account_action(connection, actor_id, resource_id, action):
+    connection.execute(
+        "INSERT INTO gallery_account_audit (actor_id, resource_id, action) VALUES (%s, %s, %s)",
+        (actor_id, resource_id, action),
+    )
 
 
 def require_terminal():
@@ -104,7 +116,8 @@ def register_owner_commands(app, database):
         require_terminal()
         username = click.prompt("Owner username")
         password = click.prompt("Owner password", hide_input=True)
-        if not authenticated_owner(database(), username, password):
+        account = authenticated_account(database(), username, password)
+        if not account or account["role"] != "owner":
             raise click.ClickException("The Owner credentials could not be verified.")
         click.echo("The Owner credentials were verified.")
 
@@ -121,5 +134,6 @@ def register_owner_commands(app, database):
                 UPDATE gallery_accounts SET password_hash = %s WHERE role = 'owner' RETURNING id
                 """, (password_hash,),
             ).fetchone()
-            connection.execute("DELETE FROM gallery_account_sessions WHERE account_id = %s", (account["id"],))
+            revoke_account_access(connection, account["id"])
+            record_account_action(connection, account["id"], account["id"], "Owner password reset")
         click.echo("The Owner password was reset and its browser sessions were signed out.")
