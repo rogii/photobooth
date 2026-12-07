@@ -6,6 +6,7 @@ Photobooth Gallery is a separately hosted web app for browsing photos uploaded b
 
 ## Planned capabilities
 
+- Set up a named Owner at installation and let the Owner assign Admin, Event coordinator and User roles. [Account setup and permissions](#planned-gallery-accounts-and-roles)
 - Provide fullscreen playback across one or more sessions per paired TV display, with weighted rotation and an optional Live session.
 - Favor upvoted captures in regular playback. Each TV has its own configurable rotation cycle, defaulting to 12 hours.
 - Allow one TV upvote per regular automatic appearance. Live views in Gallery and on TVs are read-only, with no upvotes or reports.
@@ -24,7 +25,59 @@ Photobooth Gallery is a separately hosted web app for browsing photos uploaded b
 
 Deploy the Gallery independently of the booth and the planned [TV Display](../tv-display/). The booth handles capture and upload retries, and the Gallery keeps browsing available when a booth is offline.
 
+## Planned Gallery accounts and roles
+
+### Create the Owner during installation
+
+During installation, choose a username for the **Owner** account and enter the password twice at a hidden prompt. There is no default username or password.
+
+Run the prompt locally on the Gallery host after database initialization and before starting the web service. Create exactly one Owner in a transaction. Enforce uniqueness in PostgreSQL even if two installers run together. A cancelled setup can be resumed locally. A restart, upgrade or repeated installation preserves the existing Owner. Never offer a public page where the first visitor can claim ownership.
+
+For an existing Gallery, run the same local setup once during upgrade. Preserve events, guest passwords, uploads, device credentials and the application secret. Verify the new account locally before switching authentication. At cutover, invalidate old admin sessions and retire `GALLERY_ADMIN_PASSWORD` from the app, service environment and installer. The shared password must never serve as a fallback. Keep the application signing key separate from all account passwords.
+
+### Manage accounts and event access
+
+1. Sign in as Owner and open **Gallery Admin → Users**. Choose **Add user**, enter a unique username and select **Admin**, **Event coordinator** or **User**. Default to **User** with no private events selected.
+2. For a coordinator or user, select events by name and date. Review the effective access before saving. Only the Owner can change these assignments. New events start with no coordinator or user assignments.
+3. Give the new account holder a short-lived, single-use setup link to choose a personal password. The Owner can invalidate or replace an unused link. There is no public registration. Anyone signed in can change their own password after confirming the current one.
+4. The Owner can change a role, edit event access, issue a password reset or disable an account. Require the Owner to reauthenticate for these changes. On role changes, review event assignments afresh so a promotion cannot silently turn viewing access into management rights. Disable access immediately and retain the account ID for audit history.
+
+The Owner cannot be disabled, demoted, deleted or created through **Users**. Provide a local recovery command for a trusted server operator to reset the existing Owner's password and revoke its sessions without creating a second Owner.
+
+### Permission matrix
+
+Only the Owner can assign roles and grant event access to named accounts. The Owner and Admins can select what a paired TV plays and configure guest sharing.
+
+| Gallery action | Owner | Admin | Event coordinator | User |
+|---|:---:|:---:|:---:|:---:|
+| Create or disable accounts, reset another person's password, assign roles or grant event access | Yes | — | — | — |
+| Configure backup destinations, run backups and review the account audit log | Yes | — | — | — |
+| Enroll, rename or revoke booths and TVs, rotate credentials and approve pairing | Yes | Yes | — | — |
+| Manage booth settings, remote commands, TV assignments, Live sources and rotation | Yes | Yes | — | — |
+| Manage Gallery settings, moderation thresholds and the shared logo library | Yes | Yes | — | — |
+| Create events, import or append historical batches and reassign queued uploads | Yes | Yes | — | — |
+| Publish events or change guest passwords | Yes | Yes | — | — |
+| Download originals or event ZIPs, move captures to Deleted or purge them | Yes | Yes | — | — |
+| Edit event details, branding and slideshow settings | All | All | Assigned | — |
+| Close or reopen ordinary events | All | All | Assigned | — |
+| Review reports and hide or unhide captures | All | All | Assigned | — |
+| View active photos and slideshows in private events | All | All | Assigned | Assigned |
+| Upvote or report an accessible capture in a regular Gallery view | Yes | Yes | Yes | Yes |
+
+**Assigned** means only the events the Owner selected for that account. A coordinator can use existing logos and event-specific artwork without publishing assets to the shared library. Closing an event can hold uploads. In Gallery, only the Owner or an Admin can route them to a new event. Local booth recovery remains limited to that booth's queue and requires its local admin PIN. The permanent upload lock on historical events applies to every role.
+
+**Users** land on **My events** with their assigned galleries and no administration controls. Public browsing and password-protected guest links continue to work without accounts. A guest link never grants management rights, even to a coordinator assigned elsewhere. Removing an assignment removes account-based access. Public or separately authorized guest access follows the event's sharing settings. Live views remain read-only for everyone.
+
+### Authentication and enforcement
+
+- Store a stable account ID, unique case-insensitive username, salted password hash, role and enabled state in PostgreSQL. Store event assignments as unique account and event pairs. Keep passwords out of command arguments, environment files, logs and cookies. Store only hashes of setup and reset tokens.
+- Use a shared sign-in form with generic failure messages, rate limits by username and client address, CSRF protection and secure session cookies. Invalidate existing sessions and outstanding setup or reset links when passwords, roles, assignments or account status change. Exclude active sessions and temporary tokens from backups.
+- Replace the shared `is_admin()` check with server-side permission checks for the action and target event or device. Deny unlisted actions by default. Filter lists, counts, report reasons, previews, media and exports before returning results. Reject unauthorized fields in combined forms, such as a coordinator submitting a visibility change alongside a title edit.
+- Keep Gallery accounts separate from booth credentials, TV credentials, local booth PINs and guest passwords. A device credential cannot sign in as a person. Record the acting account, time, action, affected resource and outcome for permission changes, enrollment, recovery and destructive actions. Keep secrets out of audit records.
+
 ## Raspberry Pi setup
+
+These commands install the current release with a shared administrator password. The [planned Owner setup](#create-the-owner-during-installation) will replace that password step when named accounts ship.
 
 Use 64-bit Raspberry Pi OS Lite, Ethernet, and a DHCP reservation. Install the system and Gallery media on an SSD. These instructions use a dedicated Pi with local PostgreSQL and an HTTP origin behind an HTTPS edge reverse proxy. If using a separate SSD for media, mount it at `/var/lib/photobooth-gallery/media` and add it to `/etc/fstab` before setting permissions or starting the service.
 
@@ -138,7 +191,7 @@ This workflow is planned for events captured before the current Photobooth softw
 | **Event name** | The name shown in Gallery session lists and the TV session picker. |
 | **Date of event** | The original event date. Gallery sorts session lists by event date, newest first, and uses the same date for TV rotation weighting. Upload time is stored separately. |
 | **Aspect ratio** | Choose **Original** to preserve each image's framing, or choose 16:9, 3:2, 4:3, 1:1, or 9:16 for the entire import. Preview the crop and overlay on sample captures before confirming. |
-| **Visibility** | **Private** by default. Private imports are available to Gallery admins and explicitly assigned TVs. **Public** makes the imported session discoverable in Guest Gallery when the import completes. |
+| **Visibility** | **Private** by default. The Owner and Admins can access private imports, along with accounts and TVs explicitly assigned to them. **Public** makes the imported session discoverable in Guest Gallery when the import completes. |
 | **Photo ZIP file** | An unencrypted ZIP with at least one JPEG capture. A ZIP can contain folders. Include one JPEG per displayable capture, such as a finished collage. Each JPEG imports as a separate capture. |
 | **Logo** (optional) | Event branding. Use the same image formats and size limits as **Prepare an event**. |
 | **Overlay** (optional) | Transparent artwork designed for the selected aspect ratio. Use the same formats and limits as **Prepare an event**. |
@@ -254,7 +307,7 @@ Manual previous/next controls must not create a new vote opportunity. When manua
 
 1. Open the stable TV URL in a regular browser. Gallery assigns a random display identity. The later Pi client can also supply its persistent hardware-derived identifier after [Wi-Fi setup](../tv-display/README.md#planned-setup-and-pairing-flow). Flag duplicate device registrations for review.
 2. Issue a short, single-use code and a separate high-entropy registration secret. Show only the code on the TV. Expire the code after five minutes, rate-limit attempts and invalidate superseded requests.
-3. An authenticated Gallery admin approves the code. Only the requesting client proving possession of the private secret can redeem the approval once for a revocable device credential. Use HTTPS and a persistent Secure, HttpOnly, SameSite cookie for the browser. Keep secrets out of URLs. Require fresh pairing after revocation or loss of credentials.
+3. An authenticated Owner or Admin approves the code. Only the requesting client proving possession of the private secret can redeem the approval once for a revocable device credential. Use HTTPS and a persistent Secure, HttpOnly, SameSite cookie for the browser. Keep secrets out of URLs. Require fresh pairing after revocation or loss of credentials.
 
 Authorize each TV API and media request against the current assignments and moderation state, independently of guest and admin cookies. Serve only processed display images with private, no-store caching. On revocation or assignment removal, deny access immediately on the server and clear affected slides, pending loads and queued images on the next client refresh. If authorization cannot be refreshed for 30 seconds, blank the display and reconnect. Resume only after revalidation.
 
@@ -314,16 +367,20 @@ The upload API authenticates each booth, enforces request and image size limits,
 
 The current release covers booth registration and administration, shared events, booth uploads, event browsing and slideshows, event branding, backups, capture upvotes, and report review.
 
-1. Migrate event dates, upload locks and capture origins.
-2. Add browser pairing, revocation, TV administration and basic playback.
-3. Add multiple assignments, copying, weighted cycles, Gallery upvotes and read-only Live playback.
-4. Add closing, upload holds and recovery across all admin surfaces.
-5. Add historical ZIP imports and background batch processing.
-6. Add Pi setup, GPIO controls and regular automatic TV voting.
-7. Add retention controls.
+1. Add local Owner setup, named accounts, event assignments and permission checks across existing Gallery routes. Migrate existing installations.
+2. Migrate event dates, upload locks and capture origins.
+3. Add browser pairing, revocation, TV administration and basic playback.
+4. Add multiple assignments, copying, weighted cycles, Gallery upvotes and read-only Live playback.
+5. Add closing, upload holds and recovery across all admin surfaces.
+6. Add historical ZIP imports and background batch processing.
+7. Add Pi setup, GPIO controls and regular automatic TV voting.
+8. Add retention controls.
 
 ### Acceptance checks for the planned features
 
+- Test fresh, cancelled, concurrent and repeated installs, local Owner recovery and upgrade from a shared password. Verify exactly one Owner, rejection of legacy logins and cookies, and uninterrupted access to existing data after migration.
+- Exercise each permission as all four roles through the UI and direct requests. Verify that an Admin can enroll devices but cannot create another Admin, assign an event to a user or promote themselves.
+- Give a coordinator access to event A and a guest password for event B. Verify they can moderate only A and cannot publish it through a crafted edit. Check direct media, report and export URLs as a User. Remove access during an active session and verify the next request is denied.
 - Expire and replay pairing codes, try redemption from another browser, then revoke a TV showing a private event. Verify that current, prefetched and queued images lose access.
 - With a controlled clock, verify the 12-hour default, a shorter per-TV setting, independent histories, a restart mid-cycle, early favorite repeats and a cycle ending with unshown captures. Exercise empty, single-photo and zero-vote pools. Check selection shares over many draws with a fixed random seed.
 - During Live, try pointer, keyboard, GPIO and stale feedback requests. Verify that neither the foreground nor the interrupted slide receives feedback. Test bursts, reconnects, moderation, source changes and resuming without another vote.
@@ -335,4 +392,3 @@ The current release covers booth registration and administration, shared events,
 
 - Should upcoming releases support additional ways to create and group events across booths?
 - How long should sessions and original image files be retained?
-- Should upcoming releases support access policies beyond event passwords?

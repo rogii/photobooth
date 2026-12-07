@@ -57,7 +57,7 @@ The Wi-Fi setup mechanism is a temporary access point with a phone-accessible lo
 3. Connect a phone to the hotspot and open the local setup page. Select a scanned venue network or enter its SSID manually, provide its password, and submit.
 4. The Pi saves the credentials, attempts to connect, and turns off the setup hotspot after successful connection. It reuses the saved network on later boots.
 5. On first boot after cloning, the Pi derives and saves its device identifier from a namespaced hash of its hardware serial number. It opens the same TV URL as a regular browser and registers. Gallery flags duplicate identities for review.
-6. The TV displays a temporary pairing code. In **Gallery Admin → TV Displays**, approve the code, name the display and choose its sessions. To match another TV, copy that display's session settings. Each target retains its own cycle duration, slide interval and history.
+6. The TV displays a temporary pairing code. Sign in as [Owner or Admin](../gallery/README.md#permission-matrix) and open **Gallery Admin → TV Displays**. Approve the code, name the display and choose its sessions. To match another TV, copy that display's session settings. Each target retains its own cycle duration, slide interval and history.
 7. The registering client redeems the approval with its private secret. It stores the returned credential and uses it to load the latest assignments after reboot. Playback access comes from the admin's assignments regardless of guest visibility.
 
 If the saved Wi-Fi connection is unavailable, the Pi returns to hotspot setup and shows the instructions on screen. An unpaired or revoked TV requests a fresh pairing code. Wi-Fi and pairing setup require no GPIO buttons.
