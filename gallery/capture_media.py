@@ -64,23 +64,23 @@ def original_digest(path):
         return None
 
 
-def find_legacy_upload(connection, event_id, booth_id, filename, stream):
+def find_legacy_upload(connection, booth_id, source_id, filename, stream):
     stream.seek(0)
     digest = jpeg_digest(stream)
     stream.seek(0)
-    return find_capture_by_digest(connection, event_id, booth_id, filename, [digest])
+    return find_capture_by_digest(connection, booth_id, source_id, filename, [digest])
 
 
-def find_capture_by_digest(connection, event_id, booth_id, filename, digests):
+def find_capture_by_digest(connection, booth_id, source_id, filename, digests):
     if not digests:
         return None
     root = current_app.config["MEDIA_ROOT"]
     rows = connection.execute(
         """
-        SELECT id, purge_sha256 FROM photos WHERE event_id = %s AND booth_id = %s
+        SELECT id, purge_sha256 FROM photos WHERE booth_id = %s AND origin_booth_session_id = %s
             AND (source_filename = %s OR source_filename IS NULL)
         ORDER BY source_filename NULLS LAST, created_at, id
-        """, (event_id, booth_id, filename),
+        """, (booth_id, source_id, filename),
     )
     return next((
         row["id"] for row in rows
@@ -234,9 +234,8 @@ def register_capture_media(app, database, authenticated_booth, event_record, is_
         booth_id = authenticated_booth(connection)
         rows = connection.execute(
             """
-            SELECT photos.id, photos.source_filename AS filename, event_booths.booth_session_id AS session_id
-            FROM photos JOIN event_booths ON event_booths.event_id = photos.event_id
-                AND event_booths.booth_id = photos.booth_id
+            SELECT photos.id, photos.source_filename AS filename, photos.origin_booth_session_id AS session_id
+            FROM photos
             WHERE photos.booth_id = %s AND photos.deleted_at IS NOT NULL
                 AND photos.delete_ack_at IS NULL AND photos.purged_at IS NULL
             ORDER BY photos.deleted_at, photos.id LIMIT 50
@@ -268,9 +267,8 @@ def register_capture_media(app, database, authenticated_booth, event_record, is_
         rows = connection.execute(
             """
             SELECT photos.id, photos.source_filename AS filename, photos.purge_sha256 AS sha256,
-                   photos.upload_key, event_booths.booth_session_id AS session_id
-            FROM photos JOIN event_booths ON event_booths.event_id = photos.event_id
-                AND event_booths.booth_id = photos.booth_id
+                   photos.upload_key, photos.origin_booth_session_id AS session_id
+            FROM photos
             WHERE photos.booth_id = %s AND photos.purged_at IS NOT NULL AND photos.purge_ack_at IS NULL
             ORDER BY photos.purged_at, photos.id LIMIT 50
             """, (booth_id,),

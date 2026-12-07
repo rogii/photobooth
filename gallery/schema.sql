@@ -68,7 +68,6 @@ UPDATE photos SET booth_id = events.booth_id FROM events
 WHERE photos.event_id = events.id AND photos.booth_id IS NULL;
 ALTER TABLE photos ALTER COLUMN booth_id SET NOT NULL;
 ALTER TABLE photos DROP CONSTRAINT IF EXISTS photos_event_id_upload_key_key;
-CREATE UNIQUE INDEX IF NOT EXISTS photos_booth_upload_key ON photos (event_id, booth_id, upload_key);
 
 CREATE TABLE IF NOT EXISTS event_assets (
     event_id uuid NOT NULL REFERENCES events (id),
@@ -163,3 +162,51 @@ CREATE TABLE IF NOT EXISTS gallery_settings (
 INSERT INTO gallery_settings DEFAULT VALUES ON CONFLICT DO NOTHING;
 
 ALTER TABLE photos ADD COLUMN IF NOT EXISTS captured_at timestamptz;
+
+ALTER TABLE photos ADD COLUMN IF NOT EXISTS origin_event_id uuid;
+ALTER TABLE photos ADD COLUMN IF NOT EXISTS origin_booth_session_id text;
+
+UPDATE photos
+SET origin_event_id = binding.event_id, origin_booth_session_id = binding.booth_session_id
+FROM event_booths AS binding
+WHERE photos.origin_event_id IS NULL AND photos.origin_booth_session_id IS NULL
+    AND photos.event_id = binding.event_id AND photos.booth_id = binding.booth_id;
+
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM photos WHERE origin_event_id IS NULL OR origin_booth_session_id IS NULL) THEN
+        RAISE EXCEPTION 'Cannot migrate capture origins: one or more photos lack an original booth session binding';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conrelid = 'photos'::regclass
+            AND conname = 'photos_origin_binding_fk'
+    ) THEN
+        CREATE UNIQUE INDEX IF NOT EXISTS event_booths_origin_binding
+            ON event_booths (booth_id, booth_session_id, event_id);
+        ALTER TABLE photos ADD CONSTRAINT photos_origin_binding_fk
+            FOREIGN KEY (booth_id, origin_booth_session_id, origin_event_id)
+            REFERENCES event_booths (booth_id, booth_session_id, event_id);
+    END IF;
+END
+$$;
+
+ALTER TABLE photos ALTER COLUMN origin_event_id SET NOT NULL;
+ALTER TABLE photos ALTER COLUMN origin_booth_session_id SET NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS photos_origin_upload_key
+    ON photos (booth_id, origin_booth_session_id, upload_key);
+DROP INDEX IF EXISTS photos_booth_upload_key;
+
+CREATE OR REPLACE FUNCTION preserve_photo_origin() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF (NEW.booth_id, NEW.origin_booth_session_id, NEW.origin_event_id, NEW.upload_key)
+        IS DISTINCT FROM
+        (OLD.booth_id, OLD.origin_booth_session_id, OLD.origin_event_id, OLD.upload_key) THEN
+        RAISE EXCEPTION 'Cannot change a capture origin' USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+END
+$$;
+
+CREATE OR REPLACE TRIGGER photos_preserve_origin
+    BEFORE UPDATE OF booth_id, origin_booth_session_id, origin_event_id, upload_key ON photos
+    FOR EACH ROW EXECUTE FUNCTION preserve_photo_origin();

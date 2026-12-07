@@ -557,11 +557,11 @@ def create_app():
             legacy_id = None
             if request.form.get("legacy_lookup") == "1":
                 known_key = connection.execute(
-                    "SELECT 1 FROM photos WHERE event_id = %s AND booth_id = %s AND upload_key = %s",
-                    (event_id, booth_id, upload_key),
+                    "SELECT 1 FROM photos WHERE booth_id = %s AND origin_booth_session_id = %s AND upload_key = %s",
+                    (booth_id, source_id, upload_key),
                 ).fetchone()
                 if not known_key:
-                    legacy_id = find_legacy_upload(connection, event_id, booth_id, filename, image.stream)
+                    legacy_id = find_legacy_upload(connection, booth_id, source_id, filename, image.stream)
             if legacy_id:
                 photo_id = legacy_id
                 updated = connection.execute(
@@ -579,11 +579,12 @@ def create_app():
                 photo_id = uuid.uuid5(event_id, f"{booth_id}:{upload_key}")
                 inserted = connection.execute(
                     """
-                    INSERT INTO photos (id, event_id, booth_id, upload_key, source_filename, booth_deleted, captured_at)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s)
-                    ON CONFLICT (event_id, booth_id, upload_key) DO NOTHING RETURNING id
+                    INSERT INTO photos (id, event_id, origin_event_id, booth_id, origin_booth_session_id,
+                                        upload_key, source_filename, booth_deleted, captured_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (booth_id, origin_booth_session_id, upload_key) DO NOTHING RETURNING id
                     """,
-                    (photo_id, event_id, booth_id, upload_key, filename, deleted, captured_at),
+                    (photo_id, event_id, event_id, booth_id, source_id, upload_key, filename, deleted, captured_at),
                 ).fetchone()
                 created = inserted is not None
                 if created:
@@ -596,10 +597,11 @@ def create_app():
                         """
                         UPDATE photos SET source_filename = COALESCE(source_filename, %s),
                             booth_deleted = booth_deleted OR %s, captured_at = COALESCE(captured_at, %s)
-                        WHERE event_id = %s AND booth_id = %s AND upload_key = %s AND purged_at IS NULL
+                        WHERE booth_id = %s AND origin_booth_session_id = %s
+                            AND upload_key = %s AND purged_at IS NULL
                         RETURNING id
                         """,
-                        (filename, deleted, captured_at, event_id, booth_id, upload_key),
+                        (filename, deleted, captured_at, booth_id, source_id, upload_key),
                     ).fetchone()
                     if not updated:
                         abort(410)
@@ -627,17 +629,19 @@ def create_app():
             event_id = bind_event(connection, booth_id, source_id, name, requested_event)
             new_id = uuid.uuid5(event_id, f"{booth_id}:{upload_key}")
             matching_id = (
-                find_capture_by_digest(connection, event_id, booth_id, filename, digests)
+                find_capture_by_digest(connection, booth_id, source_id, filename, digests)
                 if payload.get("legacy_lookup") is True else None
             )
             photo = connection.execute(
                 """
-                INSERT INTO photos (id, event_id, booth_id, upload_key, source_filename,
+                INSERT INTO photos (id, event_id, origin_event_id, booth_id, origin_booth_session_id,
+                                    upload_key, source_filename,
                                     deleted_at, purged_at, purge_sha256, purge_ack_at)
-                VALUES (%s, %s, %s, %s, %s, now(), now(), %s, now())
-                ON CONFLICT (event_id, booth_id, upload_key) DO UPDATE SET upload_key = EXCLUDED.upload_key
+                VALUES (%s, %s, %s, %s, %s, %s, %s, now(), now(), %s, now())
+                ON CONFLICT (booth_id, origin_booth_session_id, upload_key)
+                    DO UPDATE SET upload_key = EXCLUDED.upload_key
                 RETURNING id
-                """, (new_id, event_id, booth_id, upload_key, filename, digests[0]),
+                """, (new_id, event_id, event_id, booth_id, source_id, upload_key, filename, digests[0]),
             ).fetchone()
             ids = {photo["id"]}
             if matching_id:

@@ -122,6 +122,8 @@ curl --fail http://127.0.0.1:8000/healthz
 
 Gunicorn listens on loopback. The systemd service initializes the schema before launching Gunicorn and restarts it if it fails. Check startup errors with `sudo journalctl -u photobooth-gallery -n 50 --no-pager`.
 
+The capture-origin upgrade backfills existing photos and purge records from their booth session bindings. If startup reports a missing binding, inspect the existing event and booth mapping before retrying. The migration runs in a transaction, and a failed migration leaves the previous schema intact.
+
 ### Connect the edge reverse proxy
 
 Caddy serves the Gallery over HTTP on port 80. Gunicorn listens only on loopback. On a dedicated Gallery Pi, install the supplied Caddyfile. If Caddy already serves another app, integrate the Gallery route into its existing configuration.
@@ -291,7 +293,9 @@ To add a translation, copy `gallery/locales/en.json` to `gallery/locales/<langua
 
 The signed Gallery session cookie identifies a browser session. Starting a new session allows the browser to vote again.
 
-For existing installations, backfill booth origins from the original event bindings before enabling routing. Validate missing or conflicting origins before enforcing constraints. Replace the blanket `photos.booth_id` requirement with checks for each source type. Running `init-db` again must preserve routed and imported rows. Include imports in exports and moderation without waiting for booth acknowledgements. Reject direct booth bindings, uploads and asset requests for historical events even if a booth supplies a known event ID.
+Gallery stores each booth capture's original event and local session from its first binding. Existing captures and purge records are backfilled during `init-db`. Retries, legacy digest matching, and booth deletion and purge requests identify captures by their original session even if their destination event changes. The migration preserves those origins on subsequent runs.
+
+The historical import milestone adds Gallery-owned captures with source-specific constraints, includes them in exports and moderation, and blocks booth bindings, uploads and asset requests to imported events.
 
 ## Planned TV displays and session recovery
 
@@ -368,7 +372,7 @@ The upload API authenticates each booth, enforces request and image size limits,
 The current release covers booth registration and administration, shared events, booth uploads, event browsing and slideshows, event branding, backups, capture upvotes, and report review.
 
 1. Add local Owner setup, named accounts, event assignments and permission checks across existing Gallery routes. Migrate existing installations.
-2. Migrate event dates, upload locks and capture origins.
+2. Migrate event dates and upload locks. Capture origins are already implemented.
 3. Add browser pairing, revocation, TV administration and basic playback.
 4. Add multiple assignments, copying, weighted cycles, Gallery upvotes and read-only Live playback.
 5. Add closing, upload holds and recovery across all admin surfaces.
