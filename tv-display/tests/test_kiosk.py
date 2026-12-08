@@ -1,7 +1,7 @@
 import subprocess
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import MagicMock, patch
 
 import kiosk
 
@@ -40,8 +40,11 @@ class KioskTests(unittest.TestCase):
         process = MagicMock()
         timeout = subprocess.TimeoutExpired("chromium", kiosk.PROBE_INTERVAL)
         process.wait.side_effect = [timeout, timeout, timeout, timeout]
-        with patch("kiosk.gallery_ready", side_effect=[True, False, False, True]) as ready:
-            kiosk.watch_browser(process, "https://gallery.example/healthz")
+        with (
+            patch("kiosk.gallery_ready", side_effect=[True, False, False, True]) as ready,
+            patch("kiosk.fetch_json", return_value={"mode": "connected"}),
+        ):
+            kiosk.watch_browser(process, "https://gallery.example/healthz", local=False)
         self.assertEqual(ready.call_count, 4)
         process.terminate.assert_not_called()
 
@@ -49,15 +52,16 @@ class KioskTests(unittest.TestCase):
         process = MagicMock()
         process.wait.return_value = 1
         with patch("kiosk.gallery_ready") as ready:
-            kiosk.watch_browser(process, "https://gallery.example/healthz")
+            kiosk.watch_browser(process, "https://gallery.example/healthz", local=False)
         ready.assert_not_called()
 
-    def test_cold_boot_waits_for_gallery_and_reuses_the_profile_on_restart(self):
+    def test_cold_boot_shows_setup_and_reuses_the_profile_in_gallery(self):
         player = "https://gallery.example/tv"
         health = "https://gallery.example/healthz"
         profile = Path("/var/lib/photobooth-tv/.local/share/photobooth-tv/chromium")
         with (
-            patch("kiosk.gallery_ready", side_effect=[False, False, True, True]),
+            patch("kiosk.gallery_ready", side_effect=[False, True]),
+            patch("kiosk.fetch_json", return_value={"mode": "hotspot"}),
             patch("kiosk.time.sleep") as sleep,
             patch("kiosk.subprocess.Popen") as launch,
             patch("kiosk.watch_browser", side_effect=[None, KeyboardInterrupt]),
@@ -72,9 +76,9 @@ class KioskTests(unittest.TestCase):
         self.assertIn("--password-store=basic", launch_args)
         self.assertIn("--kiosk", launch_args)
         self.assertEqual(launch_args[-1], player)
-        self.assertEqual(launch.call_args_list, [call(launch_args), call(launch_args)])
+        self.assertEqual(launch.call_args_list[0].args[0], [*launch_args[:-1], kiosk.LOCAL_URL])
         self.assertEqual(close.call_count, 2)
-        self.assertEqual(sleep.call_args_list, [call(kiosk.PROBE_INTERVAL)] * 2 + [call(kiosk.RESTART_DELAY)])
+        sleep.assert_called_once_with(kiosk.RESTART_DELAY)
 
     def test_shutdown_allows_chromium_to_flush_its_profile(self):
         process = MagicMock()

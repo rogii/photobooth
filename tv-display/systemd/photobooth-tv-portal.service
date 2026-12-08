@@ -1,0 +1,17 @@
+[Unit]
+Description=Photobooth TV Wi-Fi setup page
+After=photobooth-tv-network.service
+Requires=photobooth-tv-network.service
+
+[Service]
+User=photobooth-tv
+ExecStart=/usr/bin/python3 /usr/local/lib/photobooth-tv/portal.py
+Restart=on-failure
+RestartSec=3s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

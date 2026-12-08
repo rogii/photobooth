@@ -11,6 +11,8 @@ import time
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
+from portal import LOCAL_URL
+
 CONFIG = Path("/etc/photobooth-tv/gallery-url")
 PROBE_TIMEOUT = 3
 PROBE_INTERVAL = 5
@@ -30,16 +32,20 @@ def gallery_urls(value):
     return parts._replace(path="/tv").geturl(), parts._replace(path="/healthz").geturl()
 
 
-def gallery_ready(health_url):
+def fetch_json(url):
     try:
-        request = Request(health_url, headers={"Accept": "application/json", "Cache-Control": "no-cache"})
+        request = Request(url, headers={"Accept": "application/json", "Cache-Control": "no-cache"})
         with urlopen(request, timeout=PROBE_TIMEOUT) as response:
-            if response.status != 200 or response.url != health_url:
-                return False
+            if response.status != 200 or response.url != url:
+                return {}
             data = json.loads(response.read(4096))
-            return isinstance(data, dict) and data.get("status") == "ok"
+            return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
-        return False
+        return {}
+
+
+def gallery_ready(health_url):
+    return fetch_json(health_url).get("status") == "ok"
 
 
 def browser_command(browser, player_url, profile):
@@ -58,13 +64,19 @@ def browser_command(browser, player_url, profile):
     ]
 
 
-def watch_browser(process, health_url):
+def watch_browser(process, health_url, *, local, portal_open=True):
     outage = False
     while True:
         try:
             status = process.wait(timeout=PROBE_INTERVAL)
         except subprocess.TimeoutExpired:
             reachable = gallery_ready(health_url)
+            if local and reachable:
+                return
+            if local and not portal_open and fetch_json(LOCAL_URL + "status").get("mode"):
+                return
+            if not local and not reachable and fetch_json(LOCAL_URL + "status").get("mode") == "hotspot":
+                return
             if reachable and outage:
                 print("Gallery is reachable again. Reopening the player.", flush=True)
                 return
@@ -88,17 +100,15 @@ def close_browser(process):
 
 
 def run_kiosk(browser, player_url, health_url, profile):
-    command = browser_command(browser, player_url, profile)
     while True:
-        if not gallery_ready(health_url):
-            print("Waiting for Gallery before opening the player.", flush=True)
-            while True:
-                time.sleep(PROBE_INTERVAL)
-                if gallery_ready(health_url):
-                    break
-        process = subprocess.Popen(command)
+        local = not gallery_ready(health_url)
+        portal_open = True
+        if local:
+            print("Showing the local network status page.", flush=True)
+            portal_open = bool(fetch_json(LOCAL_URL + "status").get("mode"))
+        process = subprocess.Popen(browser_command(browser, LOCAL_URL if local else player_url, profile))
         try:
-            watch_browser(process, health_url)
+            watch_browser(process, health_url, local=local, portal_open=portal_open)
         finally:
             close_browser(process)
         time.sleep(RESTART_DELAY)

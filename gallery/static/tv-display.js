@@ -6,6 +6,7 @@
     const message = document.getElementById("tv-message");
     const status = document.getElementById("tv-status");
     const code = document.getElementById("tv-code");
+    const connection = document.getElementById("tv-connection");
     const refreshMs = 2500;
     const authorizationMs = 30000;
     let pairing = false;
@@ -49,6 +50,7 @@
         reconnect = true;
         clearTimeout(authorizationTimer);
         clearSlides();
+        connection.hidden = true;
         showMessage(player.dataset.reconnecting);
     }
 
@@ -169,6 +171,7 @@
             clearSlides();
         }
         reconnect = false;
+        connection.hidden = true;
         authorizedUntil = Date.now() + authorizationMs;
         clearTimeout(authorizationTimer);
         authorizationTimer = setTimeout(expireAuthorization, authorizationMs);
@@ -207,6 +210,8 @@
             reconnect = true;
             if (!shown || Date.now() >= authorizedUntil) {
                 expireAuthorization();
+            } else {
+                connection.hidden = false;
             }
         } finally {
             busy = false;
