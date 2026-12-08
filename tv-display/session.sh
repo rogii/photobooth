@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+
+if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
+    echo "The TV display needs a local systemd login session." >&2
+    exit 1
+fi
+
+export XDG_SESSION_TYPE=wayland
+export XDG_CURRENT_DESKTOP=labwc
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -S "$XDG_RUNTIME_DIR/bus" ]; then
+    export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+fi
+
+exec labwc --config-dir /etc/photobooth-tv/labwc --session "systemd-cat -t photobooth-tv /usr/local/lib/photobooth-tv/kiosk.py"
