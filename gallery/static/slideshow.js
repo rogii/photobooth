@@ -31,7 +31,8 @@ function createSlideshow(player, onPhotoChange = () => {}) {
   let latestPhoto;
   let shuffled = false;
   let liveEnabled = false;
-  let livePrimed = false;
+  let liveCursor = null;
+  let liveGeneration = 0;
   let livePhoto;
   let liveQueue = [];
   let photoRevision;
@@ -106,7 +107,7 @@ function createSlideshow(player, onPhotoChange = () => {}) {
   }
 
   function showFeedbackForVisiblePhoto() {
-    const displayed = liveCard.hidden ? image.getAttribute("src") : liveImage.getAttribute("src");
+    const displayed = livePhoto ? null : image.getAttribute("src");
     const photo = active && !previewPages && photos.includes(displayed) ? displayed : null;
     if (photo !== visiblePhoto) {
       visiblePhoto = photo;
@@ -122,7 +123,8 @@ function createSlideshow(player, onPhotoChange = () => {}) {
 
   function setLive(value) {
     liveEnabled = value;
-    livePrimed = false;
+    liveCursor = null;
+    liveGeneration++;
     if (!liveEnabled) {
       liveQueue = [];
       livePhoto = undefined;
@@ -265,10 +267,14 @@ function createSlideshow(player, onPhotoChange = () => {}) {
     scheduleNext();
   }
 
-  function updatePhotos(updated, latest) {
+  function updatePhotos(updated, latest, arrivals = [], liveUnavailable = false) {
     const current = order[index] ?? startAt;
     startAt = undefined;
     const currentLive = livePhoto;
+    if (liveUnavailable) {
+      liveQueue = [];
+      livePhoto = undefined;
+    }
     const hadMultiple = order.length > 1;
     const available = new Set(updated);
     const known = new Set(photos);
@@ -288,7 +294,7 @@ function createSlideshow(player, onPhotoChange = () => {}) {
     const retained = order.indexOf(following ? latestPhoto : current);
     index = retained >= 0 ? retained : Math.min(index, Math.max(0, order.length - 1));
     liveQueue = liveQueue.filter((photo) => available.has(photo));
-    if (liveEnabled && livePrimed) liveQueue.push(...added);
+    if (liveEnabled) liveQueue.push(...arrivals.filter((photo) => available.has(photo)));
     if (!available.has(livePhoto)) livePhoto = liveQueue.shift();
     showSlide();
     if (hadMultiple !== (order.length > 1) || currentLive !== livePhoto) scheduleNext();
@@ -300,7 +306,10 @@ function createSlideshow(player, onPhotoChange = () => {}) {
     const timeout = setTimeout(() => controller.abort(), 4000);
     try {
       const headers = photoRevision ? { "If-None-Match": photoRevision } : {};
-      const response = await fetch(player.dataset.photosUrl, { cache: "no-store", headers, signal: controller.signal });
+      const url = new URL(player.dataset.photosUrl, document.baseURI);
+      const requestedLive = liveGeneration;
+      if (liveEnabled) url.searchParams.set("live_cursor", liveCursor ?? "");
+      const response = await fetch(url, { cache: "no-store", headers, signal: controller.signal });
       if (generation !== run) return;
       if (response.status === 404) {
         unavailable = true;
@@ -315,12 +324,22 @@ function createSlideshow(player, onPhotoChange = () => {}) {
         if (!response.ok) throw new Error("Cannot load photos.");
         const data = await response.json();
         if (generation !== run) return;
-        updatePhotos(data.photos, data.latest);
+        const refreshLive = liveEnabled && requestedLive === liveGeneration && data.live_cursor !== undefined;
+        if (refreshLive) {
+          liveCursor = data.live_available ? data.live_cursor : null;
+        }
+        if (data.photos || (refreshLive && (data.live.length || !data.live_available))) {
+          updatePhotos(data.photos ?? photos, data.photos ? data.latest : latestPhoto,
+            refreshLive ? data.live : [], refreshLive && !data.live_available);
+        }
         photoRevision = response.headers.get("ETag");
       }
-      livePrimed = liveEnabled;
     } catch {
-      if (generation === run && !photos.length && !unavailable) showSlide(messages.retry);
+      if (generation === run && !unavailable) {
+        liveCursor = null;
+        liveQueue = [];
+        if (!photos.length) showSlide(messages.retry);
+      }
     } finally {
       clearTimeout(timeout);
     }

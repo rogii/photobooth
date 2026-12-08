@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="{{ language }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>{{ t("Upload recovery") }}</title>
+  {% include '_localization.html' %}
+  <link rel="stylesheet" href="/static/appearance.css">
+  <link rel="stylesheet" href="/static/local-admin.css">
+</head>
+<body>
+  <main class="wrap">
+    <header class="topbar">
+      <h1>{{ t("Upload recovery") }}</h1>
+      <a class="button secondary" href="{{ url_for('local_admin_page' if local else 'admin') }}">{{ t("Back to admin") }}</a>
+    </header>
+    {% if error %}<p role="alert">{{ t(error) }}</p>{% endif %}
+    {% for source_id, group in blocked.items() %}
+      <section>
+        <h2>{{ group.name }}</h2>
+        <form method="post">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="session_id" value="{{ source_id }}">
+          <fieldset>
+            <legend>{{ t("Captures to reassign") }}</legend>
+            {% for capture in group.captures %}
+              <p><label><input type="checkbox" name="key" value="{{ capture.key }}" checked> {{ capture.filename }}</label></p>
+            {% endfor %}
+          </fieldset>
+          <p><label>{{ t("New Gallery session name") }} <input name="name" maxlength="200" required></label></p>
+          {% if not local %}
+            <p><label>{{ t("Admin PIN") }} <input name="pin" inputmode="numeric" type="password" required></label></p>
+          {% endif %}
+          <button type="submit">{{ t("Reassign queued captures") }}</button>
+        </form>
+      </section>
+    {% else %}
+      <p>{{ t("No captures are waiting to be reassigned.") }}</p>
+    {% endfor %}
+    {% if operations %}
+      <h2>{{ t("Reassignments") }}</h2>
+      <ul>
+        {% for operation in operations %}
+          <li>{{ operation.result.destination if operation.status == "accepted" else operation.name }}
+            {% if operation.status == "waiting" %}
+              · {{ t("Waiting for Gallery") }}
+            {% elif operation.status == "accepted" %}
+              · {{ t("{completed} of {total} completed", completed=operation.completed, total=operation.total) }}
+              · {{ t("{count} waiting", count=operation.waiting) }} · {{ t("{count} failed", count=operation.failed) }}
+            {% elif operation.result.error == "source_open" %}
+              · {{ t("The event reopened. Queued uploads can continue.") }}
+            {% else %}
+              · {{ t("Some captures already have a destination. Review the remaining captures.") }}
+              {% if operation.result.destinations %} · {{ operation.result.destinations.values() | unique | join(", ") }}{% endif %}
+            {% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+    {% if destinations %}
+      <p>{{ t("Gallery destinations for queued captures") }} ·
+        {% for destination in destinations.values() %}{{ destination.values() | unique | join(", ") }}{% if not loop.last %}, {% endif %}{% endfor %}
+      </p>
+    {% endif %}
+  </main>
+</body>
+</html>

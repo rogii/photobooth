@@ -103,6 +103,17 @@ Photos queue while the Gallery is unreachable, including captures moved to Delet
 
 To erase captures from a session, open the photo grid in local admin or **Remove captures** in the booth's remote admin. Move the captures to **Deleted**, switch to the **Deleted** view, select the captures, and confirm **Delete permanently**. Remote admin requires the booth PIN for this action. The booth removes the original, overlay and sequence shots from its storage and future session ZIPs. Its Gallery copy is erased on reconnect. Camera cards, existing backups and downloaded ZIPs are outside this action.
 
+### Recover uploads to a closed Gallery session
+
+Once the booth learns that Gallery closed a session, the kiosk shows an amber **Gallery session closed** warning beside the footer upload indicator, with a waiting capture count when available. Connected booths block the shutter for that session. Switch to an open session or reopen it to resume. If the booth cannot reach Gallery, captures continue locally, and a sequence interrupted by closure keeps its earlier frames as individual photos. The queue and warning survive a reboot or loss of connectivity. The warning clears once the booth has a valid active destination and no uploads held by the closure.
+
+1. On `session_closed`, hold affected jobs without repeatedly sending image files. Report their capture IDs on check-in and continue uploading other sessions. Resume on reopening or a confirmed route.
+2. Open **Upload recovery** from local or remote booth admin. Review the source and pending captures, select the captures to move, name a new Gallery session, and confirm. Enter the booth PIN when using remote admin. Save this exact list of IDs and a stable operation ID, even offline. Later captures stay outside the request.
+3. Submit the saved request on reconnect. Booth admin shows **Waiting for Gallery** until it can submit its saved snapshot. Show the accepted destination and completed, waiting and failed counts. If another route overlaps, show its destination and ask for confirmation of the remaining captures.
+4. Keep queue files until Gallery acknowledges the capture and its variants or confirms a purge. Preserve the original booth session and upload key in receipts and deletion requests. A destination closure holds new transfers until it reopens. The originals and photo wall stay in their local session. Use the session picker to switch future captures separately.
+
+Gallery Admin can also route the affected queue or reopen the original session. All three admin surfaces use the same routing decision. If another operator already routed the same uploads, the booth displays that destination and continues the existing transfer. [Gallery recovery workflow](../gallery/README.md#close-a-session-and-recover-queued-captures)
+
 ## Settings
 
 Open **Capture layout** in the remote admin on port 8081 or the PIN-protected local admin to preview and choose Side gallery, Filmstrip, Event sidebar, Spotlight, Contact sheet, or Print table. The same page previews the event name in eight fonts. The installer provides the font files so the kiosk and admin previews also work offline. Selecting a layout or font applies it to the kiosk and saves it across sessions and restarts. Side gallery is the default. In every layout, the countdown and photo preparation take the place of the latest capture until the new result is ready.

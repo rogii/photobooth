@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}{{ gallery_t("Historical imports") }} | Photobooth Gallery{% endblock %}
+{% block content %}
+  <h1>{{ gallery_t("Historical imports") }}</h1>
+  <p><a href="{{ url_for('stage_historical_import') }}">{{ gallery_t("Import historical session") }}</a></p>
+  <ul>
+    {% for batch in batches %}
+      <li><a href="{{ url_for('historical_batch', batch_id=batch.id) }}">{{ batch.name }} · {{ batch.archive_name }}</a>
+        · <time datetime="{{ batch.created_at.isoformat() }}">{{ batch.created_at.strftime('%Y-%m-%d %H:%M %Z') }}</time>
+        · {{ gallery_t({"draft": "Draft", "queued": "Queued", "running": "Processing", "complete": "Complete", "failed": "Failed"}[batch.state]) }}
+        {% if batch.state == 'complete' %}
+          · {{ gallery_t("{count} added", count=batch.added) }} · {{ gallery_t("{count} duplicates", count=batch.duplicates) }}
+        {% endif %}
+      </li>
+    {% else %}
+      <li>{{ gallery_t("No historical batches yet.") }}</li>
+    {% endfor %}
+  </ul>
+  <p><a href="{{ url_for('admin') }}">{{ gallery_t("Manage events") }}</a></p>
+{% endblock %}

@@ -1,0 +1,26 @@
+[Unit]
+Description=Photobooth Gallery historical import worker
+After=photobooth-gallery.service
+Requires=photobooth-gallery.service
+PartOf=photobooth-gallery.service
+RequiresMountsFor=/var/lib/photobooth-gallery/media
+
+[Service]
+Type=exec
+User=photobooth_gallery
+Group=photobooth_gallery
+WorkingDirectory=/opt/photobooth-gallery
+EnvironmentFile=/etc/photobooth-gallery.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/photobooth-gallery/.venv/bin/flask --app app import-worker
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/photobooth-gallery/media
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -64,23 +64,23 @@ def original_digest(path):
         return None
 
 
-def find_legacy_upload(connection, event_id, booth_id, filename, stream):
+def find_legacy_upload(connection, booth_id, source_id, filename, stream):
     stream.seek(0)
     digest = jpeg_digest(stream)
     stream.seek(0)
-    return find_capture_by_digest(connection, event_id, booth_id, filename, [digest])
+    return find_capture_by_digest(connection, booth_id, source_id, filename, [digest])
 
 
-def find_capture_by_digest(connection, event_id, booth_id, filename, digests):
+def find_capture_by_digest(connection, booth_id, source_id, filename, digests):
     if not digests:
         return None
     root = current_app.config["MEDIA_ROOT"]
     rows = connection.execute(
         """
-        SELECT id, purge_sha256 FROM photos WHERE event_id = %s AND booth_id = %s
+        SELECT id, purge_sha256 FROM photos WHERE booth_id = %s AND origin_booth_session_id = %s
             AND (source_filename = %s OR source_filename IS NULL)
         ORDER BY source_filename NULLS LAST, created_at, id
-        """, (event_id, booth_id, filename),
+        """, (booth_id, source_id, filename),
     )
     return next((
         row["id"] for row in rows
@@ -111,7 +111,7 @@ def capture_files(photo, root):
 
 def capture_page(connection, event_id, view, offset, limit, root, *, admin):
     query = """
-        SELECT id, source_filename, booth_deleted, deleted_at, delete_ack_at, hidden_at FROM photos
+        SELECT id, source_filename, source_type, booth_deleted, deleted_at, delete_ack_at, hidden_at FROM photos
         WHERE event_id = %s AND purged_at IS NULL AND (booth_deleted OR deleted_at IS NOT NULL) = %s
             AND (%s OR hidden_at IS NULL)
         ORDER BY created_at DESC, id DESC
@@ -135,7 +135,8 @@ def capture_tags(photo):
     if photo["booth_deleted"]:
         tags.append("Deleted on booth")
     if photo["deleted_at"]:
-        tags.append("Deleted in Gallery" if photo["delete_ack_at"] else "Deleted in Gallery · awaiting booth")
+        tags.append("Deleted in Gallery" if photo["delete_ack_at"] or photo["source_type"] == "historical_import"
+                    else "Deleted in Gallery · awaiting booth")
     return tags
 
 
@@ -177,7 +178,7 @@ def stream_zip(entries):
     yield from output.drain()
 
 
-def register_capture_media(app, database, authenticated_booth, event_record, is_admin, check_csrf):
+def register_capture_media(app, database, authenticated_booth, event_record, is_admin, check_csrf, audit_action):
     def photo_record(event_id, photo_id, *, lock=False):
         row = database().execute(
             "SELECT * FROM photos WHERE id = %s AND event_id = %s" + (" FOR UPDATE" if lock else ""),
@@ -234,9 +235,8 @@ def register_capture_media(app, database, authenticated_booth, event_record, is_
         booth_id = authenticated_booth(connection)
         rows = connection.execute(
             """
-            SELECT photos.id, photos.source_filename AS filename, event_booths.booth_session_id AS session_id
-            FROM photos JOIN event_booths ON event_booths.event_id = photos.event_id
-                AND event_booths.booth_id = photos.booth_id
+            SELECT photos.id, photos.source_filename AS filename, photos.origin_booth_session_id AS session_id
+            FROM photos
             WHERE photos.booth_id = %s AND photos.deleted_at IS NOT NULL
                 AND photos.delete_ack_at IS NULL AND photos.purged_at IS NULL
             ORDER BY photos.deleted_at, photos.id LIMIT 50
@@ -268,9 +268,8 @@ def register_capture_media(app, database, authenticated_booth, event_record, is_
         rows = connection.execute(
             """
             SELECT photos.id, photos.source_filename AS filename, photos.purge_sha256 AS sha256,
-                   photos.upload_key, event_booths.booth_session_id AS session_id
-            FROM photos JOIN event_booths ON event_booths.event_id = photos.event_id
-                AND event_booths.booth_id = photos.booth_id
+                   photos.upload_key, photos.origin_booth_session_id AS session_id
+            FROM photos
             WHERE photos.booth_id = %s AND photos.purged_at IS NOT NULL AND photos.purge_ack_at IS NULL
             ORDER BY photos.purged_at, photos.id LIMIT 50
             """, (booth_id,),
@@ -332,8 +331,11 @@ def register_capture_media(app, database, authenticated_booth, event_record, is_
         if not is_admin():
             abort(403)
         check_csrf()
-        photo_record(event_id, photo_id)
-        database().execute("UPDATE photos SET deleted_at = COALESCE(deleted_at, now()) WHERE id = %s", (photo_id,))
+        connection = database()
+        with connection.transaction():
+            photo_record(event_id, photo_id, lock=True)
+            connection.execute("UPDATE photos SET deleted_at = COALESCE(deleted_at, now()) WHERE id = %s", (photo_id,))
+            audit_action(connection, photo_id, "Capture moved to Deleted")
         view = request.form.get("view")
         return redirect(url_for(
             "browse", event_id=event_id, page=request.form.get("page", 1, type=int),
@@ -353,6 +355,7 @@ def register_capture_media(app, database, authenticated_booth, event_record, is_
             if not (photo["booth_deleted"] or photo["deleted_at"]):
                 abort(409, description="Move the capture to Deleted first.")
             purge_capture(connection, photo, app.config["MEDIA_ROOT"])
+            audit_action(connection, photo_id, "Capture permanently deleted")
         return redirect(url_for("browse", event_id=event_id, view="deleted"), code=303)
 
     @app.get("/admin/events/<uuid:event_id>/download")
@@ -364,7 +367,7 @@ def register_capture_media(app, database, authenticated_booth, event_record, is_
         rows = database().execute(
             """
             SELECT photos.*, booths.name AS booth_name
-            FROM photos JOIN booths ON booths.id = photos.booth_id
+            FROM photos LEFT JOIN booths ON booths.id = photos.booth_id
             WHERE photos.event_id = %s AND photos.purged_at IS NULL ORDER BY photos.created_at, photos.id
             """, (event_id,),
         ).fetchall()
@@ -374,7 +377,8 @@ def register_capture_media(app, database, authenticated_booth, event_record, is_
             booth_name = safe_entry(photo["booth_name"], "booth")
             primary_name = safe_entry(photo["source_filename"], "capture.jpg")
             capture_name = f"{primary_name.rsplit('.', 1)[0]}-{photo['id']}"
-            prefix = f"{event_name}/{booth_name}-{photo['booth_id']}"
+            prefix = (f"{event_name}/Imported" if photo["source_type"] == "historical_import"
+                      else f"{event_name}/{booth_name}-{photo['booth_id']}")
             if capture_tags(photo):
                 prefix += "/Deleted"
             for role in capture_files(photo, root):

@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}{{ target.username if target else gallery_t("Add user") }} | Photobooth Gallery{% endblock %}
+{% block content %}
+  <h1>{{ target.username if target else gallery_t("Add user") }}</h1>
+  <form method="post" class="event-editor">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    {% if not target %}
+      <label for="username">{{ gallery_t("Username") }}</label>
+      <input id="username" name="username" autocomplete="off" minlength="3" maxlength="64" required>
+    {% endif %}
+    <label for="role">{{ gallery_t("Role") }}</label>
+    <select id="role" name="role">
+      {% for role, label in roles.items() %}
+        <option value="{{ role }}"{% if role == (target.role if target else 'user') %} selected{% endif %}>{{ gallery_t(label) }}</option>
+      {% endfor %}
+    </select>
+    <fieldset>
+      <legend>{{ gallery_t("Assigned events") }}</legend>
+      <p>{{ gallery_t("Admins have access to all events. Event coordinators can manage assigned events. Users can view assigned events.") }}</p>
+      {% if target %}
+        <p>{{ gallery_t("Changing the role clears event assignments. Save the new role before choosing events.") }}</p>
+      {% endif %}
+      {% for event in events %}
+        <label><input type="checkbox" name="event_id" value="{{ event.id }}"{% if event.id in assigned %} checked{% endif %}> {{ event.name }} · {{ event.event_date }}</label>
+      {% endfor %}
+    </fieldset>
+    <label for="owner-password">{{ gallery_t("Owner password") }}</label>
+    <input id="owner-password" name="password" type="password" autocomplete="current-password" maxlength="256" required>
+    <div>
+      <button type="submit" name="action" value="save">{{ gallery_t("Save access" if target else "Create setup link") }}</button>
+      {% if target %}
+        <button type="submit" name="action" value="{{ 'disable' if target.enabled else 'enable' }}" class="quiet">{{ gallery_t("Disable account" if target.enabled else "Enable account") }}</button>
+        {% if target.enabled %}
+          <button type="submit" name="action" value="reset" class="quiet">{{ gallery_t("Issue password reset link") }}</button>
+        {% endif %}
+        <button type="submit" name="action" value="cancel" class="quiet">{{ gallery_t("Cancel outstanding link") }}</button>
+      {% endif %}
+      <a href="{{ url_for('manage_accounts') }}">{{ gallery_t("Cancel") }}</a>
+    </div>
+  </form>
+{% endblock %}

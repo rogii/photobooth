@@ -29,6 +29,11 @@ def transfer_backup(database_url, media_root, destination):
         dump = Path(directory) / f"gallery-{stamp}.dump"
         subprocess.run(
             ["pg_dump", "--format=custom", "--exclude-table-data=public.backup_settings",
+             "--exclude-table-data=public.gallery_account_sessions",
+             "--exclude-table-data=public.gallery_account_links",
+             "--exclude-table-data=public.tv_pairings",
+             "--exclude-table-data=public.tv_display_status",
+             "--exclude-table-data=public.recovery_manifests",
              "--exclude-table-data=public.booth_admin_commands",
              "--exclude-table-data=public.booth_admin_status", "--file", str(dump), database_url],
             check=True,
@@ -37,7 +42,7 @@ def transfer_backup(database_url, media_root, destination):
         # Send media first so every photo referenced by a published dump is already present.
         rsync = ["rsync", "--archive", "--protect-args", "--mkpath", "--timeout=120", "-e", SSH_OPTIONS]
         subprocess.run(
-            [*rsync, "--exclude=.upload-*", "--", f"{media_root}/", f"{destination}/media/"], check=True,
+            [*rsync, "--exclude=.upload-*", "--exclude=/.imports/", "--", f"{media_root}/", f"{destination}/media/"], check=True,
         )
         subprocess.run([*rsync, "--", str(dump), f"{destination}/database/"], check=True)
 
@@ -80,10 +85,10 @@ def run_due_backup(connection):
     )
 
 
-def register_backup(app, database, is_admin, check_csrf):
+def register_backup(app, database, is_owner, check_csrf):
     @app.route("/admin/backup", methods=["GET", "POST"])
     def backup_settings():
-        if not is_admin():
+        if not is_owner():
             abort(403)
         connection = database()
         if request.method == "POST":

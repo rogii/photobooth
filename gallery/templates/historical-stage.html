@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}{{ gallery_t("Add captures" if event else "Import historical session") }} | Photobooth Gallery{% endblock %}
+{% block content %}
+  <h1>{{ gallery_t("Add captures" if event else "Import historical session") }}{% if event %} · {{ event.name }}{% endif %}</h1>
+  {% if error %}<p role="alert">{{ gallery_t(error) }}</p>{% endif %}
+  <form method="post" enctype="multipart/form-data" class="event-editor">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="batch_id" value="{{ batch_id }}">
+    {% if not event %}
+      <label for="import-name">{{ gallery_t("Event name") }}</label>
+      <input id="import-name" name="name" maxlength="200" value="{{ request.form.get('name', '') }}" required>
+      <label for="import-date">{{ gallery_t("Event date") }}</label>
+      <input id="import-date" name="event_date" type="date" value="{{ request.form.get('event_date', '') }}" required>
+      <label for="import-ratio">{{ gallery_t("Aspect ratio") }}</label>
+      <select id="import-ratio" name="ratio">
+        {% for ratio in ratios %}
+          <option value="{{ ratio }}"{% if request.form.get('ratio') == ratio %} selected{% endif %}>{{ gallery_t("Original") if ratio == "original" else ratio }}</option>
+        {% endfor %}
+      </select>
+      <label for="import-visibility">{{ gallery_t("Visibility") }}</label>
+      <select id="import-visibility" name="visibility">
+        {% for key, label in [('private', 'Private'), ('link', 'Anyone with the link'), ('public', 'Public')] %}
+          <option value="{{ key }}"{% if request.form.get('visibility') == key %} selected{% endif %}>{{ gallery_t(label) }}</option>
+        {% endfor %}
+      </select>
+      <label for="import-overlay">{{ gallery_t("Photo overlay") }}</label>
+      <input id="import-overlay" name="overlay" type="file" accept="image/png,image/webp">
+      <small>{{ gallery_t("Transparent PNG or WebP, up to 8 MB") }}</small>
+      <label for="import-logo">{{ gallery_t("Event logo") }}</label>
+      <input id="import-logo" name="logo" type="file" accept="image/png,image/jpeg,image/webp">
+    {% else %}
+      <p>{{ gallery_t("This batch uses the event’s original crop and overlay settings.") }}</p>
+      <label><input name="include_purged" type="checkbox" value="1"> {{ gallery_t("Allow reimporting permanently deleted photos") }}</label>
+    {% endif %}
+    <fieldset>
+      <legend>{{ gallery_t("Photo ZIP") }}</legend>
+      <p>{{ gallery_t("Choose one source. Browser uploads support ZIPs up to 20 MiB. The SCP inbox supports ZIPs up to 8 GiB.") }}</p>
+      <label for="import-archive">{{ gallery_t("Upload a ZIP") }}</label>
+      <input id="import-archive" name="archive" type="file" accept=".zip,application/zip">
+      <label for="import-inbox">{{ gallery_t("ZIP already in the SCP inbox") }}</label>
+      <select id="import-inbox" name="inbox_zip">
+        <option value="">{{ gallery_t("Choose an inbox ZIP") }}</option>
+        {% for name in inbox %}
+          <option value="{{ name }}"{% if request.form.get('inbox_zip') == name %} selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+      </select>
+      {% if not inbox %}<small>{{ gallery_t("The inbox has no ZIPs available.") }}</small>{% endif %}
+    </fieldset>
+    <div><button type="submit">{{ gallery_t("Review import") }}</button> <a href="{{ url_for('historical_imports') }}">{{ gallery_t("Cancel") }}</a></div>
+  </form>
+{% endblock %}

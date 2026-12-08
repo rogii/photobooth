@@ -3,12 +3,13 @@
 {% block title %}{{ event.name }} | Photobooth Gallery{% endblock %}
 {% block content %}
   <h1>{{ session_title(event, event_logos) }}</h1>
+  <p><time datetime="{{ event.event_date }}">{{ event.event_date }}</time></p>
   {% if admin %}
     <nav class="event-actions" aria-label='{{ gallery_t("Event actions") }}'>
       <a href="{{ url_for('download_event_zip', event_id=event.id) }}">{{ gallery_t("Download event ZIP") }}</a>
     </nav>
   {% endif %}
-  {% if event.is_public or event.guest_password_hash %}
+  {% if event.is_public or event.is_link_shared or event.guest_password_hash %}
     {{ session_qr(event) }}
   {% endif %}
   {% set view_query = view if view != 'all' else none %}

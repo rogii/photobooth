@@ -52,7 +52,7 @@ button.quiet { background: transparent; border-color: #838990; color: inherit; }
 .photos a { display: block; }
 .photos img { background: #272a2e; border-radius: .35rem; display: block; height: auto; width: 100%; }
 nav { margin-top: 1.5rem; }
-.event-editor { display: grid; gap: .75rem; max-width: 34rem; }
+.event-editor, .event form.event-editor { display: grid; gap: .75rem; max-width: 34rem; }
 .event-editor fieldset { display: grid; gap: .5rem; min-width: 0; }
 .asset-preview { display: block; max-width: min(100%, 16rem); max-height: 10rem; object-fit: contain; }
 .logo-group, .logo-upload { margin-top: .5rem; }
@@ -249,4 +249,7 @@ body:has(.slideshow.is-fullscreen) { overflow: hidden; }
 }
 @media (prefers-reduced-motion: reduce) {
   .slideshow.is-fullscreen .slideshow-controls { transition: none; }
+}
+.account-link {
+  overflow-wrap: anywhere;
 }

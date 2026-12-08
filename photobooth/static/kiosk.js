@@ -102,13 +102,19 @@ function render(current) {
   $("#event-footer").classList.toggle("hidden", !current.session);
   $("#capture-count").textContent = Number(current.capture_count || 0).toLocaleString(boothLanguage);
   const queuedUploads = Number(current.queued_uploads || 0);
+  const heldUploads = Number(current.gallery_held_uploads || 0);
+  const galleryClosed = !!current.gallery_session_closed;
+  const captureBlocked = !!current.gallery_capture_blocked;
   const galleryUploadConfigured = !!current.gallery_upload_configured;
-  $("#upload-indicator").classList.toggle("pending", queuedUploads > 0);
+  $("#upload-indicator").classList.toggle("pending", queuedUploads > 0 || galleryClosed || captureBlocked);
   const uploadOffLabel = current.capture_layout === "event-sidebar" ? t("UPLOAD") : t("GALLERY UPLOAD OFF");
   $("#upload-status").textContent = !galleryUploadConfigured
     ? uploadOffLabel
-    : queuedUploads > 0 ? t("GALLERY UPLOADS PENDING") : t("GALLERY UP TO DATE");
-  $("#upload-count").textContent = queuedUploads > 0 ? t("{count} queued", { count: queuedUploads.toLocaleString(boothLanguage) }) : "";
+    : captureBlocked ? t("CAPTURE PAUSED · SESSION CLOSED") : galleryClosed ? t("GALLERY SESSION CLOSED")
+      : queuedUploads > 0 ? t("GALLERY UPLOADS PENDING") : t("GALLERY UP TO DATE");
+  $("#upload-count").textContent = galleryClosed && heldUploads > 0
+    ? t("{count} waiting", { count: heldUploads.toLocaleString(boothLanguage) })
+    : queuedUploads > 0 ? t("{count} queued", { count: queuedUploads.toLocaleString(boothLanguage) }) : "";
   const selfieStatus = current.selfie_button_status;
   const showSelfieWakePrompt = current.session && current.phase === "idle" &&
     !cameraFailed && current.selfie_button_configured && selfieStatus !== "connected";
@@ -146,7 +152,12 @@ function render(current) {
   const loadingResult = current.phase === "result" &&
     (photoWallVersion !== current.photo_wall_version || (lead && !lead.complete));
   $("#overlay").classList.toggle("hidden", !capturing && !loadingResult);
-  $(".capture-trigger").classList.toggle("capture-trigger-busy", current.busy || capturing || loadingResult);
+  const captureTrigger = $(".capture-trigger");
+  captureTrigger.classList.toggle("capture-trigger-busy", current.busy || capturing || loadingResult);
+  captureTrigger.textContent = captureBlocked ? t("Choose an open session") : t("Press the button");
+  $("#first-capture").textContent = captureBlocked
+    ? t("This Gallery session is closed. Choose an open session to take photos.")
+    : t("Press the button to take your first photo.");
   const downloading = current.status === "Downloading four photos";
   const detail = $("#capture-detail");
   const preparingCollage = current.status === "Preparing collage" ||

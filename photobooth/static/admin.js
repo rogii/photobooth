@@ -39,7 +39,8 @@ async function refresh() {
     $("#admin-session").textContent = state.session?.name || t("None");
     $("#admin-capture-status").textContent = state.busy
       ? t("In progress")
-      : state.phase === "result" ? t("Showing result") : t("Idle");
+      : state.gallery_capture_blocked ? t("CAPTURE PAUSED · SESSION CLOSED")
+        : state.phase === "result" ? t("Showing result") : t("Idle");
     $("#admin-flash").textContent = state.config?.gpio_flash_enabled === false
       ? t("Off") : state.flash_available ? t("Ready") : t("Unavailable");
     $("#admin-uploads").textContent = t("{count} queued", { count: state.queued_uploads.toLocaleString(boothLanguage) });
@@ -82,7 +83,7 @@ async function refresh() {
     $("#admin-network-status").textContent = state.wifi?.hotspot
       ? t("Hotspot active · {ssid}", { ssid: state.wifi.hotspot.ssid })
       : state.wifi?.ssid || "";
-    const captureDisabled = !state.session || state.busy;
+    const captureDisabled = !state.session || state.busy || state.gallery_capture_blocked;
     $("#capture-one").disabled = captureDisabled;
     $("#capture-four").disabled = captureDisabled;
     $("#stop-session").hidden = !state.session;

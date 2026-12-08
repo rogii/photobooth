@@ -8,6 +8,7 @@
       <section class="event">
         <a class="public-event" href="{{ url_for('browse', event_id=event.id) }}">
           <h3>{{ session_title(event, event_logos) }}</h3>
+          <time datetime="{{ event.event_date }}">{{ event.event_date }}</time>
           {% if event.sample_photo_ids %}
             <div class="event-samples">
               {% for photo_id in event.sample_photo_ids %}

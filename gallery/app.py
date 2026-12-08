@@ -8,7 +8,7 @@ import secrets
 import shutil
 import tempfile
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import click
@@ -20,17 +20,26 @@ from flask import (
 )
 from PIL import Image, ImageOps
 from psycopg.rows import dict_row
+from werkzeug.exceptions import Conflict
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 
+from account_admin import account_event_ids, register_account_admin
 from backup import register_backup
 from booth_admin import booth_status_rows, register_booth_admin
 from capture_media import (
     CAPTURE_VIEWS, capture_files, capture_page, capture_tags, decode_jpeg,
     find_capture_by_digest, find_legacy_upload, purge_capture, register_capture_media, save_previews,
 )
+from historical_import import register_historical_import
 from localization import LANGUAGES, gallery_language, translate
+from owner_auth import (
+    account_for_session, record_account_action, register_owner_commands, session_digest, sign_in_account, username_key,
+)
+from recovery import capture_route, register_recovery
+from tv_display import register_tv_display
+from tv_rotation import live_uploads, publish_upload, upload_head
 
 PAGE_SIZE = 48
 REPORT_PAGE_SIZE = 24
@@ -39,6 +48,12 @@ MAX_REPORT_THRESHOLD = 2_147_483_647
 SLIDESHOW_TRANSITIONS = {"instant": "Instant", "fade": "Fade", "slide": "Slide", "zoom": "Zoom"}
 STANDARD_LOGO_DIR = Path(__file__).resolve().parent / "static" / "standard-logos"
 STANDARD_LOGOS = json.loads((STANDARD_LOGO_DIR / "logos.json").read_text())
+
+
+class SessionClosed(Conflict):
+    def __init__(self, event_id):
+        super().__init__()
+        self.event_id = event_id
 
 
 def valid_logo_id(value):
@@ -87,17 +102,48 @@ def guest_grant(event):
     return digest(event["guest_password_hash"]).hex()
 
 
+def current_account():
+    if "gallery_account" not in g:
+        token_hash = session_digest(session.get("account_session"))
+        g.gallery_account = account_for_session(database(), token_hash) if token_hash else None
+    return g.gallery_account
+
+
+def account_role():
+    account = current_account()
+    return account["role"] if account else None
+
+
+def is_owner():
+    return account_role() == "owner"
+
+
 def is_admin():
-    return session.get("admin") == digest(current_app.config["ADMIN_PASSWORD"]).hex()
+    return account_role() in {"owner", "admin"}
+
+
+def assigned_event_ids():
+    if "assigned_event_ids" not in g:
+        account = current_account()
+        g.assigned_event_ids = account_event_ids(database(), account["id"]) if account else []
+    return g.assigned_event_ids
+
+
+def can_manage_event(event_id):
+    return is_admin() or (event_id is not None and account_role() == "coordinator" and event_id in assigned_event_ids())
+
+
+def audit_action(connection, resource_id, action, *, detail=None):
+    record_account_action(connection, current_account()["id"], resource_id, action, detail=detail)
 
 
 def can_view(event):
-    if event["is_public"] or is_admin():
+    if (event["is_public"] or is_admin()
+            or (account_role() in {"coordinator", "user"} and event["id"] in assigned_event_ids())):
         return True
-    return bool(
-        event["guest_password_hash"]
-        and session.get("events", {}).get(str(event["id"])) == guest_grant(event)
-    )
+    if event["guest_password_hash"]:
+        return session.get("events", {}).get(str(event["id"])) == guest_grant(event)
+    return event["is_link_shared"]
 
 
 def csrf_token():
@@ -228,6 +274,16 @@ def parse_capture_time(value):
     return captured_at
 
 
+def event_upload_closed(connection, event_id):
+    # A closure update must wait for uploads that have started accepting new captures.
+    event = connection.execute(
+        "SELECT uploads_closed_at, is_historical FROM events WHERE id = %s FOR SHARE", (event_id,),
+    ).fetchone()
+    if event is None:
+        abort(404, description="Gallery event not found.")
+    return event["is_historical"] or event["uploads_closed_at"] is not None
+
+
 def bind_event(connection, booth_id, source_id, name, requested_event):
     query = "SELECT event_id FROM event_booths WHERE booth_id = %s AND booth_session_id = %s"
     key = (booth_id, source_id)
@@ -248,8 +304,8 @@ def bind_event(connection, booth_id, source_id, name, requested_event):
             (requested_event, booth_id, source_id, name),
         )
     else:
-        if not connection.execute("SELECT id FROM events WHERE id = %s", (requested_event,)).fetchone():
-            abort(404, description="Gallery event not found.")
+        if event_upload_closed(connection, requested_event):
+            raise SessionClosed(requested_event)
         if connection.execute(
             "SELECT 1 FROM event_booths WHERE event_id = %s AND booth_id = %s",
             (requested_event, booth_id),
@@ -340,7 +396,7 @@ def create_app():
     app.config.from_mapping(
         DATABASE_URL=os.environ["GALLERY_DATABASE_URL"],
         MEDIA_ROOT=Path(os.environ["GALLERY_MEDIA_ROOT"]).resolve(),
-        ADMIN_PASSWORD=os.environ["GALLERY_ADMIN_PASSWORD"],
+        IMPORT_INBOX=Path(os.getenv("GALLERY_IMPORT_INBOX", "/var/lib/photobooth-gallery/import-inbox")),
         SECRET_KEY=os.environ["GALLERY_SECRET_KEY"],
         REPORT_HIDE_THRESHOLD=int(os.getenv("GALLERY_REPORT_HIDE_THRESHOLD", "3")),
         MAX_CONTENT_LENGTH=32 * 1024 * 1024,
@@ -351,8 +407,8 @@ def create_app():
         SESSION_COOKIE_NAME="photobooth_gallery",
         PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
     )
-    if any(len(app.config[key]) < 24 for key in ("SECRET_KEY", "ADMIN_PASSWORD")):
-        raise ValueError("Gallery secret and admin password must each be at least 24 characters.")
+    if len(app.config["SECRET_KEY"]) < 24:
+        raise ValueError("Gallery secret must be at least 24 characters.")
     if not 1 <= app.config["REPORT_HIDE_THRESHOLD"] <= MAX_REPORT_THRESHOLD:
         raise ValueError("GALLERY_REPORT_HIDE_THRESHOLD must be a positive integer.")
     app.extensions["gallery_preferences"] = gallery_preferences
@@ -378,7 +434,8 @@ def create_app():
     @app.context_processor
     def template_context():
         return {
-            "csrf_token": csrf_token, "is_admin": is_admin, "gallery_t": translate,
+            "csrf_token": csrf_token, "is_admin": is_admin, "is_owner": is_owner,
+            "account_role": account_role(), "gallery_t": translate,
             "gallery_language": gallery_language(),
         }
 
@@ -386,25 +443,33 @@ def create_app():
     @app.errorhandler(403)
     @app.errorhandler(404)
     @app.errorhandler(409)
+    @app.errorhandler(429)
     def gallery_error(error):
         if request.path.startswith(("/api/", "/static/")):
             return error
-        headings = {400: "Bad request", 403: "Access denied", 404: "Page not found", 409: "Conflict"}
+        headings = {
+            400: "Bad request", 403: "Access denied", 404: "Page not found",
+            409: "Conflict", 429: "Too many attempts. Try again later.",
+        }
         description = error.description if error.description != type(error).description else None
         return render_template("error.html", heading=headings[error.code], description=description), error.code
+
+    @app.errorhandler(SessionClosed)
+    def session_closed(error):
+        return jsonify(error="session_closed", event_id=error.event_id), 409
 
     @app.get("/")
     def index():
         events = database().execute(
             """
-            SELECT event.id, event.name, ARRAY(
+            SELECT event.id, event.name, event.event_date, ARRAY(
                 SELECT photo.id FROM photos AS photo
                 WHERE photo.event_id = event.id AND NOT photo.booth_deleted AND photo.deleted_at IS NULL
                     AND photo.hidden_at IS NULL
                 ORDER BY random() LIMIT 3
             ) AS sample_photo_ids
             FROM events AS event WHERE event.is_public
-            ORDER BY event.created_at DESC, event.id DESC
+            ORDER BY event.event_date DESC, event.created_at DESC, event.id DESC
             """
         ).fetchall()
         return render_template(
@@ -426,23 +491,27 @@ def create_app():
         booth_id = authenticated_booth(connection)
         events = connection.execute(
             """
-            SELECT events.id, events.name, events.created_at, event_booths.booth_session_id AS session_id,
+            SELECT events.id, events.name, events.created_at, events.event_date,
+                   events.uploads_closed_at IS NOT NULL AS uploads_closed, event_booths.booth_session_id AS session_id,
                    COALESCE((SELECT jsonb_object_agg(kind, revision) FROM event_assets
                              WHERE event_id = events.id), '{}'::jsonb) AS assets
             FROM events LEFT JOIN event_booths ON event_booths.event_id = events.id
                 AND event_booths.booth_id = %s
-            ORDER BY events.created_at DESC
+            WHERE NOT events.is_historical AND (events.uploads_closed_at IS NULL OR event_booths.booth_session_id IS NOT NULL)
+            ORDER BY events.event_date DESC, events.created_at DESC, events.id DESC
             """,
             (booth_id,),
         ).fetchall()
         return jsonify(events=[{
-            **event, "created_at": event["created_at"].isoformat(),
+            **event, "created_at": event["created_at"].isoformat(), "event_date": event["event_date"].isoformat(),
         } for event in events])
 
     @app.get("/api/booth/events/<uuid:event_id>/assets/<kind>/<revision>")
     def booth_event_asset(event_id, kind, revision):
         connection = database()
         authenticated_booth(connection)
+        if event_record(event_id)["is_historical"]:
+            abort(404)
         return asset_png(connection, event_id, kind, revision)
 
     @app.get("/api/booth/logos")
@@ -501,7 +570,7 @@ def create_app():
     @app.get("/events/<uuid:event_id>/qr.png")
     def event_qr(event_id):
         event = event_record(event_id)
-        if not can_view(event) or not (event["is_public"] or event["guest_password_hash"]):
+        if not can_view(event) or not (event["is_public"] or event["is_link_shared"] or event["guest_password_hash"]):
             abort(404)
         link = url_for("browse", event_id=event_id, _external=True)
         code = io.BytesIO()
@@ -533,6 +602,23 @@ def create_app():
                 )
         return jsonify(event_id=event_id)
 
+    @app.get("/api/booth/sessions/<source_id>/capture-status")
+    def booth_capture_status(source_id):
+        connection = database()
+        booth_id = authenticated_booth(connection)
+        source_id = booth_session_id(source_id)
+        requested_event = parse_event_id(request.args.get("event_id"))
+        row = connection.execute(
+            """
+            SELECT event.is_historical OR event.uploads_closed_at IS NOT NULL AS closed FROM events AS event
+            WHERE event.id = COALESCE((
+                SELECT binding.event_id FROM event_booths AS binding
+                WHERE binding.booth_id = %s AND binding.booth_session_id = %s
+            ), %s)
+            """, (booth_id, source_id, requested_event),
+        ).fetchone()
+        return jsonify(uploads_closed=bool(row and row["closed"]))
+
     @app.post("/api/uploads")
     def upload():
         connection = database()
@@ -553,15 +639,22 @@ def create_app():
         deleted = request.form.get("booth_deleted") == "1"
         captured_at = parse_capture_time(request.form.get("captured_at"))
         with connection.transaction():
-            event_id = bind_event(connection, booth_id, source_id, name, requested_event)
+            origin_event_id = bind_event(connection, booth_id, source_id, name, requested_event)
+            closed = event_upload_closed(connection, origin_event_id)
+            route = capture_route(connection, booth_id, source_id, upload_key)
+            event_id = route["destination_event_id"] if route else origin_event_id
+            legacy_lookup = request.form.get("legacy_lookup") == "1"
             legacy_id = None
-            if request.form.get("legacy_lookup") == "1":
-                known_key = connection.execute(
-                    "SELECT 1 FROM photos WHERE event_id = %s AND booth_id = %s AND upload_key = %s",
-                    (event_id, booth_id, upload_key),
-                ).fetchone()
-                if not known_key:
-                    legacy_id = find_legacy_upload(connection, event_id, booth_id, filename, image.stream)
+            known_key = connection.execute(
+                "SELECT 1 FROM photos WHERE booth_id = %s AND origin_booth_session_id = %s AND upload_key = %s",
+                (booth_id, source_id, upload_key),
+            ).fetchone()
+            if legacy_lookup and not known_key and not route:
+                legacy_id = find_legacy_upload(connection, booth_id, source_id, filename, image.stream)
+            if not (known_key or legacy_id):
+                destination_closed = event_upload_closed(connection, event_id) if route else closed
+                if destination_closed:
+                    raise SessionClosed(event_id)
             if legacy_id:
                 photo_id = legacy_id
                 updated = connection.execute(
@@ -576,14 +669,15 @@ def create_app():
                     abort(410)
                 created = False
             else:
-                photo_id = uuid.uuid5(event_id, f"{booth_id}:{upload_key}")
+                photo_id = uuid.uuid5(origin_event_id, f"{booth_id}:{upload_key}")
                 inserted = connection.execute(
                     """
-                    INSERT INTO photos (id, event_id, booth_id, upload_key, source_filename, booth_deleted, captured_at)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s)
-                    ON CONFLICT (event_id, booth_id, upload_key) DO NOTHING RETURNING id
+                    INSERT INTO photos (id, event_id, origin_event_id, booth_id, origin_booth_session_id,
+                                        upload_key, source_filename, booth_deleted, captured_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (booth_id, origin_booth_session_id, upload_key) DO NOTHING RETURNING id
                     """,
-                    (photo_id, event_id, booth_id, upload_key, filename, deleted, captured_at),
+                    (photo_id, event_id, origin_event_id, booth_id, source_id, upload_key, filename, deleted, captured_at),
                 ).fetchone()
                 created = inserted is not None
                 if created:
@@ -591,20 +685,22 @@ def create_app():
                         "SELECT png FROM event_assets WHERE event_id = %s AND kind = 'overlay'", (event_id,),
                     ).fetchone()
                     save_photo(image, app.config["MEDIA_ROOT"], photo_id, overlay["png"] if overlay else None)
+                    publish_upload(connection, event_id, photo_id)
                 else:
                     updated = connection.execute(
                         """
                         UPDATE photos SET source_filename = COALESCE(source_filename, %s),
                             booth_deleted = booth_deleted OR %s, captured_at = COALESCE(captured_at, %s)
-                        WHERE event_id = %s AND booth_id = %s AND upload_key = %s AND purged_at IS NULL
+                        WHERE booth_id = %s AND origin_booth_session_id = %s
+                            AND upload_key = %s AND purged_at IS NULL
                         RETURNING id
                         """,
-                        (filename, deleted, captured_at, event_id, booth_id, upload_key),
+                        (filename, deleted, captured_at, booth_id, source_id, upload_key),
                     ).fetchone()
                     if not updated:
                         abort(410)
                     photo_id = updated["id"]
-        return jsonify(photo_id=photo_id, capture_assets=True), 201 if created else 200
+        return jsonify(photo_id=photo_id, capture_assets=True, recovery=route is not None), 201 if created else 200
 
     @app.put("/api/booth/sessions/<source_id>/purges/<uuid:upload_key>")
     def booth_purge_capture(source_id, upload_key):
@@ -624,20 +720,25 @@ def create_app():
         connection = database()
         with connection.transaction():
             booth_id = authenticated_booth(connection)
-            event_id = bind_event(connection, booth_id, source_id, name, requested_event)
-            new_id = uuid.uuid5(event_id, f"{booth_id}:{upload_key}")
+            origin_event_id = bind_event(connection, booth_id, source_id, name, requested_event)
+            event_upload_closed(connection, origin_event_id)
+            route = capture_route(connection, booth_id, source_id, upload_key)
+            event_id = route["destination_event_id"] if route else origin_event_id
+            new_id = uuid.uuid5(origin_event_id, f"{booth_id}:{upload_key}")
             matching_id = (
-                find_capture_by_digest(connection, event_id, booth_id, filename, digests)
-                if payload.get("legacy_lookup") is True else None
+                find_capture_by_digest(connection, booth_id, source_id, filename, digests)
+                if payload.get("legacy_lookup") is True and not route else None
             )
             photo = connection.execute(
                 """
-                INSERT INTO photos (id, event_id, booth_id, upload_key, source_filename,
+                INSERT INTO photos (id, event_id, origin_event_id, booth_id, origin_booth_session_id,
+                                    upload_key, source_filename,
                                     deleted_at, purged_at, purge_sha256, purge_ack_at)
-                VALUES (%s, %s, %s, %s, %s, now(), now(), %s, now())
-                ON CONFLICT (event_id, booth_id, upload_key) DO UPDATE SET upload_key = EXCLUDED.upload_key
+                VALUES (%s, %s, %s, %s, %s, %s, %s, now(), now(), %s, now())
+                ON CONFLICT (booth_id, origin_booth_session_id, upload_key)
+                    DO UPDATE SET upload_key = EXCLUDED.upload_key
                 RETURNING id
-                """, (new_id, event_id, booth_id, upload_key, filename, digests[0]),
+                """, (new_id, event_id, origin_event_id, booth_id, source_id, upload_key, filename, digests[0]),
             ).fetchone()
             ids = {photo["id"]}
             if matching_id:
@@ -652,17 +753,17 @@ def create_app():
     @app.route("/events/<uuid:event_id>", methods=["GET", "POST"])
     def browse(event_id):
         event = event_record(event_id)
-        if not event["is_public"] and not event["guest_password_hash"] and not is_admin():
+        if not event["guest_password_hash"] and not can_view(event):
             abort(404)
         if request.method == "POST":
             check_csrf()
             page = "slideshow" if request.args.get("view") == "slideshow" else "browse"
-            if event["is_public"]:
+            if event["is_public"] or not event["guest_password_hash"]:
                 return redirect(url_for(page, event_id=event_id))
             if not login_allowed(f"guest:{event_id}:{request.remote_addr}"):
                 return render_template("login.html", event=event, error="Too many attempts. Try again later."), 429
             password = request.form.get("password", "")
-            if len(password) <= 128 and check_password_hash(event["guest_password_hash"] or "", password):
+            if len(password) <= 128 and check_password_hash(event["guest_password_hash"], password):
                 grants = session.get("events", {})
                 grants.pop(str(event_id), None)
                 grants[str(event_id)] = guest_grant(event)
@@ -762,8 +863,11 @@ def create_app():
 
     @app.get("/events/<uuid:event_id>/slideshow/photos")
     def slideshow_photos(event_id):
-        if not can_view(event_record(event_id)):
+        event = event_record(event_id)
+        if not can_view(event):
             abort(404)
+        include_live = "live_cursor" in request.args
+        head = upload_head(database(), event_id) if include_live else None
         photos = database().execute(
             """
             SELECT id, created_at, COALESCE(captured_at, created_at) AS capture_time
@@ -781,17 +885,29 @@ def create_app():
         if latest:
             revision_data += latest["id"].bytes
         revision = hashlib.sha256(revision_data).hexdigest()
-        if request.if_none_match.contains_weak(revision):
+        unchanged = request.if_none_match.contains_weak(revision)
+        if unchanged and not include_live:
             response = app.response_class(status=304)
         else:
-            payload = {"photos": [
+            payload = {} if unchanged else {"photos": [
                 url_for("photo", event_id=event_id, photo_id=photo_id, variant="display")
                 for photo_id in photo_ids
             ]}
-            if include_latest:
+            if include_latest and not unchanged:
                 payload["latest"] = (
                     url_for("photo", event_id=event_id, photo_id=latest["id"], variant="display") if latest else None
                 )
+            if include_live:
+                after = request.args.get("live_cursor", type=int)
+                available = not event["is_historical"] and event["uploads_closed_at"] is None
+                arrivals = live_uploads(database(), event_id, after, head, limit=100) if (
+                    available and after is not None and 0 <= after <= head
+                ) else []
+                payload["live_available"] = available
+                payload["live_cursor"] = str(arrivals[-1]["position"] if len(arrivals) == 100 else head)
+                payload["live"] = [
+                    url_for("photo", event_id=event_id, photo_id=row["id"], variant="display") for row in arrivals
+                ]
             response = jsonify(payload)
         response.set_etag(revision)
         return response
@@ -802,8 +918,8 @@ def create_app():
             abort(404)
         photo = database().execute(
             """SELECT id FROM photos WHERE id = %s AND event_id = %s AND purged_at IS NULL
-               AND (%s OR (NOT booth_deleted AND deleted_at IS NULL AND hidden_at IS NULL))""",
-            (photo_id, event_id, is_admin()),
+               AND (%s OR (NOT booth_deleted AND deleted_at IS NULL AND (%s OR hidden_at IS NULL)))""",
+            (photo_id, event_id, is_admin(), can_manage_event(event_id)),
         ).fetchone()
         if not photo:
             abort(404)
@@ -813,30 +929,42 @@ def create_app():
     def admin():
         if request.method == "POST":
             check_csrf()
-            if not login_allowed(f"admin:{request.remote_addr}"):
+            username = request.form.get("username", "")
+            if not login_allowed(f"account-address:{request.remote_addr}") or not login_allowed(
+                f"account-username:{username_key(username) or '-'}",
+            ):
                 return render_template("login.html", error="Too many attempts. Try again later."), 429
             password = request.form.get("password", "")
-            if hmac.compare_digest(password.encode(), app.config["ADMIN_PASSWORD"].encode()):
-                session.clear()
-                session["admin"] = digest(app.config["ADMIN_PASSWORD"]).hex()
+            if token := sign_in_account(database(), username, password):
+                revoke_account_session()
+                session.pop("admin", None)
+                session.pop("csrf", None)
+                session["account_session"] = token
                 session.permanent = True
                 return redirect(url_for("admin"))
-            return render_template("login.html", error="Incorrect administrator password."), 401
-        if not is_admin():
+            return render_template("login.html", error="Incorrect username or password."), 401
+        role = account_role()
+        if not role:
             return render_template("login.html")
+        if role == "user":
+            return redirect(url_for("my_events"))
+        global_admin = is_admin()
+        scoped_events = [] if global_admin else assigned_event_ids()
         archived = request.args.get("reports") == "archive"
         report_page = request.args.get("report_page", 1, type=int)
         if not 1 <= report_page <= 1_000_000:
             abort(404)
         events = [] if archived else database().execute(
             """
-            SELECT events.id, events.name, events.is_public, events.guest_password_hash IS NOT NULL AS enabled,
+            SELECT events.id, events.name, events.event_date, events.is_public, events.is_link_shared, events.is_historical,
+                   events.guest_password_hash IS NOT NULL AS enabled,
                    ARRAY(SELECT booths.name FROM event_booths JOIN booths ON booths.id = event_booths.booth_id
                          WHERE event_booths.event_id = events.id ORDER BY booths.name) AS booth_names,
-                   (SELECT count(*) FROM photos WHERE event_id = events.id AND purged_at IS NULL) AS photo_count
-            FROM events
-            ORDER BY events.created_at DESC
-            """
+                   (SELECT count(*) FROM photos WHERE event_id = events.id AND purged_at IS NULL
+                       AND (%s OR (NOT booth_deleted AND deleted_at IS NULL))) AS photo_count
+            FROM events WHERE %s OR events.id = ANY(%s)
+            ORDER BY events.event_date DESC, events.created_at DESC, events.id DESC
+            """, (global_admin, global_admin, scoped_events),
         ).fetchall()
         reports = database().execute(
             """
@@ -848,7 +976,7 @@ def create_app():
                 ) ORDER BY capture_feedback.created_at, capture_feedback.session_hash) AS reasons
             FROM capture_feedback JOIN photos ON photos.id = capture_feedback.photo_id
                 JOIN events ON events.id = photos.event_id
-            WHERE kind = 'report' AND %s = (
+            WHERE kind = 'report' AND (%s OR events.id = ANY(%s)) AND %s = (
                 reviewed OR photos.booth_deleted OR photos.deleted_at IS NOT NULL
                 OR photos.purged_at IS NOT NULL OR photos.hidden_at IS NOT NULL
             )
@@ -856,7 +984,8 @@ def create_app():
             ORDER BY CASE WHEN %s THEN max(capture_feedback.created_at) END DESC,
                 min(capture_feedback.created_at), photos.id
             LIMIT %s OFFSET %s
-            """, (archived, archived, REPORT_PAGE_SIZE + 1, (report_page - 1) * REPORT_PAGE_SIZE),
+            """, (global_admin, scoped_events, archived, archived, REPORT_PAGE_SIZE + 1,
+                  (report_page - 1) * REPORT_PAGE_SIZE),
         ).fetchall()
         return render_template(
             "admin.html", events=events, reports=reports[:REPORT_PAGE_SIZE],
@@ -864,9 +993,21 @@ def create_app():
             archived=archived, report_page=report_page, has_more_reports=len(reports) > REPORT_PAGE_SIZE,
         )
 
+    @app.get("/account/events")
+    def my_events():
+        if account_role() not in {"coordinator", "user"}:
+            abort(403)
+        events = database().execute(
+            """
+            SELECT id, name, event_date FROM events WHERE id = ANY(%s)
+            ORDER BY event_date DESC, created_at DESC, id DESC
+            """, (assigned_event_ids(),),
+        ).fetchall()
+        return render_template("my-events.html", events=events)
+
     @app.post("/admin/events/<uuid:event_id>/photos/<uuid:photo_id>/review")
     def review_capture(event_id, photo_id):
-        if not is_admin():
+        if not can_manage_event(event_id):
             abort(403)
         check_csrf()
         action = request.form.get("action")
@@ -876,11 +1017,12 @@ def create_app():
         with connection.transaction():
             if lock_capture_for_moderation(connection, event_id, photo_id):
                 resolve_capture_reports(connection, photo_id, action)
+                audit_action(connection, photo_id, "Capture hidden" if action == "hide" else "Capture report reviewed")
         return redirect(url_for("admin", _anchor="reported-captures"), code=303)
 
     @app.post("/admin/events/<uuid:event_id>/photos/<uuid:photo_id>/visibility")
     def update_archived_capture_visibility(event_id, photo_id):
-        if not is_admin():
+        if not can_manage_event(event_id):
             abort(403)
         check_csrf()
         action = request.form.get("action")
@@ -903,23 +1045,30 @@ def create_app():
                 )
             else:
                 connection.execute("UPDATE photos SET hidden_at = NULL WHERE id = %s", (photo_id,))
+            audit_action(connection, photo_id, "Capture hidden" if action == "hide" else "Capture unhidden")
         return redirect(url_for("admin", reports="archive", _anchor="reported-captures"), code=303)
 
     @app.route("/admin/events/new", methods=["GET", "POST"])
     @app.route("/admin/events/<uuid:event_id>/edit", methods=["GET", "POST"])
     def prepare_event(event_id=None):
-        if not is_admin():
+        if not can_manage_event(event_id):
             abort(403)
+        global_admin = is_admin()
         connection = database()
         event = event_record(event_id) if event_id else None
         assets = event_assets(connection, event_id) if event_id else {}
         defaults = {"slideshow_seconds": 5, "slideshow_transition": "instant", "slideshow_live_seconds": 10}
         settings = {key: event[key] if event else default for key, default in defaults.items()}
-        is_public = event["is_public"] if event else False
+        event_date = (event["event_date"] if event else datetime.now(timezone.utc).date()).isoformat()
+        visibility = "private"
+        if event and event["is_public"]:
+            visibility = "public"
+        elif event and (event["is_link_shared"] or event["guest_password_hash"]):
+            visibility = "link"
 
         def editor(**context):
             return render_template(
-                "prepare-event.html", event=event, assets=assets, is_public=is_public,
+                "prepare-event.html", event=event, assets=assets, visibility=visibility, event_date=event_date,
                 transitions=SLIDESHOW_TRANSITIONS, standard_logos=STANDARD_LOGOS,
                 uploaded_logos=logo_library(connection), **settings, **context,
             )
@@ -928,12 +1077,28 @@ def create_app():
         if request.method == "GET":
             return editor(logo_choice=logo_choice)
         check_csrf()
+        submitted_visibility = request.form.get("visibility")
+        submitted_date = request.form.get("event_date")
+        if not global_admin and (submitted_visibility is not None or submitted_date is not None):
+            abort(403)
+        if submitted_visibility is not None:
+            if submitted_visibility not in {"private", "link", "public"}:
+                abort(400)
+            visibility = submitted_visibility
         name = request.form.get("name", "").strip()
         settings = {key: request.form.get(key, value) for key, value in settings.items()}
-        is_public = request.form.get("visibility", "public" if is_public else "unlisted") == "public"
         changes = {}
         new_logo_id = None
+        updated_date = None
         try:
+            if submitted_date is not None:
+                try:
+                    updated_date = date.fromisoformat(submitted_date)
+                    if updated_date.isoformat() != submitted_date:
+                        raise ValueError
+                except ValueError:
+                    raise ValueError("Enter a valid event date.") from None
+                event_date = submitted_date
             for key, message in (
                 ("slideshow_seconds", "Enter a slideshow interval of 1–120 whole seconds."),
                 ("slideshow_live_seconds", "Enter a Live duration of 1–120 whole seconds."),
@@ -958,8 +1123,9 @@ def create_app():
             upload = request.files.get("logo")
             if upload and upload.filename:
                 changes["logo"] = prepared_asset(upload.stream, "logo")
-                logo_name = secure_filename(Path(upload.filename).stem)[:48] or "Logo"
-                new_logo_id = f"{uuid.uuid4().hex}--{logo_name}.png"
+                if global_admin:
+                    logo_name = secure_filename(Path(upload.filename).stem)[:48] or "Logo"
+                    new_logo_id = f"{uuid.uuid4().hex}--{logo_name}.png"
             elif logo_choice == "none" or request.form.get("remove_logo") == "1":
                 changes["logo"] = None
             elif logo_choice in STANDARD_LOGOS:
@@ -971,7 +1137,7 @@ def create_app():
                 changes["logo"] = row["png"]
         except ValueError as exc:
             return editor(name=name, logo_choice=logo_choice, error=str(exc)), 400
-        values = (name, is_public, settings["slideshow_seconds"], settings["slideshow_transition"],
+        values = (name, settings["slideshow_seconds"], settings["slideshow_transition"],
                   settings["slideshow_live_seconds"])
         with connection.transaction():
             if new_logo_id:
@@ -983,17 +1149,33 @@ def create_app():
             if event_id:
                 connection.execute(
                     """
-                    UPDATE events SET name = %s, is_public = %s, slideshow_seconds = %s,
+                    UPDATE events SET name = %s, event_date = COALESCE(%s, event_date), slideshow_seconds = %s,
                         slideshow_transition = %s, slideshow_live_seconds = %s WHERE id = %s
-                    """, (*values, event_id),
+                    """, (name, updated_date, *values[1:], event_id),
                 )
+                if submitted_visibility is not None:
+                    is_public = visibility == "public"
+                    is_link_shared = visibility == "link"
+                    is_private = visibility == "private"
+                    changed = connection.execute(
+                        """
+                        UPDATE events SET is_public = %s, is_link_shared = %s,
+                            guest_password_hash = CASE WHEN %s THEN NULL ELSE guest_password_hash END
+                        WHERE id = %s AND (is_public IS DISTINCT FROM %s OR is_link_shared IS DISTINCT FROM %s
+                            OR (%s AND guest_password_hash IS NOT NULL))
+                        """, (is_public, is_link_shared, is_private, event_id, is_public, is_link_shared, is_private),
+                    )
+                    if changed.rowcount:
+                        audit_action(connection, event_id, "Event guest access updated")
             else:
                 event_id = uuid.uuid4()
                 connection.execute(
                     """
-                    INSERT INTO events (name, is_public, slideshow_seconds, slideshow_transition, slideshow_live_seconds, id)
-                    VALUES (%s, %s, %s, %s, %s, %s)
-                    """, (*values, event_id),
+                    INSERT INTO events (name, slideshow_seconds, slideshow_transition, slideshow_live_seconds,
+                                        is_public, is_link_shared, id, event_date)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    """, (*values, visibility == "public", visibility == "link", event_id,
+                          updated_date or datetime.now(timezone.utc).date()),
                 )
             for kind, png in changes.items():
                 if png is None:
@@ -1016,7 +1198,7 @@ def create_app():
 
     @app.get("/admin/logos/<logo_id>")
     def admin_logo(logo_id):
-        if not is_admin():
+        if not can_manage_event(request.args.get("event_id", type=parse_event_id)):
             abort(403)
         return library_logo_png(logo_id)
 
@@ -1032,7 +1214,7 @@ def create_app():
 
     @app.get("/admin/events/<uuid:event_id>/assets/<kind>/<revision>")
     def admin_event_asset(event_id, kind, revision):
-        if not is_admin():
+        if not can_manage_event(event_id):
             abort(403)
         return asset_png(database(), event_id, kind, revision)
 
@@ -1046,17 +1228,31 @@ def create_app():
         password = request.form.get("password", "")
         if action == "enable" and 8 <= len(password) <= 128:
             password_hash = generate_password_hash(password)
-        elif action == "disable":
+        elif action in {"disable", "remove-password"}:
             password_hash = None
         else:
             abort(400, description="Use a guest password between 8 and 128 characters.")
         connection = database()
-        connection.execute("UPDATE events SET guest_password_hash = %s WHERE id = %s", (password_hash, event_id))
+        with connection.transaction():
+            updated = connection.execute(
+                """
+                UPDATE events SET guest_password_hash = %s, is_link_shared = %s
+                WHERE id = %s AND NOT is_public AND (%s <> 'remove-password' OR guest_password_hash IS NOT NULL)
+                """, (password_hash, action != "disable", event_id, action),
+            )
+            if not updated.rowcount:
+                abort(409)
+            audit_action(connection, event_id, "Event guest access updated")
         return redirect(url_for("admin"))
+
+    def revoke_account_session():
+        if token_hash := session_digest(session.get("account_session")):
+            database().execute("DELETE FROM gallery_account_sessions WHERE token_hash = %s", (token_hash,))
 
     @app.post("/logout")
     def logout():
         check_csrf()
+        revoke_account_session()
         session.clear()
         return redirect(url_for("index"))
 
@@ -1093,7 +1289,7 @@ def create_app():
             database().execute(schema)
         click.echo("Gallery schema is ready.")
 
-    def booth_action(action, name):
+    def booth_action(action, name, *, actor_id=None):
         if not 1 <= len(name) <= 120 or "\x00" in name:
             raise ValueError("Enter a booth name of up to 120 characters.")
         token = secrets.token_urlsafe(32) if action != "revoke" else None
@@ -1101,9 +1297,10 @@ def create_app():
         try:
             with connection.transaction():
                 if action == "add":
+                    booth_id = uuid.uuid4()
                     connection.execute(
                         "INSERT INTO booths (id, name, token_hash) VALUES (%s, %s, %s)",
-                        (uuid.uuid4(), name, digest(token)),
+                        (booth_id, name, digest(token)),
                     )
                 else:
                     if action == "rotate":
@@ -1117,6 +1314,7 @@ def create_app():
                         ).fetchone()
                     if not updated:
                         raise ValueError("Booth not found.")
+                    booth_id = updated["id"]
                     connection.execute(
                         """
                         UPDATE booth_admin_commands SET state = 'expired', payload = NULL
@@ -1125,6 +1323,9 @@ def create_app():
                     )
                     if action == "rotate":
                         connection.execute("DELETE FROM booth_admin_status WHERE booth_id = %s", (updated["id"],))
+                if actor_id:
+                    audit_label = {"add": "Booth enrolled", "rotate": "Booth credential rotated", "revoke": "Booth revoked"}
+                    record_account_action(connection, actor_id, booth_id, audit_label[action])
         except psycopg.errors.UniqueViolation:
             raise ValueError("A booth with that name already exists.") from None
         return token
@@ -1141,7 +1342,7 @@ def create_app():
             if action not in {"add", "rotate", "revoke"}:
                 abort(400)
             try:
-                credential = booth_action(action, request.form.get("name", "").strip())
+                credential = booth_action(action, request.form.get("name", "").strip(), actor_id=current_account()["id"])
             except ValueError as exc:
                 error = str(exc)
             if action == "revoke" and not error:
@@ -1172,7 +1373,13 @@ def create_app():
     def revoke_booth(name):
         cli_booth_action("revoke", name)
 
-    register_capture_media(app, database, authenticated_booth, event_record, is_admin, check_csrf)
-    register_backup(app, database, is_admin, check_csrf)
+    register_capture_media(app, database, authenticated_booth, event_record, is_admin, check_csrf, audit_action)
+    register_backup(app, database, is_owner, check_csrf)
     register_booth_admin(app, database, authenticated_booth, is_admin, check_csrf)
+    register_owner_commands(app, database)
+    register_account_admin(app, database, current_account, is_owner, check_csrf, login_allowed)
+    register_tv_display(app, database, is_admin, check_csrf, login_allowed, audit_action)
+    register_recovery(app, database, authenticated_booth, booth_session_id, can_manage_event, is_admin,
+                      check_csrf, current_account, audit_action)
+    register_historical_import(app, database, is_admin, check_csrf, current_account, prepared_asset)
     return app

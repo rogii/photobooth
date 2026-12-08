@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}{{ gallery_t("Preview rotation") }} | Photobooth Gallery{% endblock %}
+{% block content %}
+  <h1>{{ gallery_t("Preview rotation") }} · {{ display.name }}</h1>
+  <p>{{ gallery_t("Estimated shares use the currently eligible photos and rotation history.") }}</p>
+  <dl>
+    {% for event in events %}
+      <dt>{{ event.name }}</dt>
+      <dd>{{ "%.1f"|format(shares.get(event.id, 0) * 100) }}%</dd>
+    {% else %}
+      <dt>{{ gallery_t("No event assigned") }}</dt>
+    {% endfor %}
+  </dl>
+  <p><a href="{{ url_for('admin_tvs') }}">{{ gallery_t("TV Displays") }}</a></p>
+{% endblock %}

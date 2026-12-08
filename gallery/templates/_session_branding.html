@@ -11,7 +11,7 @@
   {% set qr_url = url_for('event_qr', event_id=event.id) %}
   {% set gallery_url = url_for('browse', event_id=event.id, _external=true) %}
   <details class="session-share" lang="{{ gallery_language }}">
-    <summary>{{ gallery_t("Share via QR code") }}</summary>
+    <summary>{{ gallery_t("Share event link or QR code") }}</summary>
     <div class="session-share-content">
       <img src="{{ qr_url }}" alt="{{ gallery_t('QR code for the session gallery') }}"
            width="224" height="224" loading="lazy" decoding="async">
