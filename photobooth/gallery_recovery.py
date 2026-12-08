@@ -77,6 +77,22 @@ class GalleryRecovery:
         with self.lock:
             return key in self.state(target)["report"].get("destinations", {}).get(source_id, {})
 
+    def forget_session(self, target, source_id):
+        with self.lock:
+            state = self.state(target)
+            operations = [
+                operation for operation in state["operations"]
+                if operation["session_id"] != source_id or operation["status"] != "waiting"
+            ]
+            if operations != state["operations"]:
+                previous = state["operations"]
+                state["operations"] = operations
+                try:
+                    self.save()
+                except OSError:
+                    state["operations"] = previous
+                    raise
+
     def captures(self):
         rows = {}
         for job in sorted(self.queue.glob("*.json")):

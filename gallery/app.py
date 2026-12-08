@@ -88,7 +88,7 @@ def gallery_preferences():
 
 
 def event_record(event_id):
-    event = database().execute("SELECT * FROM events WHERE id = %s", (event_id,)).fetchone()
+    event = database().execute("SELECT * FROM events WHERE id = %s AND deleted_at IS NULL", (event_id,)).fetchone()
     if event is None:
         abort(404)
     return event
@@ -155,8 +155,10 @@ def csrf_token():
 def lock_capture_for_moderation(connection, event_id, photo_id, *, include_hidden=False):
     return connection.execute(
         """
-        SELECT hidden_at FROM photos WHERE id = %s AND event_id = %s AND NOT booth_deleted
-            AND deleted_at IS NULL AND purged_at IS NULL AND (%s OR hidden_at IS NULL) FOR UPDATE
+        SELECT photo.hidden_at FROM photos AS photo JOIN events AS event ON event.id = photo.event_id
+        WHERE photo.id = %s AND photo.event_id = %s AND event.deleted_at IS NULL AND NOT photo.booth_deleted
+            AND photo.deleted_at IS NULL AND photo.purged_at IS NULL AND (%s OR photo.hidden_at IS NULL)
+        FOR UPDATE OF photo
         """, (photo_id, event_id, include_hidden),
     ).fetchone()
 
@@ -274,14 +276,17 @@ def parse_capture_time(value):
     return captured_at
 
 
-def event_upload_closed(connection, event_id):
+def event_upload_closed(connection, event_id, *, block_booth_purge=False):
     # A closure update must wait for uploads that have started accepting new captures.
     event = connection.execute(
-        "SELECT uploads_closed_at, is_historical FROM events WHERE id = %s FOR SHARE", (event_id,),
+        "SELECT uploads_closed_at, is_historical, deleted_at, purge_booth_sessions FROM events WHERE id = %s FOR SHARE",
+        (event_id,),
     ).fetchone()
     if event is None:
         abort(404, description="Gallery event not found.")
-    return event["is_historical"] or event["uploads_closed_at"] is not None
+    if block_booth_purge and event["purge_booth_sessions"]:
+        raise SessionClosed(event_id)
+    return bool(event["is_historical"] or event["uploads_closed_at"] or event["deleted_at"])
 
 
 def bind_event(connection, booth_id, source_id, name, requested_event):
@@ -468,7 +473,7 @@ def create_app():
                     AND photo.hidden_at IS NULL
                 ORDER BY random() LIMIT 3
             ) AS sample_photo_ids
-            FROM events AS event WHERE event.is_public
+            FROM events AS event WHERE event.is_public AND event.deleted_at IS NULL
             ORDER BY event.event_date DESC, event.created_at DESC, event.id DESC
             """
         ).fetchall()
@@ -497,7 +502,9 @@ def create_app():
                              WHERE event_id = events.id), '{}'::jsonb) AS assets
             FROM events LEFT JOIN event_booths ON event_booths.event_id = events.id
                 AND event_booths.booth_id = %s
-            WHERE NOT events.is_historical AND (events.uploads_closed_at IS NULL OR event_booths.booth_session_id IS NOT NULL)
+            WHERE NOT events.is_historical AND (
+                (events.uploads_closed_at IS NULL AND events.deleted_at IS NULL) OR event_booths.booth_session_id IS NOT NULL
+            )
             ORDER BY events.event_date DESC, events.created_at DESC, events.id DESC
             """,
             (booth_id,),
@@ -610,7 +617,8 @@ def create_app():
         requested_event = parse_event_id(request.args.get("event_id"))
         row = connection.execute(
             """
-            SELECT event.is_historical OR event.uploads_closed_at IS NOT NULL AS closed FROM events AS event
+            SELECT event.is_historical OR event.uploads_closed_at IS NOT NULL OR event.deleted_at IS NOT NULL AS closed
+            FROM events AS event
             WHERE event.id = COALESCE((
                 SELECT binding.event_id FROM event_booths AS binding
                 WHERE binding.booth_id = %s AND binding.booth_session_id = %s
@@ -640,15 +648,20 @@ def create_app():
         captured_at = parse_capture_time(request.form.get("captured_at"))
         with connection.transaction():
             origin_event_id = bind_event(connection, booth_id, source_id, name, requested_event)
-            closed = event_upload_closed(connection, origin_event_id)
+            closed = event_upload_closed(connection, origin_event_id, block_booth_purge=True)
             route = capture_route(connection, booth_id, source_id, upload_key)
             event_id = route["destination_event_id"] if route else origin_event_id
             legacy_lookup = request.form.get("legacy_lookup") == "1"
             legacy_id = None
             known_key = connection.execute(
-                "SELECT 1 FROM photos WHERE booth_id = %s AND origin_booth_session_id = %s AND upload_key = %s",
+                """
+                SELECT event.deleted_at FROM photos AS photo JOIN events AS event ON event.id = photo.event_id
+                WHERE photo.booth_id = %s AND photo.origin_booth_session_id = %s AND photo.upload_key = %s
+                """,
                 (booth_id, source_id, upload_key),
             ).fetchone()
+            if known_key and known_key["deleted_at"]:
+                abort(410)
             if legacy_lookup and not known_key and not route:
                 legacy_id = find_legacy_upload(connection, booth_id, source_id, filename, image.stream)
             if not (known_key or legacy_id):
@@ -962,7 +975,7 @@ def create_app():
                          WHERE event_booths.event_id = events.id ORDER BY booths.name) AS booth_names,
                    (SELECT count(*) FROM photos WHERE event_id = events.id AND purged_at IS NULL
                        AND (%s OR (NOT booth_deleted AND deleted_at IS NULL))) AS photo_count
-            FROM events WHERE %s OR events.id = ANY(%s)
+            FROM events WHERE events.deleted_at IS NULL AND (%s OR events.id = ANY(%s))
             ORDER BY events.event_date DESC, events.created_at DESC, events.id DESC
             """, (global_admin, global_admin, scoped_events),
         ).fetchall()
@@ -976,7 +989,7 @@ def create_app():
                 ) ORDER BY capture_feedback.created_at, capture_feedback.session_hash) AS reasons
             FROM capture_feedback JOIN photos ON photos.id = capture_feedback.photo_id
                 JOIN events ON events.id = photos.event_id
-            WHERE kind = 'report' AND (%s OR events.id = ANY(%s)) AND %s = (
+            WHERE kind = 'report' AND events.deleted_at IS NULL AND (%s OR events.id = ANY(%s)) AND %s = (
                 reviewed OR photos.booth_deleted OR photos.deleted_at IS NOT NULL
                 OR photos.purged_at IS NOT NULL OR photos.hidden_at IS NOT NULL
             )
@@ -999,7 +1012,7 @@ def create_app():
             abort(403)
         events = database().execute(
             """
-            SELECT id, name, event_date FROM events WHERE id = ANY(%s)
+            SELECT id, name, event_date FROM events WHERE deleted_at IS NULL AND id = ANY(%s)
             ORDER BY event_date DESC, created_at DESC, id DESC
             """, (assigned_event_ids(),),
         ).fetchall()
@@ -1147,12 +1160,14 @@ def create_app():
                     (new_logo_id, hashlib.sha256(png).hexdigest(), png),
                 )
             if event_id:
-                connection.execute(
+                changed = connection.execute(
                     """
                     UPDATE events SET name = %s, event_date = COALESCE(%s, event_date), slideshow_seconds = %s,
-                        slideshow_transition = %s, slideshow_live_seconds = %s WHERE id = %s
+                        slideshow_transition = %s, slideshow_live_seconds = %s WHERE id = %s AND deleted_at IS NULL
                     """, (name, updated_date, *values[1:], event_id),
                 )
+                if not changed.rowcount:
+                    abort(404)
                 if submitted_visibility is not None:
                     is_public = visibility == "public"
                     is_link_shared = visibility == "link"
@@ -1216,6 +1231,7 @@ def create_app():
     def admin_event_asset(event_id, kind, revision):
         if not can_manage_event(event_id):
             abort(403)
+        event_record(event_id)
         return asset_png(database(), event_id, kind, revision)
 
     @app.post("/admin/events/<uuid:event_id>")
@@ -1237,7 +1253,8 @@ def create_app():
             updated = connection.execute(
                 """
                 UPDATE events SET guest_password_hash = %s, is_link_shared = %s
-                WHERE id = %s AND NOT is_public AND (%s <> 'remove-password' OR guest_password_hash IS NOT NULL)
+                WHERE id = %s AND deleted_at IS NULL AND NOT is_public
+                    AND (%s <> 'remove-password' OR guest_password_hash IS NOT NULL)
                 """, (password_hash, action != "disable", event_id, action),
             )
             if not updated.rowcount:

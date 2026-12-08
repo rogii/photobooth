@@ -17,6 +17,7 @@ from flask import abort, current_app, redirect, render_template, request, send_f
 import psycopg
 from psycopg.types.json import Jsonb
 
+from capture_media import purge_deleted_event_captures
 from historical_media import (
     ImportProblem, RATIOS, capture_time, copy_browser_archive, has_space, inbox_identity, jpeg_entries,
     list_inbox, member_jpeg, open_inbox, open_zip, prepare_media, render_capture, sync_directory,
@@ -51,7 +52,7 @@ def select_batch(connection, batch_id):
     return connection.execute(
         """
         SELECT batch.*, settings.name, settings.event_date, settings.ratio, settings.visibility,
-               settings.overlay, settings.logo, (event.id IS NOT NULL) AS published
+               settings.overlay, settings.logo, (event.id IS NOT NULL) AS published, event.deleted_at
         FROM historical_import_batches AS batch JOIN historical_sessions AS settings ON settings.id = batch.event_id
         LEFT JOIN events AS event ON event.id = batch.event_id WHERE batch.id = %s
         """, (batch_id,),
@@ -108,8 +109,10 @@ def publish_batch(connection, batch, prepared, captures, total, duplicates):
     sync_directory(journal.parent)
     with connection.transaction():
         published = connection.execute(
-            "SELECT id FROM events WHERE id = %s FOR UPDATE", (batch["event_id"],),
+            "SELECT deleted_at FROM events WHERE id = %s FOR UPDATE", (batch["event_id"],),
         ).fetchone()
+        if published and published["deleted_at"]:
+            raise ImportProblem("This Gallery session was deleted.")
         if not published:
             connection.execute(
                 """
@@ -164,6 +167,8 @@ def process_batch(connection, batch):
     prepared = folder / "prepared"
     try:
         clean_unpublished(connection, folder)
+        if batch["deleted_at"]:
+            raise ImportProblem("This Gallery session was deleted.")
         shutil.rmtree(prepared, ignore_errors=True)
         prepared.mkdir(parents=True)
         captures, total, duplicates = prepare_batch(connection, batch, prepared)
@@ -277,16 +282,21 @@ def stage_archive(batch_id):
 
 def register_historical_import(app, database, is_admin, check_csrf, current_account, prepared_asset):
     @app.cli.command("import-worker")
-    @click.option("--once", is_flag=True, help="Process at most one queued batch.")
+    @click.option("--once", is_flag=True, help="Run one cleanup pass and process at most one queued import.")
     def import_worker(once):
-        """Process staged historical ZIPs in a separate worker."""
+        """Process historical ZIPs and remove deleted session media."""
         connection = database()
         last_cleanup = None
         while True:
             if last_cleanup is None or time.monotonic() - last_cleanup >= 3600:
                 clean_spool(connection)
                 last_cleanup = time.monotonic()
-            worked = work_next(connection)
+            try:
+                purged = purge_deleted_event_captures(connection, app.config["MEDIA_ROOT"])
+            except OSError as exc:
+                click.echo(f"Gallery session cleanup failed: {exc}", err=True)
+                purged = False
+            worked = work_next(connection) or purged
             if once:
                 return
             if not worked:
@@ -301,7 +311,8 @@ def register_historical_import(app, database, is_admin, check_csrf, current_acco
             SELECT batch.id, batch.archive_name, batch.state, batch.created_at, batch.added, batch.duplicates,
                 COALESCE(event.name, settings.name) AS name
             FROM historical_import_batches AS batch JOIN historical_sessions AS settings ON settings.id = batch.event_id
-            LEFT JOIN events AS event ON event.id = batch.event_id ORDER BY batch.created_at DESC LIMIT 100
+            LEFT JOIN events AS event ON event.id = batch.event_id
+            WHERE event.deleted_at IS NULL ORDER BY batch.created_at DESC LIMIT 100
             """,
         ).fetchall()
         return render_template("historical-imports.html", batches=batches)
@@ -314,7 +325,9 @@ def register_historical_import(app, database, is_admin, check_csrf, current_acco
         connection = database()
         event = None
         if event_id:
-            event = connection.execute("SELECT id, name FROM events WHERE id = %s AND is_historical", (event_id,)).fetchone()
+            event = connection.execute(
+                "SELECT id, name FROM events WHERE id = %s AND is_historical AND deleted_at IS NULL", (event_id,),
+            ).fetchone()
             if not event:
                 abort(404)
 
@@ -373,11 +386,12 @@ def register_historical_import(app, database, is_admin, check_csrf, current_acco
                 """
                 UPDATE historical_import_batches SET state = 'queued', error = NULL, updated_at = now()
                 WHERE id = %s AND state IN ('draft', 'failed')
+                    AND NOT EXISTS (SELECT 1 FROM events WHERE id = historical_import_batches.event_id AND deleted_at IS NOT NULL)
                 """, (batch_id,),
             )
             return redirect(url_for("historical_batch", batch_id=batch_id), code=303)
         batch = select_batch(connection, batch_id)
-        if not batch:
+        if not batch or batch["deleted_at"]:
             abort(404)
         return render_template("historical-batch.html", batch=batch)
 
@@ -386,7 +400,7 @@ def register_historical_import(app, database, is_admin, check_csrf, current_acco
         if not is_admin():
             abort(403)
         batch = select_batch(database(), batch_id)
-        if not batch or batch["state"] != "draft" or index not in range(min(batch["total"], 3)):
+        if not batch or batch["deleted_at"] or batch["state"] != "draft" or index not in range(min(batch["total"], 3)):
             abort(404)
         try:
             with archive_for(batch) as source, open_zip(source) as archive:

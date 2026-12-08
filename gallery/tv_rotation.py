@@ -5,7 +5,7 @@ import uuid
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
-PHOTO_ELIGIBLE = "NOT booth_deleted AND deleted_at IS NULL AND hidden_at IS NULL AND purged_at IS NULL"
+PHOTO_ELIGIBLE = "NOT photo.booth_deleted AND photo.deleted_at IS NULL AND photo.hidden_at IS NULL AND photo.purged_at IS NULL"
 
 
 def publish_upload(connection, event_id, photo_id):
@@ -53,7 +53,7 @@ def candidates(connection, display_id):
         ) AS feedback
         LEFT JOIN tv_rotation_seen AS seen ON seen.display_id = assignment.display_id
             AND seen.photo_id = photo.id AND seen.favorite = (feedback.votes > 0)
-        WHERE assignment.display_id = %s AND {PHOTO_ELIGIBLE}
+        WHERE assignment.display_id = %s AND event.deleted_at IS NULL AND {PHOTO_ELIGIBLE}
         ORDER BY photo.id
         """, (display_id,),
     ).fetchall()
@@ -132,8 +132,10 @@ def eligible_photo(connection, display_id, photo_id):
         return None
     return connection.execute(
         f"""
-        SELECT photo.id, photo.event_id FROM photos AS photo JOIN tv_assignments AS assignment ON assignment.event_id = photo.event_id
-        WHERE assignment.display_id = %s AND photo.id = %s AND {PHOTO_ELIGIBLE}
+        SELECT photo.id, photo.event_id FROM photos AS photo
+        JOIN tv_assignments AS assignment ON assignment.event_id = photo.event_id
+        JOIN events AS event ON event.id = photo.event_id
+        WHERE assignment.display_id = %s AND photo.id = %s AND event.deleted_at IS NULL AND {PHOTO_ELIGIBLE}
         """, (display_id, photo_id),
     ).fetchone()
 
@@ -143,7 +145,8 @@ def current_live_source(connection, display_id):
         """
         SELECT event.id, event.slideshow_live_seconds FROM tv_assignments AS assignment
         JOIN events AS event ON event.id = assignment.event_id
-        WHERE assignment.display_id = %s AND assignment.is_live AND NOT event.is_historical AND event.uploads_closed_at IS NULL
+        WHERE assignment.display_id = %s AND assignment.is_live AND NOT event.is_historical
+            AND event.uploads_closed_at IS NULL AND event.deleted_at IS NULL
         """, (display_id,),
     ).fetchone()
 
