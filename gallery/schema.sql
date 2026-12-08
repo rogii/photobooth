@@ -298,6 +298,9 @@ CREATE TABLE IF NOT EXISTS tv_rotation_seen (
     PRIMARY KEY (display_id, photo_id, favorite)
 );
 
+ALTER TABLE tv_rotation ADD COLUMN IF NOT EXISTS buffer_seed uuid;
+ALTER TABLE tv_rotation ADD COLUMN IF NOT EXISTS buffer_photo_id uuid;
+
 CREATE TABLE IF NOT EXISTS tv_pairings (
     id uuid PRIMARY KEY,
     code text NOT NULL UNIQUE,

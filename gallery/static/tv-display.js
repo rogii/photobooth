@@ -6,12 +6,15 @@
     const message = document.getElementById("tv-message");
     const status = document.getElementById("tv-status");
     const code = document.getElementById("tv-code");
+    const connection = document.getElementById("tv-connection");
     const refreshMs = 2500;
     const authorizationMs = 30000;
     let pairing = false;
     let revision = null;
     let shown = null;
     let pending = null;
+    let buffered = null;
+    let acknowledgeSoon = false;
     let interrupted = null;
     let reconnect = true;
     let advanceAt = 0;
@@ -38,6 +41,8 @@
 
     function clearSlides() {
         cancelPending();
+        clearBuffer();
+        acknowledgeSoon = false;
         shown = null;
         player.dataset.live = "false";
         slide.replaceChildren();
@@ -49,10 +54,14 @@
         reconnect = true;
         clearTimeout(authorizationTimer);
         clearSlides();
+        connection.hidden = true;
         showMessage(player.dataset.reconnecting);
     }
 
     function delayUntilRefresh() {
+        if (acknowledgeSoon) {
+            return 50;
+        }
         if (!pairing && shown && !pending) {
             return Math.min(refreshMs, Math.max(50, advanceAt - Date.now()));
         }
@@ -64,12 +73,44 @@
         refreshTimer = setTimeout(tick, delay);
     }
 
+    function clearBuffer() {
+        if (buffered) {
+            buffered.image.removeAttribute("src");
+            buffered = null;
+        }
+    }
+
+    function bufferSlide(data) {
+        if (buffered?.url === data.buffer_photo_url) {
+            return;
+        }
+        clearBuffer();
+        if (!data.buffer_photo_url) {
+            return;
+        }
+        const image = new Image();
+        const candidate = {url: data.buffer_photo_url, image};
+        buffered = candidate;
+        image.onerror = () => {
+            if (buffered === candidate) {
+                clearBuffer();
+            }
+        };
+        image.src = candidate.url;
+    }
+
     function loadSlide(data) {
         if (pending?.photo_id === data.photo_id && pending.live === data.live) {
             return;
         }
         cancelPending();
-        const image = new Image();
+        const preloaded = !data.live && buffered?.url === data.photo_url ? buffered.image : null;
+        if (preloaded) {
+            buffered = null;
+        } else {
+            clearBuffer();
+        }
+        const image = preloaded || new Image();
         const candidate = {
             ...data,
             image,
@@ -91,6 +132,7 @@
             }
             clearTimeout(candidate.timeout);
             pending = null;
+            acknowledgeSoon = true;
             if (candidate.live && shown && !shown.live) {
                 interrupted = {id: shown.photo_id, remaining: Math.max(0, advanceAt - Date.now())};
             }
@@ -114,7 +156,15 @@
                 advanceAt = Date.now() + refreshMs;
             }
         };
-        image.src = data.photo_url;
+        if (!preloaded) {
+            image.src = data.photo_url;
+        } else if (image.complete) {
+            if (image.naturalWidth) {
+                image.onload();
+            } else {
+                image.src = data.photo_url;
+            }
+        }
     }
 
     async function post(url, payload) {
@@ -155,7 +205,7 @@
     async function refreshPlayback() {
         const advance = Boolean(shown && !pending && Date.now() >= advanceAt);
         const {status: result, data} = await post(player.dataset.stateUrl, {
-            current: shown?.photo_id, offer: shown?.offer, live: shown?.live, advance, reconnect,
+            current: shown?.photo_id, offer: shown?.offer, live: shown?.live, advance, reconnect, buffer: true,
         });
         if (result === 401 || result === 403) {
             expireAuthorization();
@@ -165,15 +215,18 @@
         if (!data) {
             throw new Error("Display refresh failed");
         }
+        acknowledgeSoon = false;
         if (Date.now() >= authorizedUntil || (shown && !data.current_allowed)) {
             clearSlides();
         }
         reconnect = false;
+        connection.hidden = true;
         authorizedUntil = Date.now() + authorizationMs;
         clearTimeout(authorizationTimer);
         authorizationTimer = setTimeout(expireAuthorization, authorizationMs);
         if (revision !== data.revision) {
             cancelPending();
+            clearBuffer();
             revision = data.revision;
             if (shown) {
                 advanceAt = Date.now() + data.seconds * 1000;
@@ -190,7 +243,11 @@
             loadSlide(data);
         } else if (advance) {
             shown.offer = data.offer;
+            acknowledgeSoon = Boolean(data.offer);
             advanceAt = Date.now() + data.seconds * 1000;
+        }
+        if (!pending) {
+            bufferSlide(data);
         }
         return delayUntilRefresh();
     }
@@ -205,8 +262,11 @@
             delay = pairing ? await refreshPairing() : await refreshPlayback();
         } catch {
             reconnect = true;
+            clearBuffer();
             if (!shown || Date.now() >= authorizedUntil) {
                 expireAuthorization();
+            } else {
+                connection.hidden = false;
             }
         } finally {
             busy = false;

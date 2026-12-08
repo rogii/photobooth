@@ -169,7 +169,7 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
             playback = advance_playback(
                 connection, display, current_id, optional_uuid(payload.get("offer")),
                 payload.get("live") is True, payload.get("advance") is True, payload.get("reconnect") is True,
-                legacy="reconnect" not in payload,
+                legacy="reconnect" not in payload, buffering=payload.get("buffer") is True,
             )
             current = playback.pop("current")
             assignment = connection.execute(
@@ -184,10 +184,12 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
                 """, (display["id"], current["id"] if current else None),
             )
         photo_id = playback["photo_id"]
+        buffer_photo_id = playback["buffer_photo_id"]
         return jsonify(
             **playback, revision=display["config_revision"], has_assignments=bool(assignment),
             event_id=assignment["event_id"] if assignment else None, slide_seconds=display["slide_seconds"],
             current_allowed=current is not None, photo_url=url_for("tv_photo", photo_id=photo_id) if photo_id else None,
+            buffer_photo_url=url_for("tv_photo", photo_id=buffer_photo_id) if buffer_photo_id else None,
         )
 
     @app.get("/tv/photos/<uuid:photo_id>")

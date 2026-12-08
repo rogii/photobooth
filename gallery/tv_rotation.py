@@ -54,6 +54,7 @@ def candidates(connection, display_id):
         LEFT JOIN tv_rotation_seen AS seen ON seen.display_id = assignment.display_id
             AND seen.photo_id = photo.id AND seen.favorite = (feedback.votes > 0)
         WHERE assignment.display_id = %s AND event.deleted_at IS NULL AND {PHOTO_ELIGIBLE}
+        ORDER BY photo.id
         """, (display_id,),
     ).fetchall()
 
@@ -92,21 +93,25 @@ def estimated_shares(photos, favor_recent):
     return shares
 
 
-def draw(connection, display, state, now):
+def draw(connection, display, state, now, *, seed=None, preview=False):
     display_id = display["id"]
     started = state["cycle_started_at"]
-    if started and now >= started + timedelta(hours=float(display["cycle_hours"])):
+    reset_cycle = started and now >= started + timedelta(hours=float(display["cycle_hours"]))
+    if reset_cycle and not preview:
         connection.execute("DELETE FROM tv_rotation_seen WHERE display_id = %s", (display_id,))
         state["cycle_started_at"] = None
     photos = candidates(connection, display_id)
     if not photos:
         return None
+    if reset_cycle and preview:
+        photos = [dict(photo, seen=False) for photo in photos]
+    rng = random.Random(seed.int) if seed else random
     favorites, others, unseen_favorites, unseen_others = available_groups(photos)
     favorite_pool = unseen_favorites or favorites
     other_pool = unseen_others if favorites else (unseen_others or others)
-    use_favorites = bool(favorite_pool) and (not other_pool or random.random() < 0.9)
+    use_favorites = bool(favorite_pool) and (not other_pool or rng.random() < 0.9)
     pool = favorite_pool if use_favorites else other_pool
-    if (use_favorites and not unseen_favorites) or (not favorites and not unseen_others):
+    if not preview and ((use_favorites and not unseen_favorites) or (not favorites and not unseen_others)):
         connection.execute(
             "DELETE FROM tv_rotation_seen WHERE display_id = %s AND favorite = %s", (display_id, use_favorites),
         )
@@ -114,12 +119,12 @@ def draw(connection, display, state, now):
         pool = [photo for photo in pool if photo["id"] != state["last_regular_id"]]
     newest = max(photo["event_date"] for photo in photos)
     weights = event_weights(pool, newest, display["favor_recent"])
-    chosen_event = random.choices(list(weights), weights=list(weights.values()))[0]
+    chosen_event = rng.choices(list(weights), weights=list(weights.values()))[0]
     event_pool = [photo for photo in pool if photo["event_id"] == chosen_event]
     if not use_favorites:
-        return random.choice(event_pool)
+        return rng.choice(event_pool)
     highest = max(photo["votes"] for photo in favorites if photo["event_id"] == chosen_event)
-    return random.choices(event_pool, weights=[1 + 2 * photo["votes"] / highest for photo in event_pool])[0]
+    return rng.choices(event_pool, weights=[1 + 2 * photo["votes"] / highest for photo in event_pool])[0]
 
 
 def eligible_photo(connection, display_id, photo_id):
@@ -146,7 +151,8 @@ def current_live_source(connection, display_id):
     ).fetchone()
 
 
-def advance_playback(connection, display, current_id, offer_token, is_live, advance, reconnect, *, legacy=False):
+def advance_playback(connection, display, current_id, offer_token, is_live, advance, reconnect, *,
+                     legacy=False, buffering=False):
     display_id = display["id"]
     now = datetime.now(timezone.utc)
     connection.execute("INSERT INTO tv_rotation (display_id) VALUES (%s) ON CONFLICT DO NOTHING", (display_id,))
@@ -156,9 +162,11 @@ def advance_playback(connection, display, current_id, offer_token, is_live, adva
     live_event_id = source["id"] if source else None
     if reconnect or live_event_id != state["live_event_id"]:
         state.update(live_event_id=live_event_id, live_cursor=upload_head(connection, live_event_id),
-                     live_photo_id=None, live_acknowledged=False, live_burst=0, regular_break=False)
+                     live_photo_id=None, live_acknowledged=False, live_burst=0, regular_break=False,
+                     buffer_seed=None, buffer_photo_id=None)
     if state["revision"] != display["config_revision"]:
         state["revision"] = display["config_revision"]
+        state.update(buffer_seed=None, buffer_photo_id=None)
         if not eligible_photo(connection, display_id, state["offer_photo_id"]):
             state.update(offer_photo_id=None, offer_token=None, offer_favorite=None)
 
@@ -200,16 +208,29 @@ def advance_playback(connection, display, current_id, offer_token, is_live, adva
 
     if live_photo:
         photo_id = live_photo["id"]
+        state.update(buffer_seed=None, buffer_photo_id=None)
     else:
         offered = eligible_photo(connection, display_id, state["offer_photo_id"])
         if not offered:
             state.update(offer_photo_id=None, offer_token=None, offer_favorite=None)
         regular = offered or (None if regular_advance else eligible_photo(connection, display_id, state["last_regular_id"]))
         if not regular:
-            regular = draw(connection, display, state, now)
+            seed = state["buffer_seed"] if regular_advance else None
+            regular = draw(connection, display, state, now, seed=seed)
+            state.update(buffer_seed=None, buffer_photo_id=None)
             if regular:
                 state.update(offer_photo_id=regular["id"], offer_token=uuid.uuid4(), offer_favorite=regular["votes"] > 0)
         photo_id = regular["id"] if regular else None
+
+    buffered = None
+    if (buffering and current and not is_live and not regular_advance and not live_photo
+            and photo_id == current_id == state["last_regular_id"] and not state["offer_token"]):
+        if state["buffer_seed"] is None:
+            seed = uuid.uuid4()
+            next_photo = draw(connection, display, state, now, seed=seed, preview=True)
+            state.update(buffer_seed=seed, buffer_photo_id=next_photo["id"] if next_photo else None)
+        if state["buffer_photo_id"] != photo_id:
+            buffered = eligible_photo(connection, display_id, state["buffer_photo_id"])
 
     if state != previous_state:
         connection.execute(
@@ -218,12 +239,14 @@ def advance_playback(connection, display, current_id, offer_token, is_live, adva
                 offer_photo_id = %(offer_photo_id)s, offer_token = %(offer_token)s, offer_favorite = %(offer_favorite)s,
                 live_event_id = %(live_event_id)s, live_cursor = %(live_cursor)s, live_photo_id = %(live_photo_id)s,
                 live_acknowledged = %(live_acknowledged)s, live_burst = %(live_burst)s,
-                regular_break = %(regular_break)s, revision = %(revision)s
+                regular_break = %(regular_break)s, revision = %(revision)s,
+                buffer_seed = %(buffer_seed)s, buffer_photo_id = %(buffer_photo_id)s
             WHERE display_id = %(display_id)s
             """, state,
         )
     return {
         "current": current, "photo_id": photo_id, "offer": None if live_photo else state["offer_token"],
+        "buffer_photo_id": buffered["id"] if buffered else None,
         "live": bool(live_photo), "regular_break": state["regular_break"],
         "seconds": source["slideshow_live_seconds"] if live_photo else display["slide_seconds"],
     }

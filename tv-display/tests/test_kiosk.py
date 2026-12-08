@@ -1,0 +1,93 @@
+import subprocess
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import kiosk
+
+
+class KioskTests(unittest.TestCase):
+    def test_gallery_url_requires_https_and_the_tv_route(self):
+        self.assertEqual(
+            kiosk.gallery_urls("https://gallery.example:8443/tv/"),
+            ("https://gallery.example:8443/tv", "https://gallery.example:8443/healthz"),
+        )
+        for value in (
+            "http://gallery.example/tv",
+            "https://gallery.example/gallery/tv",
+            "https://user:password@gallery.example/tv",
+            "https://gallery.example:70000/tv",
+            "https://gallery.example/tv?token=abc",
+        ):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                kiosk.gallery_urls(value)
+
+    def test_health_probe_checks_gallery_response(self):
+        health = "https://gallery.example/healthz"
+        with patch("kiosk.urlopen") as open_url:
+            response = open_url.return_value.__enter__.return_value
+            response.status = 200
+            response.url = health
+            response.read.return_value = b'{"status": "ok"}'
+            self.assertTrue(kiosk.gallery_ready(health))
+            response.url = "https://wifi.example/login"
+            self.assertFalse(kiosk.gallery_ready(health))
+            response.url = health
+            response.read.return_value = b"<html>Network login</html>"
+            self.assertFalse(kiosk.gallery_ready(health))
+
+    def test_watch_waits_for_reconnect_before_reopening(self):
+        process = MagicMock()
+        timeout = subprocess.TimeoutExpired("chromium", kiosk.PROBE_INTERVAL)
+        process.wait.side_effect = [timeout, timeout, timeout, timeout]
+        with (
+            patch("kiosk.gallery_ready", side_effect=[True, False, False, True]) as ready,
+            patch("kiosk.fetch_json", return_value={"mode": "connected"}),
+        ):
+            kiosk.watch_browser(process, "https://gallery.example/healthz", local=False)
+        self.assertEqual(ready.call_count, 4)
+        process.terminate.assert_not_called()
+
+    def test_watch_returns_when_chromium_exits(self):
+        process = MagicMock()
+        process.wait.return_value = 1
+        with patch("kiosk.gallery_ready") as ready:
+            kiosk.watch_browser(process, "https://gallery.example/healthz", local=False)
+        ready.assert_not_called()
+
+    def test_cold_boot_shows_setup_and_reuses_the_profile_in_gallery(self):
+        player = "https://gallery.example/tv"
+        health = "https://gallery.example/healthz"
+        profile = Path("/var/lib/photobooth-tv/.local/share/photobooth-tv/chromium")
+        with (
+            patch("kiosk.gallery_ready", side_effect=[False, True]),
+            patch("kiosk.fetch_json", return_value={"mode": "hotspot"}),
+            patch("kiosk.time.sleep") as sleep,
+            patch("kiosk.subprocess.Popen") as launch,
+            patch("kiosk.watch_browser", side_effect=[None, KeyboardInterrupt]),
+            patch("kiosk.close_browser") as close,
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            kiosk.run_kiosk("/usr/bin/chromium", player, health, profile)
+
+        self.assertEqual(launch.call_count, 2)
+        launch_args = launch.call_args.args[0]
+        self.assertIn(f"--user-data-dir={profile}", launch_args)
+        self.assertIn("--password-store=basic", launch_args)
+        self.assertIn("--kiosk", launch_args)
+        self.assertEqual(launch_args[-1], player)
+        self.assertEqual(launch.call_args_list[0].args[0], [*launch_args[:-1], kiosk.LOCAL_URL])
+        self.assertEqual(close.call_count, 2)
+        sleep.assert_called_once_with(kiosk.RESTART_DELAY)
+
+    def test_shutdown_allows_chromium_to_flush_its_profile(self):
+        process = MagicMock()
+        process.poll.return_value = None
+        kiosk.close_browser(process)
+        process.terminate.assert_called_once_with()
+        process.wait.assert_called_once_with(timeout=8)
+        process.kill.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
