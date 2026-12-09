@@ -102,6 +102,17 @@ def guest_grant(event):
     return digest(event["guest_password_hash"]).hex()
 
 
+def event_share_token(event):
+    # Derive a stable bearer token without storing it in the database.
+    message = f"event-share:{event['id']}:{event['guest_share_id']}".encode()
+    return hmac.new(current_app.secret_key.encode(), message, hashlib.sha256).hexdigest()
+
+
+def event_share_url(event):
+    # Fragments stay out of web server request logs and referrers.
+    return url_for("redeem_event_share", event_id=event["id"], _external=True) + "#" + event_share_token(event)
+
+
 def current_account():
     if "gallery_account" not in g:
         token_hash = session_digest(session.get("account_session"))
@@ -141,6 +152,8 @@ def can_view(event):
     if (event["is_public"] or is_admin()
             or (account_role() in {"coordinator", "user"} and event["id"] in assigned_event_ids())):
         return True
+    if event["guest_share_id"]:
+        return session.get("event_shares", {}).get(str(event["id"])) == str(event["guest_share_id"])
     if event["guest_password_hash"]:
         return session.get("events", {}).get(str(event["id"])) == guest_grant(event)
     return event["is_link_shared"]
@@ -150,6 +163,12 @@ def csrf_token():
     if "csrf" not in session:
         session["csrf"] = secrets.token_urlsafe(24)
     return session["csrf"]
+
+
+def qr_png(link):
+    code = io.BytesIO()
+    qrcode.make(link, box_size=8).save(code, "PNG")
+    return Response(code.getvalue(), mimetype="image/png")
 
 
 def lock_capture_for_moderation(connection, event_id, photo_id, *, include_hidden=False):
@@ -441,7 +460,7 @@ def create_app():
         return {
             "csrf_token": csrf_token, "is_admin": is_admin, "is_owner": is_owner,
             "account_role": account_role(), "gallery_t": translate,
-            "gallery_language": gallery_language(),
+            "gallery_language": gallery_language(), "event_share_url": event_share_url,
         }
 
     @app.errorhandler(400)
@@ -579,10 +598,25 @@ def create_app():
         event = event_record(event_id)
         if not can_view(event) or not (event["is_public"] or event["is_link_shared"] or event["guest_password_hash"]):
             abort(404)
-        link = url_for("browse", event_id=event_id, _external=True)
-        code = io.BytesIO()
-        qrcode.make(link, box_size=8).save(code, "PNG")
-        return Response(code.getvalue(), mimetype="image/png")
+        return qr_png(url_for("browse", event_id=event_id, _external=True))
+
+    @app.route("/events/<uuid:event_id>/share", methods=["GET", "POST"])
+    def redeem_event_share(event_id):
+        event = event_record(event_id)
+        if not event["guest_share_id"]:
+            abort(404)
+        if request.method == "GET":
+            return render_template("event-share.html", event_id=event_id)
+        check_csrf()
+        token = request.form.get("token", "")
+        if len(token) != 64 or not hmac.compare_digest(token.encode(), event_share_token(event).encode()):
+            abort(404)
+        grants = session.get("event_shares", {})
+        grants.pop(str(event_id), None)
+        grants[str(event_id)] = str(event["guest_share_id"])
+        session["event_shares"] = dict(list(grants.items())[-12:])
+        session.permanent = True
+        return redirect(url_for("browse", event_id=event_id), code=303)
 
     @app.put("/api/booth/sessions/<source_id>")
     def booth_session(source_id):
@@ -970,6 +1004,7 @@ def create_app():
         events = [] if archived else database().execute(
             """
             SELECT events.id, events.name, events.event_date, events.is_public, events.is_link_shared, events.is_historical,
+                   events.guest_share_id,
                    events.guest_password_hash IS NOT NULL AS enabled,
                    ARRAY(SELECT booths.name FROM event_booths JOIN booths ON booths.id = event_booths.booth_id
                          WHERE event_booths.event_id = events.id ORDER BY booths.name) AS booth_names,
@@ -1175,10 +1210,12 @@ def create_app():
                     changed = connection.execute(
                         """
                         UPDATE events SET is_public = %s, is_link_shared = %s,
-                            guest_password_hash = CASE WHEN %s THEN NULL ELSE guest_password_hash END
+                            guest_password_hash = CASE WHEN %s THEN NULL ELSE guest_password_hash END,
+                            guest_share_id = CASE WHEN %s THEN guest_share_id ELSE NULL END
                         WHERE id = %s AND (is_public IS DISTINCT FROM %s OR is_link_shared IS DISTINCT FROM %s
                             OR (%s AND guest_password_hash IS NOT NULL))
-                        """, (is_public, is_link_shared, is_private, event_id, is_public, is_link_shared, is_private),
+                        """, (is_public, is_link_shared, is_private, is_private, event_id,
+                              is_public, is_link_shared, is_private),
                     )
                     if changed.rowcount:
                         audit_action(connection, event_id, "Event guest access updated")
@@ -1234,6 +1271,53 @@ def create_app():
         event_record(event_id)
         return asset_png(database(), event_id, kind, revision)
 
+    @app.get("/admin/events/<uuid:event_id>/share/qr.png")
+    def event_share_qr(event_id):
+        if not is_admin():
+            abort(403)
+        event = event_record(event_id)
+        if not event["guest_share_id"]:
+            abort(404)
+        return qr_png(event_share_url(event))
+
+    @app.post("/admin/events/<uuid:event_id>/share")
+    def manage_event_share(event_id):
+        if not is_admin():
+            abort(403)
+        check_csrf()
+        event = event_record(event_id)
+        if event["is_public"]:
+            abort(409)
+        action = request.form.get("action")
+        connection = database()
+        with connection.transaction():
+            if action == "create":
+                changed = connection.execute(
+                    """
+                    UPDATE events SET guest_share_id = %s, is_link_shared = false, guest_password_hash = NULL
+                    WHERE id = %s AND deleted_at IS NULL AND NOT is_public AND guest_share_id IS NULL
+                    """, (uuid.uuid4(), event_id),
+                )
+                audit = "Event share QR code created"
+            elif action == "revoke":
+                share_id = parse_event_id(request.form.get("share_id"))
+                if share_id is None:
+                    abort(400)
+                changed = connection.execute(
+                    """
+                    UPDATE events SET guest_share_id = NULL
+                    WHERE id = %s AND guest_share_id = %s AND deleted_at IS NULL
+                    """,
+                    (event_id, share_id),
+                )
+                audit = "Event share QR code revoked"
+            else:
+                abort(400)
+            if changed.rowcount:
+                audit_action(connection, event_id, audit)
+        return redirect(url_for("admin", share=str(event_id) if action == "create" else None,
+                                _anchor=f"event-{event_id}"), code=303)
+
     @app.post("/admin/events/<uuid:event_id>")
     def update_event(event_id):
         if not is_admin():
@@ -1252,7 +1336,7 @@ def create_app():
         with connection.transaction():
             updated = connection.execute(
                 """
-                UPDATE events SET guest_password_hash = %s, is_link_shared = %s
+                UPDATE events SET guest_password_hash = %s, is_link_shared = %s, guest_share_id = NULL
                 WHERE id = %s AND deleted_at IS NULL AND NOT is_public
                     AND (%s <> 'remove-password' OR guest_password_hash IS NOT NULL)
                 """, (password_hash, action != "disable", event_id, action),

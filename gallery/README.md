@@ -166,10 +166,12 @@ Event sync runs in the background. Booths check the Gallery for shared events at
 Choose a **Visibility** when preparing an event or under **Manage events → Edit event and branding**:
 
 - **Private** allows Owners, Admins, and assigned accounts to view the event. New events use this setting by default.
-- **Anyone with the link** keeps the event off the home page and lets guests open its link without an account. Use **Share with a password** to require a guest password, or **Share without a password** to remove that requirement.
+- **Anyone with the link** keeps the event off the home page and lets guests open its link without an account. Use **Share with a password** to require a guest password.
 - **Public** makes the event and its slideshow available from the home page without a password. Each listing shows up to three randomly selected active captures.
 
-Open **Share event link or QR code** to copy a shared event's link or download its QR code. Existing password-protected links continue to require their guest password. Changing the password revokes the old password grants. To stop sharing a link, choose **Private** in the editor or **Disable guest access** on an event that is shared by link.
+Under **Manage events**, choose **Create share QR code** for a private event. Open **Share event link or QR code** to copy the passwordless link or download the QR code. Choose **Revoke share QR code** to invalidate the link and end guest access granted by that code on the next request. You can create a new code afterwards.
+
+For an existing link or password share, choose **Switch to a revocable QR code** to replace that access with a new passwordless link. **Disable guest access** ends sharing for an existing link or guest password. Public events can use their regular event QR code. Set the event to **Private** to share it with a revocable code.
 
 ### Set the event date
 

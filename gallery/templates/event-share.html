@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}{{ gallery_t("Opening event…") }} | Photobooth Gallery{% endblock %}
+{% block content %}
+  <h1>{{ gallery_t("Opening event…") }}</h1>
+  <form id="event-share" method="post" action="{{ url_for('redeem_event_share', event_id=event_id) }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="token">
+  </form>
+  <noscript><p>{{ gallery_t("Enable JavaScript to open this event link.") }}</p></noscript>
+  <script src="{{ url_for('static', filename='event-share.js') }}" defer></script>
+{% endblock %}

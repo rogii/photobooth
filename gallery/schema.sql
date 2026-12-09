@@ -165,6 +165,7 @@ ALTER TABLE events ADD COLUMN IF NOT EXISTS slideshow_seconds integer NOT NULL D
     CHECK (slideshow_seconds BETWEEN 1 AND 120);
 ALTER TABLE events ADD COLUMN IF NOT EXISTS is_public boolean NOT NULL DEFAULT false;
 ALTER TABLE events ADD COLUMN IF NOT EXISTS is_link_shared boolean NOT NULL DEFAULT false;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS guest_share_id uuid;
 ALTER TABLE events ADD COLUMN IF NOT EXISTS event_date date;
 UPDATE events SET event_date = (created_at AT TIME ZONE 'UTC')::date WHERE event_date IS NULL;
 ALTER TABLE events ALTER COLUMN event_date SET DEFAULT ((CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date);
