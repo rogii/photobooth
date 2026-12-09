@@ -15,22 +15,25 @@ If the TV shows a new code, approve it again. The TV waits if it has no assigned
 ## Install the Pi Zero 2 W kiosk
 
 1. In Raspberry Pi Imager, choose **Raspberry Pi OS Lite (32-bit)** based on Debian Trixie. Set up an administration account and SSH. Give the Pi internet access for the initial package installation, for example by preconfiguring Wi-Fi in Imager. Boot the Pi with its HDMI display connected.
-2. Log in over SSH or on the local console. From the repository checkout on the Pi, run the installer with your Gallery's HTTPS TV URL, then reboot.
+2. Log in over SSH or on the local console. From the repository checkout on the Pi, run the installer, then reboot.
 
    ```sh
-   sudo ./tv-display/install.sh https://gallery.example.com/tv
+   sudo ./tv-display/install.sh
    sudo reboot
    ```
 
-3. If the TV shows Wi-Fi setup, follow the instructions below. Use the pairing code shown on the TV to pair it in **Gallery Admin → TV Displays**. Once a session is assigned, reboot again and confirm that the slideshow resumes using the existing pairing.
+3. If the TV starts a setup hotspot, [use your phone to enter the Gallery address and join Wi-Fi](#connect-the-tv-to-venue-wi-fi). If the Pi already has a network connection, use a keyboard and select **Open Local Admin** on the TV. Enter the Gallery's HTTPS address, such as `https://gallery.example.com`, and select **Save Gallery**.
+4. When Gallery is reachable, the TV opens its player and shows a pairing code. Approve it in **Gallery Admin → TV Displays**. Once a session is assigned, reboot again and confirm that the slideshow resumes using the existing pairing.
 
-The installer configures the first local console to sign in as the dedicated `photobooth-tv` user and run Labwc and Chromium. Chromium shows the local connection status until Gallery is reachable. After a network outage or browser exit, the kiosk reopens the player using its saved browser profile. A fresh OS image needs a new pairing.
+To prepare a reusable image, install over Ethernet and capture the image before the first kiosk boot. Keep venue Wi-Fi profiles and device-specific administrator credentials out of the image. Each Pi saves its own Gallery address, Wi-Fi settings and pairing during setup.
 
-Run `journalctl -b -t photobooth-tv` for player messages and `journalctl -b -u getty@tty1.service` for console startup. To change the Gallery address, rerun the installer with the new URL and reboot. To disable kiosk startup, remove `/etc/systemd/system/getty@tty1.service.d/zz-photobooth-tv.conf` and reboot.
+The installer configures the first local console to sign in as the dedicated `photobooth-tv` user and run Labwc and Chromium. Chromium shows the local connection status until Gallery is reachable. After a network outage or browser exit, the kiosk reopens the player using its saved browser profile. Upgrading an existing kiosk with the installer preserves its Gallery address and pairing.
+
+Run `journalctl -b -t photobooth-tv` for player messages and `journalctl -b -u getty@tty1.service` for console startup. Use **Open Local Admin** from the connection status screen to correct the Gallery address. You can also pass a Gallery URL to the installer and reboot. To disable kiosk startup, remove `/etc/systemd/system/getty@tty1.service.d/zz-photobooth-tv.conf` and reboot.
 
 ## Connect the TV to venue Wi-Fi
 
-If no saved network connects after about 40 seconds, the TV starts a password-protected setup hotspot. Join the network shown on the TV using your phone and open the displayed address. Enter the exact network name and a WPA/WPA2-Personal password, or select **Retry saved Wi-Fi**. Use a 2.4 GHz network.
+If no saved network connects after about 40 seconds, the TV starts a password-protected setup hotspot. Join the network shown on the TV using your phone and open the displayed address. Enter the Gallery's HTTPS address and select **Save Gallery**. Then enter the exact network name and a WPA/WPA2-Personal password, or select **Retry saved Wi-Fi**. Use a 2.4 GHz network.
 
 The hotspot turns off while the TV attempts the connection. If it returns on the TV, reconnect your phone to it and reopen the setup page. After a successful connection, the TV saves the network for future boots and opens Gallery when reachable. If Wi-Fi is connected and Gallery is unavailable, the TV stays on the saved network. While a slide is on-screen, a brief Gallery outage shows a connection status overlay. The player clears the image after 30 seconds without authorization.
 
@@ -47,9 +50,5 @@ Check the Wi-Fi and setup page logs with `journalctl -b -u photobooth-tv-network
 - **Live is read-only.** Disable upvotes and reports during Live, including physical button presses and shortcuts. Never apply feedback to the interrupted slide. Returning to it grants no additional vote.
 - Refresh the assignment list without re-pairing. Show a waiting state if there are no eligible captures. A closed session can stay in regular rotation, with Live paused until it reopens.
 - Play assigned historical imports in regular rotation using their event date for weighting. These sessions are permanently closed to booth uploads. [Historical session import](../gallery/README.md#import-a-historical-session)
-- Use GPIO buttons for upvote and previous/next slide controls; a fourth button can provide a playback control such as pause/resume. Wi-Fi and pairing setup should be completed from a phone, not through the buttons. Button presses should have debouncing and visible on-screen feedback.
+- Use GPIO buttons for upvote and previous/next slide controls; a fourth button can provide a playback control such as pause/resume. Use a phone for hotspot setup and Gallery Admin for pairing. Button presses should have debouncing and visible on-screen feedback.
 - Allow one upvote per regular automatic appearance. Manual navigation makes slides ineligible, and resuming autoplay alone does not create a new vote opportunity.
-
-## Planned setup and pairing flow
-
-The setup page currently uses manual network names. A list of nearby networks and a setup QR code can be added later. The phone joins the temporary hotspot for Wi-Fi setup. An Owner or Admin pairs the player separately in Gallery using the code on the TV.
