@@ -533,6 +533,13 @@
     "{hours}h {minutes}m": "{hours} tim {minutes} min",
     "{number} of {total}": "{number} av {total}",
     "{processed} of {total} processed": "{processed} av {total} bearbetade",
-    "{uptime} since service start": "{uptime} sedan tjänsten startades"
+    "{uptime} since service start": "{uptime} sedan tjänsten startades",
+    "After switching, guests will need the new QR code or link.": "After switching, guests will need the new QR code or link.",
+    "Create share QR code": "Create share QR code",
+    "Enable JavaScript to open this event link.": "Enable JavaScript to open this event link.",
+    "Opening event…": "Opening event…",
+    "Revoke share QR code": "Revoke share QR code",
+    "Share QR code active": "Share QR code active",
+    "Switch to a revocable QR code": "Switch to a revocable QR code"
   }
 }
