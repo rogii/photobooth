@@ -1,5 +1,6 @@
 """NetworkManager-backed Wi-Fi setup for the Raspberry Pi."""
 
+import http.client
 import logging
 import os
 import re
@@ -17,6 +18,11 @@ SETTINGS = "org.freedesktop.NetworkManager.Settings"
 LOG = logging.getLogger(__name__)
 COMMAND_ERRORS = (RuntimeError, OSError, subprocess.SubprocessError)
 STATUS_ERRORS = (*COMMAND_ERRORS, ValueError)
+DISCONNECT_GRACE = 20
+ACTIVATION_GRACE = 45
+INTERNET_CHECK_INTERVAL = 12
+RECONNECT_ATTEMPTS = 2
+HOTSPOT_RETRY_INTERVAL = 60
 
 
 def nmcli(*args, wait=8):
@@ -43,6 +49,17 @@ def add_profile(profile):
     settings.AddConnection(profile, dbus_interface=SETTINGS, timeout=10)
 
 
+def internet_reachable():
+    connection = http.client.HTTPSConnection("connectivitycheck.gstatic.com", timeout=3)
+    try:
+        connection.request("GET", "/generate_204")
+        return connection.getresponse().status == 204
+    except (OSError, http.client.HTTPException):
+        return False
+    finally:
+        connection.close()
+
+
 class Wifi:
     def __init__(self, stop_event, enabled=False, on_change=None):
         self.enabled = enabled
@@ -52,6 +69,9 @@ class Wifi:
         self.message = ""
         self.connecting = False
         self.last_scan = []
+        self.attempted_profiles = set()
+        self.reset_recovery()
+        self.hotspot_retry_at = time.monotonic() + HOTSPOT_RETRY_INTERVAL
         if enabled:
             threading.Thread(target=self.monitor, args=(stop_event,), name="wifi", daemon=True).start()
 
@@ -98,32 +118,131 @@ class Wifi:
         return interface, connection if state == 100 else "", state
 
     def monitor(self, stop_event):
-        disconnected_since = None
         while not stop_event.is_set():
             if self.lock.acquire(blocking=False):
                 try:
-                    interface, active, state = self.read_device()
-                    # Give NetworkManager time to reconnect to a saved network.
-                    if interface and not active and state >= 30:
-                        now = time.monotonic()
-                        if disconnected_since is None:
-                            disconnected_since = now
-                        elif state in (30, 120) and now - disconnected_since >= 20:
-                            disconnected_since = now
-                            try:
-                                self.last_scan = self.scan_networks(interface, "no") or self.last_scan
-                            except STATUS_ERRORS:
-                                LOG.info("No Wi-Fi scan results available before starting the hotspot")
-                            self.start_hotspot(interface)
-                            self.read_device()
-                    else:
-                        disconnected_since = None
+                    self.check_recovery(*self.read_device())
                 except STATUS_ERRORS as error:
                     self.update_status({"available": False, "hotspot": None})
                     LOG.warning("Wi-Fi status or fallback failed: %s", error)
                 finally:
                     self.lock.release()
             stop_event.wait(4)
+
+    def reset_recovery(self):
+        self.disconnected_since = None
+        self.internet_check_at = 0
+        self.internet_failures = 0
+        self.reconnect_failures = 0
+        self.attempted_profiles.clear()
+
+    def check_recovery(self, interface, active, state):
+        now = time.monotonic()
+        if not interface or state < 30:
+            self.reset_recovery()
+            return
+        if active == HOTSPOT_UUID:
+            if now >= self.hotspot_retry_at:
+                self.retry_from_hotspot(interface)
+            return
+        if active:
+            self.disconnected_since = None
+            if now < self.internet_check_at:
+                return
+            if internet_reachable():
+                self.reset_recovery()
+            else:
+                self.internet_failures += 1
+            self.internet_check_at = time.monotonic() + INTERNET_CHECK_INTERVAL
+            if self.internet_failures < 2:
+                return
+        elif not self.reconnect_failures:
+            if self.disconnected_since is None:
+                self.disconnected_since = now
+            grace = DISCONNECT_GRACE if state in (30, 120) else ACTIVATION_GRACE
+            if now - self.disconnected_since < grace:
+                return
+
+        profile = self.next_profile(interface)
+        if profile and self.reconnect_failures < RECONNECT_ATTEMPTS:
+            if self.try_profile(interface, profile, active):
+                self.reset_recovery()
+                self.internet_check_at = time.monotonic() + INTERNET_CHECK_INTERVAL
+                return
+            self.reconnect_failures += 1
+            if self.reconnect_failures < RECONNECT_ATTEMPTS:
+                return
+        self.open_fallback_hotspot(interface)
+
+    def next_profile(self, interface, visible=None):
+        profiles = []
+        for line in nmcli("-f", "UUID,TYPE,AUTOCONNECT,AUTOCONNECT-PRIORITY", "connection", "show").splitlines():
+            profile, kind, autoconnect, priority = fields(line)
+            if kind not in ("802-11-wireless", "wifi") or autoconnect != "yes" or profile == HOTSPOT_UUID:
+                continue
+            mode, device, hidden, ssid = nmcli(
+                "--escape", "no", "-g",
+                "802-11-wireless.mode,connection.interface-name,802-11-wireless.hidden,802-11-wireless.ssid",
+                "connection", "show", "uuid", profile,
+            ).split("\n", 3)
+            if mode not in ("", "infrastructure") or device not in ("", interface) or not ssid:
+                continue
+            if visible is None or ssid in visible or hidden == "yes":
+                profiles.append((int(priority), profile))
+        profiles.sort(key=lambda item: -item[0])
+        for _, profile in profiles:
+            if profile not in self.attempted_profiles:
+                return profile
+        if profiles:
+            self.attempted_profiles.difference_update(profile for _, profile in profiles)
+            return profiles[0][1]
+        return None
+
+    def try_profile(self, interface, profile, active):
+        self.attempted_profiles.add(profile)
+        LOG.info("Attempting to recover Wi-Fi using saved profile %s", profile)
+        try:
+            if active == profile:
+                nmcli("connection", "down", "uuid", profile)
+            nmcli("connection", "up", "uuid", profile, "ifname", interface, wait=15)
+        except COMMAND_ERRORS as error:
+            LOG.info("Saved Wi-Fi profile did not connect: %s", error)
+            return False
+        if not internet_reachable():
+            LOG.info("Saved Wi-Fi profile connected without internet access")
+            return False
+        LOG.info("Wi-Fi and internet access recovered")
+        return True
+
+    def open_fallback_hotspot(self, interface):
+        try:
+            self.last_scan = self.scan_networks(interface, "no") or self.last_scan
+        except STATUS_ERRORS:
+            LOG.info("No Wi-Fi scan results available before starting the hotspot")
+        self.start_hotspot(interface)
+        LOG.info("Wi-Fi recovery started the setup hotspot")
+        self.hotspot_retry_at = time.monotonic() + HOTSPOT_RETRY_INTERVAL
+        self.read_device()
+
+    def retry_from_hotspot(self, interface):
+        try:
+            try:
+                networks = self.scan_networks(interface, "yes")
+                self.last_scan = networks or self.last_scan
+                visible = {network["ssid"] for network in networks}
+            except STATUS_ERRORS:
+                # Some adapters cannot scan in AP mode. Try saved profiles directly.
+                visible = None
+            profile = self.next_profile(interface, visible)
+            if profile:
+                if self.try_profile(interface, profile, HOTSPOT_UUID):
+                    self.reset_recovery()
+                    self.internet_check_at = time.monotonic() + INTERNET_CHECK_INTERVAL
+                else:
+                    self.start_hotspot(interface)
+                self.read_device()
+        finally:
+            self.hotspot_retry_at = time.monotonic() + HOTSPOT_RETRY_INTERVAL
 
     def start_hotspot(self, interface):
         profiles = nmcli("-g", "UUID", "connection", "show").splitlines()
@@ -147,6 +266,8 @@ class Wifi:
             interface, _, _ = self.read_device()
             if not interface:
                 raise RuntimeError("Wi-Fi is unavailable.")
+            if self.status["hotspot"]:
+                self.hotspot_retry_at = time.monotonic() + HOTSPOT_RETRY_INTERVAL
             cache_only = False
             try:
                 results = self.scan_networks(interface, "yes")
@@ -269,6 +390,9 @@ class Wifi:
             except STATUS_ERRORS:
                 self.update_status({"available": False, "hotspot": None})
             self.last_scan = []
+            self.reset_recovery()
+            self.internet_check_at = time.monotonic() + INTERNET_CHECK_INTERVAL
+            self.hotspot_retry_at = time.monotonic() + HOTSPOT_RETRY_INTERVAL
             self.connecting = False
             self.lock.release()
             if self.on_change:

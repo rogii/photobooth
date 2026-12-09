@@ -130,7 +130,9 @@ The installer must be run as the desktop user because it installs a user service
 
 The installer disables Wi-Fi power saving by default for NetworkManager-managed adapters. The default takes effect on the next Wi-Fi connection and applies to saved profiles that use the system default.
 
-The Pi needs a NetworkManager-managed Wi-Fi adapter with access-point support. If the adapter cannot join a saved Wi-Fi network, the Photobooth service starts a WPA2-protected hotspot after giving NetworkManager about 20 seconds to reconnect. The Photo Wall footer and session picker show when the hotspot is active. The hotspot stays up until you use Wi-Fi setup to join a network.
+The Pi needs a NetworkManager-managed Wi-Fi adapter with access-point support. After a Wi-Fi drop, the service gives NetworkManager at least 20 seconds to reconnect. It also checks for internet access over HTTPS and starts recovery after two failed checks about 12 seconds apart. The service tries up to two saved connections with autoconnect enabled before opening the WPA2-protected setup hotspot. The Photo Wall footer and session picker show when the hotspot is active.
+
+While the hotspot is active, the service checks for saved networks about once a minute and keeps trying until a connection restores internet access. With a single Wi-Fi adapter, a join attempt can briefly interrupt the hotspot. If the attempt fails or the network still has no internet access, the service restores the hotspot. A manual scan from Wi-Fi setup postpones the next automatic attempt for a minute.
 
 On the booth touchscreen, tap **Hotspot active** in the footer, sidebar or session picker to open Wi-Fi setup without the admin PIN. Scan for a network or enter its name manually, enter the Wi-Fi password if required, and choose **Join network**. Use **Back to booth** to return to the session picker or Photo Wall, including when you want to keep using the booth offline. Hold the footer or sidebar status to open the PIN-protected local admin panel. Remote Wi-Fi setup still uses the admin interface.
 
