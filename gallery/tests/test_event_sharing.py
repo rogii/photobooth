@@ -92,6 +92,57 @@ class EventSharingTests(unittest.TestCase):
         client = client or self.guest
         return client.post(link.path, data={"csrf": self.csrf(client), "token": link.fragment})
 
+    def test_signed_in_admin_can_browse_public_events_without_management_controls(self):
+        self.connection.execute("UPDATE events SET is_public = true WHERE id = %s", (self.event_id,))
+        home = self.admin.get("/").data
+        self.assertIn(b"Administration", home)
+        self.assertIn(self.event_path.encode(), home)
+        self.assertNotIn(b"/admin/booths", home)
+        public = self.admin.get(self.event_path).data
+        self.assertIn(str(self.photo_id).encode(), public)
+        self.assertNotIn(b"Move to Deleted", public)
+
+        capture_path = f"/admin/events/{self.event_id}/captures"
+        self.assertIn(capture_path.encode(), self.admin.get("/admin").data)
+        self.assertIn(b"Move to Deleted", self.admin.get(capture_path).data)
+        self.assertEqual(self.guest.get(capture_path).status_code, 403)
+
+    def test_report_review_has_its_own_page_and_archive(self):
+        self.connection.execute(
+            "INSERT INTO capture_feedback (photo_id, session_hash, kind, reason) VALUES (%s, %s, 'report', %s)",
+            (self.photo_id, bytes(32), "Test moderation reason"),
+        )
+        report_path = "/admin/reports"
+        archive_path = f"{report_path}?reports=archive"
+        reason = b"Test moderation reason"
+        self.assertNotIn(reason, self.admin.get("/admin").data)
+        self.assertIn(reason, self.admin.get(report_path).data)
+        self.assertTrue(self.guest.get(report_path).location.endswith("/admin"))
+        self.assertTrue(self.admin.get("/admin?reports=archive").location.endswith(archive_path))
+
+        review_path = f"/admin{self.event_path}/photos/{self.photo_id}/review"
+        response = self.admin.post(review_path, data={"csrf": self.csrf(self.admin), "action": "keep"})
+        self.assertEqual(response.status_code, 303)
+        self.assertTrue(response.location.endswith(report_path))
+        self.assertNotIn(reason, self.admin.get(report_path).data)
+        self.assertIn(reason, self.admin.get(archive_path).data)
+
+    def test_upvotes_count_once_per_browser_without_a_total_limit(self):
+        self.connection.execute("UPDATE events SET is_public = true WHERE id = %s", (self.event_id,))
+        path = f"{self.event_path}/photos/{self.photo_id}/feedback"
+
+        for expected_votes in range(1, 11):
+            with self.app.test_client() as guest:
+                self.assertEqual(guest.get(path).json, {
+                    "upvotes": expected_votes - 1, "upvoted": False, "reported": False,
+                })
+                vote = {"csrf": self.csrf(guest), "kind": "upvote"}
+                self.assertEqual(guest.post(path, data=vote).json, {"upvotes": expected_votes})
+                self.assertEqual(guest.post(path, data=vote).json, {"upvotes": expected_votes})
+                self.assertEqual(guest.get(path).json, {
+                    "upvotes": expected_votes, "upvoted": True, "reported": False,
+                })
+
     def test_passwordless_link_and_existing_guest_are_revoked(self):
         photo_path = f"{self.event_path}/photos/{self.photo_id}/thumb"
         playlist_path = f"{self.event_path}/slideshow/photos"
