@@ -250,7 +250,7 @@ In **Manage events → Edit event and branding → Slideshow**, choose **Instant
 
 ### Download or delete captures
 
-The admin event grid opens in **All captures**, showing active finished photos and collages as they appear on the booths' photo walls. Use the filters above the grid to see **Deleted** captures, **Originals** without the overlay, **Framed** versions with an overlay, or **Sequence individuals** as separate photos.
+Under **Administration → Manage events**, choose **Manage captures** to open the admin grid in **All captures**, showing active finished photos and collages as they appear on the booths' photo walls. Use the filters above the grid to see **Deleted** captures, **Originals** without the overlay, **Framed** versions with an overlay, or **Sequence individuals** as separate photos.
 
 Gallery administrators can download the original unoverlaid photo or collage, the available overlay version, and each sequence frame from the event's photo grid. **Download event ZIP** collects those files by originating booth. The ZIP also includes captures marked Deleted in a separate folder. Original downloads and the ZIP require a Gallery administrator session.
 
@@ -295,7 +295,7 @@ Test restoration into an empty PostgreSQL database owned by `photobooth_gallery`
 
 Select a photo to open its preview. Use **Previous**, **Next**, or the left and right arrow keys to browse captures, including across gallery pages. Press **Escape** or select **Close** to return to the grid.
 
-Each gallery browser session can upvote and report each capture once. Select **Report** in the capture preview and enter a reason. **Manage events → Reported captures → Pending** shows the reasons and capture previews. **Keep visible** clears the pending reports. **Confirm hide** removes the capture from guest galleries, public event previews, and slideshows.
+Each browser session can upvote each capture once. Any number of different browser sessions can upvote the same capture. Each browser session can also report a capture once. Select **Report** in the capture preview and enter a reason. **Administration → Reported captures → Pending** shows the reasons and capture previews. **Keep visible** clears the pending reports. **Confirm hide** removes the capture from guest galleries, public event previews, and slideshows.
 
 A capture is automatically hidden when a new report reaches the threshold of pending reports from distinct browser sessions. Set it in **Settings → Moderation**. The initial default is three, or the value of `GALLERY_REPORT_HIDE_THRESHOLD` in the service environment if configured. A saved value takes effect without a restart.
 

@@ -10,19 +10,10 @@
   <header>
     <a class="brand" href="{{ url_for('index') }}">Photobooth Gallery</a>
     {% if is_admin() or account_role == 'coordinator' %}
-      <a href="{{ url_for('admin') }}">{{ gallery_t("Manage events") }}</a>
+      <a href="{{ url_for('admin') }}">{{ gallery_t("Administration") }}</a>
     {% endif %}
     {% if account_role in ['coordinator', 'user'] %}
       <a href="{{ url_for('my_events') }}">{{ gallery_t("My events") }}</a>
-    {% endif %}
-    {% if is_admin() %}
-      <a href="{{ url_for('admin_booths') }}">{{ gallery_t("Booths") }}</a>
-      <a href="{{ url_for('admin_tvs') }}">{{ gallery_t("TV Displays") }}</a>
-      <a href="{{ url_for('admin_settings') }}"{% if request.endpoint == 'admin_settings' %} aria-current="page"{% endif %}>{{ gallery_t("Settings") }}</a>
-    {% endif %}
-    {% if is_owner() %}
-      <a href="{{ url_for('backup_settings') }}">{{ gallery_t("Backups") }}</a>
-      <a href="{{ url_for('manage_accounts') }}">{{ gallery_t("Users") }}</a>
     {% endif %}
     {% if account_role %}
       <a href="{{ url_for('change_account_password') }}">{{ gallery_t("Change your password") }}</a>
@@ -36,6 +27,22 @@
       </form>
     {% endif %}
   </header>
-  <main>{% block content %}{% endblock %}</main>
+  <main>
+    {% if (is_admin() or account_role == 'coordinator') and (request.path == '/admin' or request.path.startswith('/admin/')) %}
+      <nav class="capture-views admin-nav" aria-label='{{ gallery_t("Administration") }}'>
+        {% set tabs = [('admin', 'Manage events'), ('admin_reports', 'Reported captures')] %}
+        {% if is_admin() %}
+          {% set tabs = tabs + [('admin_booths', 'Booths'), ('admin_tvs', 'TV Displays'), ('admin_settings', 'Settings')] %}
+        {% endif %}
+        {% if is_owner() %}
+          {% set tabs = tabs + [('backup_settings', 'Backups'), ('manage_accounts', 'Users')] %}
+        {% endif %}
+        {% for endpoint, label in tabs %}
+          <a href="{{ url_for(endpoint) }}"{% if request.endpoint == endpoint %} aria-current="page"{% endif %}>{{ gallery_t(label) }}</a>
+        {% endfor %}
+      </nav>
+    {% endif %}
+    {% block content %}{% endblock %}
+  </main>
 </body>
 </html>

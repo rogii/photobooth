@@ -28,7 +28,7 @@
       <p id="booth-purge-details">{{ gallery_t("Each booth deletes the session and its captures, including queued uploads, when it reconnects.") }}
         {{ booths | map(attribute='name') | join(', ') }}</p>
     {% endif %}
-    <a href="{{ url_for('browse', event_id=event.id) }}">{{ gallery_t("Cancel") }}</a>
+    <a href="{{ url_for('admin_event_captures', event_id=event.id) }}">{{ gallery_t("Cancel") }}</a>
     <button type="submit" name="confirm" value="1">{{ gallery_t("Permanently delete session") }}</button>
   </form>
 {% endblock %}

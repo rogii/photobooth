@@ -424,7 +424,7 @@ def register_capture_media(app, database, authenticated_booth, event_record, is_
             audit_action(connection, photo_id, "Capture moved to Deleted")
         view = request.form.get("view")
         return redirect(url_for(
-            "browse", event_id=event_id, page=request.form.get("page", 1, type=int),
+            "admin_event_captures", event_id=event_id, page=request.form.get("page", 1, type=int),
             view=view if view in CAPTURE_VIEWS and view != "all" else None,
         ), code=303)
 
@@ -442,7 +442,7 @@ def register_capture_media(app, database, authenticated_booth, event_record, is_
                 abort(409, description="Move the capture to Deleted first.")
             purge_capture(connection, photo, app.config["MEDIA_ROOT"])
             audit_action(connection, photo_id, "Capture permanently deleted")
-        return redirect(url_for("browse", event_id=event_id, view="deleted"), code=303)
+        return redirect(url_for("admin_event_captures", event_id=event_id, view="deleted"), code=303)
 
     @app.get("/admin/events/<uuid:event_id>/download")
     def download_event_zip(event_id):

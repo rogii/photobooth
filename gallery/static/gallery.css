@@ -166,6 +166,7 @@ body:has(.capture-viewer[open]) { overflow: hidden; }
 .capture-views { gap: .5rem; }
 .capture-views a { border: 1px solid #838990; border-radius: .35rem; padding: .35rem .7rem; text-decoration: none; }
 .capture-views a[aria-current="page"] { background: #f6ce85; border-color: #f6ce85; color: #191712; }
+.admin-nav { margin-top: 0; }
 .slideshow-frame {
   background: #101113;
   border-radius: .5rem;

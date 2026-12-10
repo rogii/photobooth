@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}{{ gallery_t("Reported captures") }} | Photobooth Gallery{% endblock %}
+{% block content %}
+  <h1>{{ gallery_t("Reported captures") }}</h1>
+  <section class="event" id="reported-captures" aria-label='{{ gallery_t("Reported captures") }}'>
+    <nav class="capture-views report-tabs" aria-label='{{ gallery_t("Reported captures") }}'>
+      <a href="{{ url_for('admin_reports') }}"
+         {% if not archived %}aria-current="page"{% endif %}>{{ gallery_t("Pending") }}</a>
+      <a href="{{ url_for('admin_reports', reports='archive') }}"
+         {% if archived %}aria-current="page"{% endif %}>{{ gallery_t("Archive") }}</a>
+    </nav>
+    {% if reports %}
+      <ul class="photos report-captures">
+        {% for report in reports %}
+          <li class="capture-card">
+            {% if report.available or (is_admin() and not report.purged_at) %}
+            <a href="{{ url_for('photo', event_id=report.event_id, photo_id=report.id, variant='display') }}">
+              <img src="{{ url_for('photo', event_id=report.event_id, photo_id=report.id, variant='thumb') }}"
+                   alt="{{ gallery_t('View reported capture from {event}', event=report.event_name) }}" loading="lazy" decoding="async">
+            </a>
+            {% endif %}
+            {% set report_count = report.reasons | length %}
+            <p class="capture-tag">{{ report.event_name }} · {{ gallery_t("{count} report" if report_count == 1 else "{count} reports", count=report_count) }}</p>
+            {% if archived %}
+              <p class="capture-tag">{{ gallery_t("Capture deleted" if not report.available else "Hidden from guests" if report.hidden_at else "Visible") }}</p>
+            {% endif %}
+            <ul class="report-reasons">
+              {% for entry in report.reasons %}
+                <li>
+                  {% if archived %}
+                    <strong>{{ gallery_t({"keep": "Kept visible", "hide": "Hidden by moderator", "auto_hide": "Hidden automatically"}.get(entry.resolution, "Reviewed" if entry.reviewed else "Closed")) }}</strong>
+                  {% endif %}
+                  <span>{{ entry.reason or gallery_t("No reason recorded") }}</span>
+                </li>
+              {% endfor %}
+            </ul>
+            {% if not archived %}
+            <form method="post" action="{{ url_for('review_capture', event_id=report.event_id, photo_id=report.id) }}">
+              <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+              <button type="submit" class="quiet" name="action" value="keep">{{ gallery_t("Keep visible") }}</button>
+              <button type="submit" class="quiet" name="action" value="hide">{{ gallery_t("Confirm hide") }}</button>
+            </form>
+            {% elif report.available %}
+            <form method="post" action="{{ url_for('update_archived_capture_visibility', event_id=report.event_id, photo_id=report.id) }}">
+              <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+              <button type="submit" class="quiet" name="action" value="{{ 'unhide' if report.hidden_at else 'hide' }}">
+                {{ gallery_t("Unhide capture" if report.hidden_at else "Hide capture") }}
+              </button>
+            </form>
+            {% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p>{{ gallery_t("No archived reports." if archived else "No captures awaiting review.") }}</p>
+    {% endif %}
+    {% if report_page > 1 or has_more_reports %}
+      {% set report_tab = 'archive' if archived else none %}
+      <nav aria-label='{{ gallery_t("Report pages") }}'>
+        {% if report_page > 1 %}
+          <a href="{{ url_for('admin_reports', reports=report_tab, report_page=report_page-1) }}">{{ gallery_t("Previous") }}</a>
+        {% endif %}
+        {% if has_more_reports %}
+          <a href="{{ url_for('admin_reports', reports=report_tab, report_page=report_page+1) }}">{{ gallery_t("Next") }}</a>
+        {% endif %}
+      </nav>
+    {% endif %}
+  </section>
+{% endblock %}

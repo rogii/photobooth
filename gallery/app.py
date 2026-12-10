@@ -820,12 +820,24 @@ def create_app():
             return render_template("login.html", event=event, error="Incorrect event password."), 401
         if not can_view(event):
             return render_template("login.html", event=event)
-        if request.args.get("view") == "slideshow":
+        view = request.args.get("view")
+        if view == "slideshow":
             return redirect(url_for("slideshow", event_id=event_id))
+        if view in CAPTURE_VIEWS and is_admin():
+            return redirect(url_for("admin_event_captures", event_id=event_id, view=view, page=request.args.get("page")))
+        return render_event_gallery(event)
+
+    @app.get("/admin/events/<uuid:event_id>/captures")
+    def admin_event_captures(event_id):
+        if not is_admin():
+            abort(403)
+        return render_event_gallery(event_record(event_id), admin=True)
+
+    def render_event_gallery(event, *, admin=False):
+        event_id = event["id"]
         page = request.args.get("page", 1, type=int)
         if not 1 <= page <= 1_000_000:
             abort(404)
-        admin = is_admin()
         view = request.args.get("view", "all")
         if not admin or view not in CAPTURE_VIEWS:
             view = "all"
@@ -995,13 +1007,12 @@ def create_app():
             return render_template("login.html")
         if role == "user":
             return redirect(url_for("my_events"))
+        if "reports" in request.args or "report_page" in request.args:
+            return redirect(url_for("admin_reports", reports=request.args.get("reports"),
+                                    report_page=request.args.get("report_page")))
         global_admin = is_admin()
         scoped_events = [] if global_admin else assigned_event_ids()
-        archived = request.args.get("reports") == "archive"
-        report_page = request.args.get("report_page", 1, type=int)
-        if not 1 <= report_page <= 1_000_000:
-            abort(404)
-        events = [] if archived else database().execute(
+        events = database().execute(
             """
             SELECT events.id, events.name, events.event_date, events.is_public, events.is_link_shared, events.is_historical,
                    events.guest_share_id,
@@ -1014,6 +1025,24 @@ def create_app():
             ORDER BY events.event_date DESC, events.created_at DESC, events.id DESC
             """, (global_admin, global_admin, scoped_events),
         ).fetchall()
+        return render_template(
+            "admin.html", events=events,
+            event_logos=event_title_logos(database(), [event["id"] for event in events]),
+        )
+
+    @app.get("/admin/reports")
+    def admin_reports():
+        role = account_role()
+        if not role:
+            return redirect(url_for("admin"))
+        if role not in {"owner", "admin", "coordinator"}:
+            abort(403)
+        global_admin = is_admin()
+        scoped_events = [] if global_admin else assigned_event_ids()
+        archived = request.args.get("reports") == "archive"
+        report_page = request.args.get("report_page", 1, type=int)
+        if not 1 <= report_page <= 1_000_000:
+            abort(404)
         reports = database().execute(
             """
             SELECT photos.id, photos.event_id, events.name AS event_name, photos.purged_at, photos.hidden_at,
@@ -1036,8 +1065,7 @@ def create_app():
                   (report_page - 1) * REPORT_PAGE_SIZE),
         ).fetchall()
         return render_template(
-            "admin.html", events=events, reports=reports[:REPORT_PAGE_SIZE],
-            event_logos=event_title_logos(database(), [event["id"] for event in events]),
+            "admin-reports.html", reports=reports[:REPORT_PAGE_SIZE],
             archived=archived, report_page=report_page, has_more_reports=len(reports) > REPORT_PAGE_SIZE,
         )
 
@@ -1066,7 +1094,7 @@ def create_app():
             if lock_capture_for_moderation(connection, event_id, photo_id):
                 resolve_capture_reports(connection, photo_id, action)
                 audit_action(connection, photo_id, "Capture hidden" if action == "hide" else "Capture report reviewed")
-        return redirect(url_for("admin", _anchor="reported-captures"), code=303)
+        return redirect(url_for("admin_reports"), code=303)
 
     @app.post("/admin/events/<uuid:event_id>/photos/<uuid:photo_id>/visibility")
     def update_archived_capture_visibility(event_id, photo_id):
@@ -1094,7 +1122,7 @@ def create_app():
             else:
                 connection.execute("UPDATE photos SET hidden_at = NULL WHERE id = %s", (photo_id,))
             audit_action(connection, photo_id, "Capture hidden" if action == "hide" else "Capture unhidden")
-        return redirect(url_for("admin", reports="archive", _anchor="reported-captures"), code=303)
+        return redirect(url_for("admin_reports", reports="archive"), code=303)
 
     @app.route("/admin/events/new", methods=["GET", "POST"])
     @app.route("/admin/events/<uuid:event_id>/edit", methods=["GET", "POST"])

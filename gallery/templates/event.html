@@ -13,11 +13,12 @@
   {% if event.is_public or event.is_link_shared or event.guest_password_hash %}
     {{ session_qr(event) }}
   {% endif %}
+  {% set gallery_endpoint = 'admin_event_captures' if admin else 'browse' %}
   {% set view_query = view if view != 'all' else none %}
   {% if admin %}
     <nav class="capture-views" aria-label='{{ gallery_t("Capture views") }}'>
       {% for key, label in capture_views.items() %}
-        <a href="{{ url_for('browse', event_id=event.id, view=key if key != 'all' else none) }}"
+        <a href="{{ url_for(gallery_endpoint, event_id=event.id, view=key if key != 'all' else none) }}"
            {% if key == view %}aria-current="page"{% endif %}>{{ gallery_t(label) }}</a>
       {% endfor %}
     </nav>
@@ -81,10 +82,10 @@
               'reasonRequired': gallery_t('Enter a reason for reporting this capture.')
             } | tojson | forceescape }}"
             {% if page > 1 %}
-            data-previous-page="{{ url_for('browse', event_id=event.id, view=view_query, page=page-1, _anchor='last-capture') }}"
+            data-previous-page="{{ url_for(gallery_endpoint, event_id=event.id, view=view_query, page=page-1, _anchor='last-capture') }}"
             {% endif %}
             {% if has_next %}
-            data-next-page="{{ url_for('browse', event_id=event.id, view=view_query, page=page+1, _anchor='first-capture') }}"
+            data-next-page="{{ url_for(gallery_endpoint, event_id=event.id, view=view_query, page=page+1, _anchor='first-capture') }}"
             {% endif %}>
       <div class="capture-viewer-content">
         {% set popup_slideshow = true %}
@@ -110,8 +111,8 @@
   {% endif %}
   {% if page > 1 or has_next %}
     <nav aria-label='{{ gallery_t("Gallery pages") }}'>
-      {% if page > 1 %}<a href="{{ url_for('browse', event_id=event.id, view=view_query, page=page-1) }}">{{ gallery_t("Previous page") }}</a>{% endif %}
-      {% if has_next %}<a href="{{ url_for('browse', event_id=event.id, view=view_query, page=page+1) }}">{{ gallery_t("Next page") }}</a>{% endif %}
+      {% if page > 1 %}<a href="{{ url_for(gallery_endpoint, event_id=event.id, view=view_query, page=page-1) }}">{{ gallery_t("Previous page") }}</a>{% endif %}
+      {% if has_next %}<a href="{{ url_for(gallery_endpoint, event_id=event.id, view=view_query, page=page+1) }}">{{ gallery_t("Next page") }}</a>{% endif %}
     </nav>
   {% endif %}
 {% endblock %}
