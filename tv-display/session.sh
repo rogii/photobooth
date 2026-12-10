@@ -8,6 +8,8 @@ fi
 
 export XDG_SESSION_TYPE=wayland
 export XDG_CURRENT_DESKTOP=labwc
+export XCURSOR_PATH=/etc/photobooth-tv/icons
+export XCURSOR_THEME=photobooth-tv
 if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -S "$XDG_RUNTIME_DIR/bus" ]; then
     export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
 fi

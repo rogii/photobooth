@@ -65,6 +65,33 @@ install -m 0644 "$SOURCE_DIR/labwc/autostart" "$CONFIG_DIR/labwc/autostart"
 install -m 0644 "$SOURCE_DIR/labwc/rc.xml" "$CONFIG_DIR/labwc/rc.xml"
 install -m 0644 "$SOURCE_DIR/systemd/getty.conf" "$GETTY_DROP_IN"
 
+# Give the kiosk an invisible cursor without changing the system theme.
+CURSOR_DIR="$CONFIG_DIR/icons/photobooth-tv/cursors"
+install -d -m 0755 "$CURSOR_DIR"
+python3 - "$CURSOR_DIR/default" <<'PY'
+from pathlib import Path
+from struct import pack
+import sys
+
+image_type = 0xfffd0002
+header = pack("<4s6I", b"Xcur", 16, 1 << 16, 1, image_type, 1, 28)
+# One 1×1 image with a transparent ARGB pixel.
+image = pack("<10I", 36, image_type, 1, 1, 1, 1, 0, 0, 0, 0)
+Path(sys.argv[1]).write_bytes(header + image)
+PY
+chmod 0644 "$CURSOR_DIR/default"
+for shape in left_ptr right_ptr arrow hand1 hand2 pointer text xterm vertical-text \
+  cross crosshair tcross cell help question_arrow wait watch progress left_ptr_watch \
+  context-menu copy alias no-drop not-allowed forbidden dnd-none dnd-move dnd-copy \
+  dnd-link dnd-ask grab grabbing openhand closedhand all-scroll move fleur \
+  e-resize n-resize ne-resize nw-resize s-resize se-resize sw-resize w-resize \
+  ew-resize ns-resize nesw-resize nwse-resize col-resize row-resize \
+  sb_h_double_arrow sb_v_double_arrow top_left_corner top_right_corner \
+  bottom_left_corner bottom_right_corner top_side bottom_side left_side right_side \
+  zoom-in zoom-out; do
+  ln -sfn default "$CURSOR_DIR/$shape"
+done
+
 PROFILE="$(mktemp "$CONFIG_DIR/.profile.XXXXXXXX")"
 trap 'rm -f -- "$PROFILE"' EXIT
 install -o root -g root -m 0644 "$SOURCE_DIR/profile" "$PROFILE"
