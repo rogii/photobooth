@@ -3,6 +3,7 @@
 
 import html
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from ipaddress import ip_address, ip_network
 import json
 import secrets
 import socket
@@ -10,10 +11,12 @@ import time
 from urllib.parse import parse_qs
 
 from network import HOTSPOT_IP, PORT, SOCKET
+from settings import MAX_URL_LENGTH, read_gallery_urls, save_gallery_url
 
 LOOPBACK = "127.0.0.1"
 LOCAL_URL = f"http://{LOOPBACK}:{PORT}/"
 SETUP_URL = f"http://{HOTSPOT_IP}:{PORT}/"
+SETUP_NETWORK = ip_network(f"{HOTSPOT_IP}/24", strict=False)
 FORM_TOKEN = secrets.token_urlsafe(24)
 UNAVAILABLE = "Starting Wi-Fi recovery…"
 
@@ -30,11 +33,11 @@ def control(action, **data):
         return {"mode": "starting", "error": UNAVAILABLE}
 
 
-def render(status, *, on_tv, submitted=False):
+def render(status, *, on_tv, admin=False, submitted=False, message=""):
     mode = status.get("mode")
     error = html.escape(status.get("error", ""))
     refresh = ""
-    if on_tv:
+    if on_tv and not admin:
         refresh = '<meta http-equiv="refresh" content="3">'
         if mode == "hotspot":
             ssid = html.escape(status["ssid"])
@@ -42,17 +45,42 @@ def render(status, *, on_tv, submitted=False):
             content = (f"<h1>Set up Wi-Fi</h1><p>Connect your phone to <strong>{ssid}</strong>.</p>"
                        f"<p>Password <strong>{password}</strong></p><p>Then open <strong>{SETUP_URL}</strong>.</p>")
         else:
-            title = "Waiting for Gallery" if mode == "connected" else "Connecting to Wi-Fi"
+            title = "Connecting to Wi-Fi"
+            if mode == "connected":
+                title = "Waiting for Gallery" if read_gallery_urls() else "Set up Gallery"
             content = f"<h1>{title}</h1>"
+        content += '<p><a href="/setup">Open Local Admin</a></p>'
     elif submitted:
         refresh = '<meta http-equiv="refresh" content="4;url=/">'
         content = """
             <h1>Connecting to Wi-Fi</h1>
             <p>Your phone may disconnect. If the TV shows the setup network again, reconnect to it and reopen this page.</p>
         """
-    elif mode == "hotspot":
+    elif admin or mode == "hotspot":
+        urls = read_gallery_urls()
+        gallery_url = html.escape(urls[0], quote=True) if urls else ""
         content = f"""
-            <h1>Connect the TV to Wi-Fi</h1>
+            <h1>{'TV Local Admin' if admin else 'TV setup'}</h1>
+            <h2>Gallery</h2>
+            <form method="post">
+                <input type="hidden" name="token" value="{FORM_TOKEN}">
+                <label>Gallery HTTPS address
+                    <input type="url" name="gallery_url" value="{gallery_url}" placeholder="https://gallery.example.com"
+                           required maxlength="{MAX_URL_LENGTH}" autocapitalize="none" spellcheck="false">
+                </label>
+                <button name="action" value="gallery">Save Gallery</button>
+            </form>
+        """
+        if admin:
+            content += '<p><a href="/">Back to connection status</a></p>'
+        else:
+            content += "<p>Save your Gallery address above before joining venue Wi-Fi.</p>"
+    else:
+        refresh = '<meta http-equiv="refresh" content="4">'
+        content = "<h1>Waiting for Wi-Fi setup</h1>"
+    if mode == "hotspot" and not on_tv and not submitted:
+        content += f"""
+            <h2>Venue Wi-Fi</h2>
             <form method="post">
                 <input type="hidden" name="token" value="{FORM_TOKEN}">
                 <label>Network name<input name="ssid" required maxlength="32" autocapitalize="none" spellcheck="false"></label>
@@ -61,17 +89,15 @@ def render(status, *, on_tv, submitted=False):
                 <button name="action" value="retry" formnovalidate>Retry saved Wi-Fi</button>
             </form>
         """
-    else:
-        refresh = '<meta http-equiv="refresh" content="4">'
-        content = "<h1>Waiting for Wi-Fi setup</h1>"
     return f"""<!doctype html>
         <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
         {refresh}<title>Photobooth TV</title><style>
           :root {{ color-scheme: dark; font: 1.15rem/1.5 system-ui, sans-serif; }}
           body {{ margin: 0; min-height: 100vh; display: grid; place-items: center; background: #101012; color: #fff; }}
           main {{ padding: 1.5rem; max-width: 34rem; }} h1 {{ line-height: 1.1; }} form {{ display: grid; gap: .9rem; }}
+          a {{ color: #b7d5ff; }}
           input:not([type=hidden]), button {{ display: block; box-sizing: border-box; width: 100%; padding: .6rem; font: inherit; }}
-        </style><main>{content}<p role="status">{error}</p></main></html>""".encode()
+        </style><main>{content}<p role="status">{error or html.escape(message)}</p></main></html>""".encode()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -87,7 +113,8 @@ class Handler(BaseHTTPRequestHandler):
         return self.server.server_address[0] == LOOPBACK
 
     def valid_host(self):
-        return self.headers.get("Host") == f"{self.server.server_address[0]}:{PORT}"
+        return (self.headers.get("Host") == f"{self.server.server_address[0]}:{PORT}"
+                and (self.on_tv or ip_address(self.client_address[0]) in SETUP_NETWORK))
 
     def reply(self, body, content_type="text/html; charset=utf-8", code=200):
         self.send_response(code)
@@ -107,6 +134,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(421)
         elif self.path == "/":
             self.reply(render(control("status"), on_tv=self.on_tv))
+        elif self.path == "/setup" and self.on_tv:
+            self.reply(render(control("status"), on_tv=True, admin=True))
         elif self.path == "/status" and self.on_tv:
             status = control("status")
             self.reply(json.dumps({"mode": status.get("mode")}).encode(), "application/json")
@@ -114,22 +143,40 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(404)
 
     def do_POST(self):
-        if (self.path != "/" or self.on_tv or not self.valid_host()
-                or self.headers.get("Origin") != SETUP_URL.rstrip("/")
+        path, origin = ("/setup", LOCAL_URL) if self.on_tv else ("/", SETUP_URL)
+        if (self.path != path or not self.valid_host()
+                or self.headers.get("Origin") != origin.rstrip("/")
                 or self.headers.get_content_type() != "application/x-www-form-urlencoded"):
             self.send_error(403)
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= 2048:
+            if not 0 < length <= 8192:
                 raise ValueError
             form = parse_qs(self.rfile.read(length).decode(), keep_blank_values=True, max_num_fields=4)
-            if form.get("token") != [FORM_TOKEN] or form.get("action") not in (["join"], ["retry"]):
+            actions = (["gallery"],) if self.on_tv else (["gallery"], ["join"], ["retry"])
+            if form.get("token") != [FORM_TOKEN] or form.get("action") not in actions:
                 raise ValueError
         except (ValueError, UnicodeError):
             self.send_error(400)
             return
         action = form["action"][0]
+        if action == "gallery":
+            status = control("status")
+            if not self.on_tv and status.get("mode") != "hotspot":
+                self.send_error(403)
+                return
+            message = "Gallery address saved."
+            try:
+                save_gallery_url(form.get("gallery_url", [""])[0])
+            except ValueError as exc:
+                status["error"] = str(exc)
+            except OSError:
+                status["error"] = "Could not save the Gallery address. Check the TV setup service and try again."
+            else:
+                status["error"] = ""
+            self.reply(render(status, on_tv=self.on_tv, admin=self.on_tv, message=message))
+            return
         result = control(action, ssid=form.get("ssid", [""])[0], password=form.get("password", [""])[0])
         status = control("status") if result.get("error") else result
         if result.get("error"):
