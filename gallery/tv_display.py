@@ -30,6 +30,8 @@ def device_snapshot(payload):
     snapshot = {}
     if payload.get("power_controls") is True:
         snapshot["power_controls"] = True
+    if isinstance(payload.get("display_connected"), bool):
+        snapshot["display_connected"] = payload["display_connected"]
     for key, limit in (("hostname", 253), ("os", 150), ("wifi", 64)):
         value = payload.get(key)
         if isinstance(value, str) and len(value) <= limit and value.isprintable():
@@ -358,6 +360,22 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
             photo_url=url_for("tv_photo", photo_id=photo_id) if photo_id else None,
             buffer_photo_url=url_for("tv_photo", photo_id=buffer_photo_id) if buffer_photo_id else None,
         )
+
+    @app.post("/tv/device-link")
+    def tv_device_link():
+        request.max_content_length = 1024
+        claim = json_request().get("device")
+        if not claim_digest(claim):
+            abort(400)
+        if not device_hash():
+            abort(401)
+        connection = database()
+        with connection.transaction():
+            display = authorized_display(connection, lock=True)
+            if not display:
+                abort(401)
+            link_device(connection, display["id"], claim)
+        return "", 204
 
     @app.post("/tv/report")
     def tv_report():

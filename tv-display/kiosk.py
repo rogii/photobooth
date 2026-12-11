@@ -12,13 +12,12 @@ from urllib.request import Request, urlopen
 
 from portal import LOCAL_URL
 from settings import gallery_urls, read_gallery_urls
-from telemetry import Reporter
+from telemetry import Reporter, hdmi_available
 
 PROBE_TIMEOUT = 3
 PROBE_INTERVAL = 5
 RESTART_DELAY = 2
 BROWSER_CONFIG = Path("/etc/photobooth-tv/browser")
-DRM_DEVICES = Path("/sys/class/drm")
 
 
 def fetch_json(url):
@@ -35,14 +34,6 @@ def fetch_json(url):
 
 def gallery_ready(health_url):
     return fetch_json(health_url).get("status") == "ok"
-
-
-def hdmi_available():
-    statuses = list(DRM_DEVICES.glob("card*-HDMI-A-*/status"))
-    try:
-        return not statuses or any(status.read_text().strip() != "disconnected" for status in statuses)
-    except OSError:
-        return True
 
 
 def browser_command(browser, player_url, profile):
@@ -110,19 +101,23 @@ def run_kiosk(browser, profile):
     reporter = None
     previous_urls = None
     uses_cog = Path(browser).name == "cog"
+    waiting_for_hdmi = False
     try:
         while True:
-            if uses_cog and not hdmi_available():
-                print("Waiting for an HDMI display before launching Cog.", flush=True)
-                while not hdmi_available():
-                    time.sleep(PROBE_INTERVAL)
             urls = read_gallery_urls()
-            local = not urls or not gallery_ready(urls[1])
             if urls != previous_urls:
                 if reporter:
                     reporter.close()
-                reporter = Reporter(urls[0]) if urls else None
+                reporter = Reporter(urls[0], cog_profile=profile if uses_cog else None) if urls else None
                 previous_urls = urls
+            if uses_cog and not hdmi_available():
+                if not waiting_for_hdmi:
+                    print("Waiting for an HDMI display before launching Cog.", flush=True)
+                    waiting_for_hdmi = True
+                time.sleep(PROBE_INTERVAL)
+                continue
+            waiting_for_hdmi = False
+            local = not urls or not gallery_ready(urls[1])
             portal_open = True
             if local:
                 print("Showing the local network status page.", flush=True)

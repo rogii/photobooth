@@ -35,7 +35,7 @@
     {% set status = display.status %}
     <section class="event" data-tv="{{ display.id }}">
       <h2>{{ display.name }}</h2>
-      <p><strong data-state>{{ status.state }}</strong>
+      <p>{{ gallery_t("TV player") }} <strong data-state>{{ status.state }}</strong>
         <span data-player-contact{% if not status.last_seen %} hidden{% endif %}> · {{ gallery_t("Last contact") }}
           <time data-last-seen{% if status.last_seen %} datetime="{{ status.last_seen }}"{% endif %}>{{ status.last_seen }}</time>
         </span>

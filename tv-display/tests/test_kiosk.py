@@ -84,7 +84,7 @@ class KioskTests(unittest.TestCase):
         self.assertIn(f"--user-data-dir={profile}", launch_args)
         self.assertIn("--password-store=basic", launch_args)
         self.assertIn("--kiosk", launch_args)
-        report.assert_called_once_with(player)
+        report.assert_called_once_with(player, cog_profile=None)
         report.return_value.close.assert_called_once()
         self.assertEqual(launch_args[-1], report.return_value.player_url)
         self.assertEqual(launch.call_args_list[0].args[0], [*launch_args[:-1], kiosk.LOCAL_URL])
@@ -106,19 +106,24 @@ class KioskTests(unittest.TestCase):
         )
 
     def test_cog_waits_for_hdmi_before_loading_the_player(self):
+        profile = Path("/unused")
+        urls = kiosk.gallery_urls("https://gallery.example")
         with (
             patch("kiosk.hdmi_available", side_effect=[False, False, True]),
             patch("kiosk.time.sleep") as sleep,
-            patch("kiosk.read_gallery_urls", side_effect=KeyboardInterrupt),
+            patch("kiosk.read_gallery_urls", side_effect=[urls, urls, KeyboardInterrupt]),
+            patch("kiosk.Reporter") as report,
             patch("kiosk.subprocess.Popen") as launch,
             self.assertRaises(KeyboardInterrupt),
         ):
-            kiosk.run_kiosk("/usr/bin/cog", Path("/unused"))
-        sleep.assert_called_once_with(kiosk.PROBE_INTERVAL)
+            kiosk.run_kiosk("/usr/bin/cog", profile)
+        report.assert_called_once_with(urls[0], cog_profile=profile)
+        report.return_value.close.assert_called_once()
+        self.assertEqual(sleep.call_count, 2)
         launch.assert_not_called()
 
     def test_hdmi_status_allows_connected_or_unknown_outputs(self):
-        with tempfile.TemporaryDirectory() as directory, patch("kiosk.DRM_DEVICES", Path(directory)):
+        with tempfile.TemporaryDirectory() as directory, patch("telemetry.DRM_DEVICES", Path(directory)):
             self.assertTrue(kiosk.hdmi_available())
             output = Path(directory) / "card0-HDMI-A-1"
             output.mkdir()

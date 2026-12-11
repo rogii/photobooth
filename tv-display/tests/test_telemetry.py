@@ -1,7 +1,41 @@
+from contextlib import closing
+from pathlib import Path
+import sqlite3
+import tempfile
 import unittest
 from unittest.mock import Mock, call, patch
+from urllib.parse import urlsplit
 
-from telemetry import Reporter, SYSTEMCTL
+from telemetry import Reporter, SYSTEMCTL, persistent_token
+
+
+class ReporterLinkTests(unittest.TestCase):
+    def test_device_token_is_persistent_and_scoped_to_its_gallery(self):
+        with tempfile.TemporaryDirectory() as directory, patch("telemetry.Path.home", return_value=Path(directory)):
+            token = persistent_token("https://gallery.example/tv")
+            self.assertEqual(persistent_token("https://gallery.example/tv"), token)
+            self.assertNotEqual(persistent_token("https://other.example/tv"), token)
+
+    def test_cog_links_only_with_a_valid_cookie_for_its_gallery(self):
+        with tempfile.TemporaryDirectory() as directory:
+            reporter = Reporter.__new__(Reporter)
+            reporter.cog_profile = Path(directory)
+            reporter.origin = urlsplit("https://gallery.example/tv")
+            reporter.digest = "a" * 64
+            reporter.stopped = Mock()
+            reporter.stopped.is_set.return_value = False
+            reporter.request = Mock()
+            with closing(sqlite3.connect(reporter.cog_profile / "cookies.sqlite")) as db, db:
+                db.execute("CREATE TABLE moz_cookies (name, value, host, path, isSecure, expiry)")
+                db.executemany("INSERT INTO moz_cookies VALUES ('photobooth_tv_device', ?, ?, '/tv', ?, ?)", [
+                    ("unrelated", "other.example", 1, 2000),
+                    ("expired", "gallery.example", 1, 900),
+                    ("insecure", "gallery.example", 0, 2000),
+                    ("paired", "gallery.example", 1, 2000),
+                ])
+            with patch("telemetry.time.time", return_value=1000):
+                reporter.link_cog()
+            reporter.request.assert_called_once_with("/tv/device-link", {"device": reporter.digest}, cookie="paired")
 
 
 class PowerTests(unittest.TestCase):

@@ -29,7 +29,7 @@ To prepare a reusable image, install over Ethernet and capture the image before 
 
 The installer configures the first local console to sign in as the dedicated `photobooth-tv` user and run Labwc. It uses Cog with WPE WebKit on ARMv6 Raspberry Pi models such as the original Pi Zero W, and Chromium on newer models such as the Pi Zero 2 W. The browser shows the local connection status until Gallery is reachable. After a network outage or browser exit, the kiosk reopens the player using its saved browser data. Upgrading an existing kiosk with the installer preserves its Gallery address and pairing when it keeps the same browser.
 
-On ARMv6 devices, the kiosk waits for an HDMI display before starting Cog.
+On ARMv6 devices, the kiosk waits for an HDMI display before starting Cog. A paired Pi can still report its status and receive confirmed restart and shutdown requests in Gallery Admin while HDMI is disconnected.
 
 Gallery Admin updates the player status and the Pi's last report automatically. A paired Pi reports its hostname, uptime, Wi-Fi network, IP addresses, operating system, free storage and pending package updates. The installer configures APT to refresh its package lists daily. Pending updates are shown for information.
 

@@ -45,7 +45,9 @@ def offer_power(connection, display_id, digest):
 
 
 def admin_power_status(display):
-    supported = bool((display["snapshot"] or {}).get("power_controls")) and not display["revoked_at"]
+    snapshot = display["snapshot"] or {}
+    supported = bool(snapshot.get("power_controls")) and not display["revoked_at"]
+    headless = snapshot.get("display_connected") is False
     action = display["power_action"]
     message = ""
     if supported and action:
@@ -56,12 +58,12 @@ def admin_power_status(display):
         elif not display["power_pending"]:
             message = translate("The power request expired.")
         elif display["power_offered"]:
-            message = translate("Countdown on the TV.")
+            message = translate("Power command countdown." if headless else "Countdown on the TV.")
         else:
             message = translate("Waiting for the TV to confirm.")
     return {
         "supported": supported,
-        "enabled": bool(supported and display["device_online"] and display["online"]
+        "enabled": bool(supported and display["device_online"] and (display["online"] or headless)
                         and (not display["power_pending"] or display["power_failed"])),
         "message": message,
     }
@@ -82,11 +84,12 @@ def register_tv_power(app, database, is_admin, check_csrf, audit_action, authori
                 """
                 SELECT report.credential_hash FROM tv_displays AS tv
                 JOIN tv_device_reports AS report ON report.display_id = tv.id
-                JOIN tv_display_status AS player ON player.display_id = tv.id
+                LEFT JOIN tv_display_status AS player ON player.display_id = tv.id
                 WHERE tv.id = %s AND tv.revoked_at IS NULL AND report.credential_hash IS NOT NULL
-                    AND player.last_seen > now() - interval '30 seconds'
                     AND report.last_seen > now() - interval '75 seconds'
                     AND report.snapshot @> '{"power_controls": true}'::jsonb
+                    AND (player.last_seen > now() - interval '30 seconds'
+                         OR report.snapshot @> '{"display_connected": false}'::jsonb)
                 FOR SHARE OF tv
                 """, (display_id,),
             ).fetchone()
@@ -139,7 +142,8 @@ def register_tv_power(app, database, is_admin, check_csrf, audit_action, authori
         if not digest:
             abort(401)
         request.max_content_length = 1024
-        failed = optional_uuid(json_request().get("failed"))
+        payload = json_request()
+        failed = optional_uuid(payload.get("failed"))
         connection = database()
         with connection.transaction():
             display = authorized_report(connection, digest, lock_report=True)
@@ -151,6 +155,24 @@ def register_tv_power(app, database, is_admin, check_csrf, audit_action, authori
                     UPDATE tv_power_requests SET failed_at = now()
                     WHERE display_id = %s AND credential_hash = %s AND id = %s AND dispatched_at IS NOT NULL
                     """, (display["id"], digest, failed),
+                )
+            # With no HDMI output, retain the delay without waiting for a browser acknowledgement.
+            if payload.get("display_connected") is False:
+                connection.execute(
+                    """
+                    UPDATE tv_power_requests AS power
+                    SET offered_at = COALESCE(power.offered_at, now()),
+                        ready_at = CASE WHEN power.offered_at <= now() - interval '5 seconds'
+                            THEN now() END
+                    FROM tv_device_reports AS report
+                    WHERE power.display_id = %s AND power.credential_hash = %s
+                        AND power.expires_at > now() AND power.dispatched_at IS NULL
+                        AND power.ready_at IS NULL AND power.failed_at IS NULL
+                        AND report.display_id = power.display_id
+                        AND report.credential_hash = power.credential_hash
+                        AND report.last_seen > now() - interval '75 seconds'
+                        AND report.snapshot @> '{"display_connected": false, "power_controls": true}'::jsonb
+                    """, (display["id"], digest),
                 )
             command = connection.execute(
                 """
