@@ -48,7 +48,7 @@ if [[ -n "$GALLERY_URL" ]] && command -v python3 >/dev/null; then
   GALLERY_URL="$(python3 "$SOURCE_DIR/kiosk.py" --check-url "$1")"
 fi
 apt-get update
-apt-get install -y --no-install-recommends ca-certificates chromium dbus-user-session dnsmasq-base fonts-dejavu-core labwc libpam-systemd network-manager python3
+apt-get install -y --no-install-recommends ca-certificates chromium dbus-user-session dnsmasq-base fonts-dejavu-core labwc libpam-systemd network-manager python3 python3-qrcode sudo
 
 if ! getent passwd "$KIOSK_USER" >/dev/null; then
   useradd --create-home --home-dir "$KIOSK_HOME" --user-group --shell /bin/sh "$KIOSK_USER"
@@ -59,11 +59,13 @@ fi
 
 install -d -m 0755 "$PROGRAM_DIR" "$CONFIG_DIR/labwc" "$(dirname "$GETTY_DROP_IN")"
 install -m 0755 "$SOURCE_DIR/session.sh" "$SOURCE_DIR/kiosk.py" "$PROGRAM_DIR/"
-install -m 0644 "$SOURCE_DIR/network.py" "$SOURCE_DIR/portal.py" "$SOURCE_DIR/settings.py" "$PROGRAM_DIR/"
+install -m 0644 "$SOURCE_DIR/network.py" "$SOURCE_DIR/portal.py" "$SOURCE_DIR/settings.py" "$SOURCE_DIR/telemetry.py" "$PROGRAM_DIR/"
 install -m 0644 "$SOURCE_DIR/systemd/photobooth-tv-network.service" "$SOURCE_DIR/systemd/photobooth-tv-portal.service" /etc/systemd/system/
 install -m 0644 "$SOURCE_DIR/labwc/autostart" "$CONFIG_DIR/labwc/autostart"
 install -m 0644 "$SOURCE_DIR/labwc/rc.xml" "$CONFIG_DIR/labwc/rc.xml"
 install -m 0644 "$SOURCE_DIR/systemd/getty.conf" "$GETTY_DROP_IN"
+visudo -c -f "$SOURCE_DIR/photobooth-tv-power.sudoers"
+install -o root -g root -m 0440 "$SOURCE_DIR/photobooth-tv-power.sudoers" /etc/sudoers.d/photobooth-tv-power
 
 # Give the kiosk an invisible cursor without changing the system theme.
 CURSOR_DIR="$CONFIG_DIR/icons/photobooth-tv/cursors"
@@ -91,6 +93,9 @@ for shape in left_ptr right_ptr arrow hand1 hand2 pointer text xterm vertical-te
   zoom-in zoom-out; do
   ln -sfn default "$CURSOR_DIR/$shape"
 done
+
+# Refresh package metadata daily so the Gallery can report pending updates.
+install -m 0644 "$SOURCE_DIR/apt-periodic.conf" /etc/apt/apt.conf.d/20photobooth-tv
 
 PROFILE="$(mktemp "$CONFIG_DIR/.profile.XXXXXXXX")"
 trap 'rm -f -- "$PROFILE"' EXIT

@@ -1,8 +1,10 @@
+from base64 import b64decode
 from contextlib import ExitStack
 from http.client import HTTPConnection
 from http.server import HTTPServer
 from ipaddress import ip_network
 from pathlib import Path
+import re
 import tempfile
 from threading import Thread
 import unittest
@@ -59,6 +61,7 @@ class GallerySetupTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("Save Gallery", page)
         self.assertIn("Venue Wi-Fi", page)
+        self.assertNotIn("data:image/png", page)
 
         status, page = self.save("https://gallery.example")
         self.assertEqual(status, 200)
@@ -79,6 +82,25 @@ class GallerySetupTests(unittest.TestCase):
         self.control.return_value = {"mode": "connected"}
         self.assertEqual(self.save("https://other.example")[0], 403)
         self.assertEqual(settings.read_gallery_urls()[0], "https://gallery.example/tv")
+
+    def test_hotspot_popup_serves_a_png_only_while_active_on_the_tv(self):
+        self.serve(on_tv=True, mode="hotspot")
+        self.path = "/"
+        self.control.return_value = {"mode": "hotspot", "ssid": "Photobooth-TV-071A", "password": "0123456789ab071a"}
+        self.connection.request("GET", self.path)
+        response = self.connection.getresponse()
+        page = response.read().decode()
+        self.assertEqual(response.status, 200)
+        self.assertIn("img-src data:", response.getheader("Content-Security-Policy"))
+        self.assertEqual(response.getheader("Cache-Control"), "no-store")
+        self.assertIn("Connect to Wi-Fi", page)
+        self.assertIn("Photobooth-TV-071A", page)
+        self.assertIn("0123456789ab071a", page)
+        png = re.search(r'data:image/png;base64,([^"]+)', page).group(1)
+        self.assertTrue(b64decode(png).startswith(b"\x89PNG\r\n\x1a\n"))
+
+        self.control.return_value = {"mode": "connected"}
+        self.assertNotIn("data:image/png", self.request("GET")[1])
 
     def test_local_admin_can_override_legacy_url_with_a_valid_address(self):
         self.legacy.write_text("https://legacy.example/tv\n")

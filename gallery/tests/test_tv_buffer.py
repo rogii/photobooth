@@ -34,7 +34,7 @@ class BufferTests(unittest.TestCase):
             "last_regular_id": None, "offer_photo_id": PHOTO["id"], "offer_token": SEED,
             "offer_favorite": False, "live_event_id": None, "live_cursor": None,
             "live_photo_id": None, "live_acknowledged": False, "live_burst": 0,
-            "regular_break": False, "buffer_seed": None, "buffer_photo_id": None,
+            "regular_break": False, "buffer_seed": None, "buffer_photo_id": None, "live_pass_last_id": None,
         }
         connection.execute.return_value.fetchone.return_value = state
         photos = {PHOTO["id"]: PHOTO, NEXT["id"]: NEXT}
@@ -62,6 +62,40 @@ class BufferTests(unittest.TestCase):
             call.args[1][1] for call in connection.execute.call_args_list
             if "INSERT INTO tv_rotation_seen " in call.args[0]
         ]
+
+
+class LiveRotationTests(unittest.TestCase):
+    def test_deferral_waits_for_other_eligible_photos_across_weight_groups(self):
+        favorite = {**PHOTO, "id": 4, "votes": 3}
+        state = {
+            "display_id": DISPLAY["id"], "cycle_started_at": None,
+            "last_regular_id": PHOTO["id"], "live_pass_last_id": NEXT["id"],
+        }
+        records = [{"photo_id": NEXT["id"], "was_live": True}, {"photo_id": PHOTO["id"], "was_live": False}]
+        connection = Mock()
+        connection.execute.return_value = records
+        with patch("tv_rotation.candidates", return_value=[PHOTO, NEXT, favorite]):
+            selected = draw(connection, DISPLAY, state, datetime.now(timezone.utc), seed=SEED)
+            self.assertEqual(selected["id"], favorite["id"])
+            self.assertEqual(state["live_pass_last_id"], NEXT["id"])
+
+            records.append({"photo_id": favorite["id"], "was_live": False})
+            draw(connection, DISPLAY, state, datetime.now(timezone.utc), seed=SEED)
+            self.assertIsNone(state["live_pass_last_id"])
+            self.assertTrue(any("DELETE FROM tv_rotation_live_pass" in call.args[0]
+                                for call in connection.execute.call_args_list))
+
+    def test_a_single_live_photo_remains_playable(self):
+        connection = Mock()
+        connection.execute.return_value = [{"photo_id": NEXT["id"], "was_live": True}]
+        state = {
+            "display_id": DISPLAY["id"], "cycle_started_at": None,
+            "last_regular_id": NEXT["id"], "live_pass_last_id": NEXT["id"],
+        }
+        with patch("tv_rotation.candidates", return_value=[NEXT]):
+            selected = draw(connection, DISPLAY, state, datetime.now(timezone.utc))
+        self.assertEqual(selected["id"], NEXT["id"])
+        self.assertIsNone(state["live_pass_last_id"])
 
 
 if __name__ == "__main__":

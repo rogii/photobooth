@@ -72,6 +72,7 @@ class KioskTests(unittest.TestCase):
             patch("kiosk.subprocess.Popen") as launch,
             patch("kiosk.watch_browser", side_effect=[None, KeyboardInterrupt]),
             patch("kiosk.close_browser") as close,
+            patch("kiosk.Reporter") as report,
             self.assertRaises(KeyboardInterrupt),
         ):
             kiosk.run_kiosk("/usr/bin/chromium", profile)
@@ -82,7 +83,9 @@ class KioskTests(unittest.TestCase):
         self.assertIn(f"--user-data-dir={profile}", launch_args)
         self.assertIn("--password-store=basic", launch_args)
         self.assertIn("--kiosk", launch_args)
-        self.assertEqual(launch_args[-1], player)
+        report.assert_called_once_with(player)
+        report.return_value.close.assert_called_once()
+        self.assertEqual(launch_args[-1], report.return_value.player_url)
         self.assertEqual(launch.call_args_list[0].args[0], [*launch_args[:-1], kiosk.LOCAL_URL])
         self.assertEqual(close.call_count, 2)
         sleep.assert_called_once_with(kiosk.RESTART_DELAY)

@@ -1507,7 +1507,7 @@ def create_app():
     register_booth_admin(app, database, authenticated_booth, is_admin, check_csrf)
     register_owner_commands(app, database)
     register_account_admin(app, database, current_account, is_owner, check_csrf, login_allowed)
-    register_tv_display(app, database, is_admin, check_csrf, login_allowed, audit_action)
+    register_tv_display(app, database, is_admin, check_csrf, login_allowed, audit_action, qr_png, event_share_url)
     register_recovery(app, database, authenticated_booth, booth_session_id, can_manage_event, is_admin,
                       check_csrf, current_account, audit_action)
     register_historical_import(app, database, is_admin, check_csrf, current_account, prepared_asset)

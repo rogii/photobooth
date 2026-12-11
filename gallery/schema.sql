@@ -252,6 +252,14 @@ CREATE TABLE IF NOT EXISTS tv_displays (
 ALTER TABLE tv_displays ADD COLUMN IF NOT EXISTS cycle_hours numeric NOT NULL DEFAULT 12
     CHECK (cycle_hours BETWEEN 0.01 AND 8760);
 ALTER TABLE tv_displays ADD COLUMN IF NOT EXISTS favor_recent boolean NOT NULL DEFAULT true;
+ALTER TABLE tv_displays ADD COLUMN IF NOT EXISTS rotation_degrees integer NOT NULL DEFAULT 0
+    CHECK (rotation_degrees IN (0, 90, 180, 270));
+ALTER TABLE tv_displays ADD COLUMN IF NOT EXISTS layout text NOT NULL DEFAULT 'single'
+    CHECK (layout IN ('single', 'grid4', 'grid9'));
+ALTER TABLE tv_displays ADD COLUMN IF NOT EXISTS max_grid_photos integer
+    CHECK (max_grid_photos BETWEEN 1 AND 16);
+ALTER TABLE tv_displays ADD COLUMN IF NOT EXISTS event_qr_corner text NOT NULL DEFAULT 'off'
+    CHECK (event_qr_corner IN ('off', 'top-left', 'top-right', 'bottom-left', 'bottom-right'));
 
 CREATE TABLE IF NOT EXISTS tv_assignments (
     display_id uuid NOT NULL REFERENCES tv_displays (id) ON DELETE CASCADE,
@@ -301,6 +309,16 @@ CREATE TABLE IF NOT EXISTS tv_rotation_seen (
 
 ALTER TABLE tv_rotation ADD COLUMN IF NOT EXISTS buffer_seed uuid;
 ALTER TABLE tv_rotation ADD COLUMN IF NOT EXISTS buffer_photo_id uuid;
+ALTER TABLE tv_rotation ADD COLUMN IF NOT EXISTS live_pass_last_id uuid;
+ALTER TABLE tv_rotation ADD COLUMN IF NOT EXISTS offer_grid_ids uuid[] NOT NULL DEFAULT '{}';
+ALTER TABLE tv_rotation ADD COLUMN IF NOT EXISTS last_grid_ids uuid[] NOT NULL DEFAULT '{}';
+
+CREATE TABLE IF NOT EXISTS tv_rotation_live_pass (
+    display_id uuid NOT NULL REFERENCES tv_displays (id) ON DELETE CASCADE,
+    photo_id uuid NOT NULL REFERENCES photos (id) ON DELETE CASCADE,
+    was_live boolean NOT NULL,
+    PRIMARY KEY (display_id, photo_id)
+);
 
 CREATE TABLE IF NOT EXISTS tv_pairings (
     id uuid PRIMARY KEY,
@@ -317,6 +335,25 @@ CREATE TABLE IF NOT EXISTS tv_display_status (
     display_id uuid PRIMARY KEY REFERENCES tv_displays (id) ON DELETE CASCADE,
     last_seen timestamptz NOT NULL,
     current_photo_id uuid REFERENCES photos (id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS tv_device_reports (
+    display_id uuid PRIMARY KEY REFERENCES tv_displays (id) ON DELETE CASCADE,
+    credential_hash bytea UNIQUE,
+    last_seen timestamptz,
+    snapshot jsonb NOT NULL DEFAULT '{}'
+);
+
+CREATE TABLE IF NOT EXISTS tv_power_requests (
+    display_id uuid PRIMARY KEY REFERENCES tv_displays (id) ON DELETE CASCADE,
+    id uuid NOT NULL UNIQUE,
+    action text NOT NULL CHECK (action IN ('shutdown', 'restart')),
+    credential_hash bytea NOT NULL,
+    expires_at timestamptz NOT NULL,
+    offered_at timestamptz,
+    ready_at timestamptz,
+    dispatched_at timestamptz,
+    failed_at timestamptz
 );
 
 ALTER TABLE photos ADD COLUMN IF NOT EXISTS purged_at timestamptz;

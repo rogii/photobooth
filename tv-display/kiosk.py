@@ -12,6 +12,7 @@ from urllib.request import Request, urlopen
 
 from portal import LOCAL_URL
 from settings import gallery_urls, read_gallery_urls
+from telemetry import Reporter
 
 PROBE_TIMEOUT = 3
 PROBE_INTERVAL = 5
@@ -88,19 +89,31 @@ def close_browser(process):
 
 
 def run_kiosk(browser, profile):
-    while True:
-        urls = read_gallery_urls()
-        local = not urls or not gallery_ready(urls[1])
-        portal_open = True
-        if local:
-            print("Showing the local network status page.", flush=True)
-            portal_open = bool(fetch_json(LOCAL_URL + "status").get("mode"))
-        process = subprocess.Popen(browser_command(browser, LOCAL_URL if local else urls[0], profile))
-        try:
-            watch_browser(process, urls, local=local, portal_open=portal_open)
-        finally:
-            close_browser(process)
-        time.sleep(RESTART_DELAY)
+    reporter = None
+    previous_urls = None
+    try:
+        while True:
+            urls = read_gallery_urls()
+            local = not urls or not gallery_ready(urls[1])
+            if urls != previous_urls:
+                if reporter:
+                    reporter.close()
+                reporter = Reporter(urls[0]) if urls else None
+                previous_urls = urls
+            portal_open = True
+            if local:
+                print("Showing the local network status page.", flush=True)
+                portal_open = bool(fetch_json(LOCAL_URL + "status").get("mode"))
+            player_url = LOCAL_URL if local else reporter.player_url
+            process = subprocess.Popen(browser_command(browser, player_url, profile))
+            try:
+                watch_browser(process, urls, local=local, portal_open=portal_open)
+            finally:
+                close_browser(process)
+            time.sleep(RESTART_DELAY)
+    finally:
+        if reporter:
+            reporter.close()
 
 
 def shutdown(*_args):

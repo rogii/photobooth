@@ -1,19 +1,124 @@
 """Pair and authorize browser TV displays independently of Gallery accounts."""
 
+import ipaddress
+import re
 import secrets
 import uuid
 from decimal import Decimal, InvalidOperation
 
-from flask import abort, jsonify, redirect, render_template, request, send_from_directory, url_for
+from flask import Response, abort, jsonify, redirect, render_template, request, send_from_directory, url_for
+from psycopg.errors import UniqueViolation
+from psycopg.types.json import Jsonb
 
+from booth_admin import disk_space, format_duration
+from localization import translate
 from owner_auth import session_digest
-from tv_rotation import PHOTO_ELIGIBLE, advance_playback, candidates, estimated_shares
+from tv_power import admin_power_status, authorized_report, claim_digest, offer_power, register_tv_power
+from tv_rotation import PHOTO_ELIGIBLE, advance_playback, candidates, eligible_photo, estimated_shares, visible_grid_ids
 
 PAIR_COOKIE = "photobooth_tv_pair"
 DEVICE_COOKIE = "photobooth_tv_device"
 PAIR_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 PAIR_SECONDS = 300
 DEVICE_SECONDS = 365 * 24 * 60 * 60
+TV_LAYOUT_SIZES = {"single": 1, "grid4": 4, "grid9": 9}
+MAX_GRID_PHOTOS = 16
+QR_CORNERS = {"off", "top-left", "top-right", "bottom-left", "bottom-right"}
+
+
+def device_snapshot(payload):
+    snapshot = {}
+    if payload.get("power_controls") is True:
+        snapshot["power_controls"] = True
+    for key, limit in (("hostname", 253), ("os", 150), ("wifi", 64)):
+        value = payload.get(key)
+        if isinstance(value, str) and len(value) <= limit and value.isprintable():
+            snapshot[key] = value
+    for key, limit in (
+        ("uptime_seconds", 2**40), ("disk_total_bytes", 2**63), ("disk_free_bytes", 2**63),
+        ("package_updates", 100000), ("package_lists_at", 253402300800),
+    ):
+        value = payload.get(key)
+        if type(value) is int and 0 <= value < limit:
+            snapshot[key] = value
+    addresses = payload.get("addresses")
+    if isinstance(addresses, list):
+        ips = []
+        for value in addresses[:12]:
+            if not isinstance(value, str) or not re.fullmatch(r"[a-fA-F0-9:.]{1,45}", value):
+                continue
+            try:
+                ips.append(str(ipaddress.ip_address(value)))
+            except ValueError:
+                continue
+        snapshot["addresses"] = list(dict.fromkeys(ips))
+    return snapshot
+
+
+def link_device(connection, display_id, digest):
+    if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
+        return
+    try:
+        with connection.transaction():
+            connection.execute(
+                """
+                INSERT INTO tv_device_reports (display_id, credential_hash) VALUES (%s, %s)
+                ON CONFLICT (display_id) DO UPDATE SET credential_hash = EXCLUDED.credential_hash
+                WHERE tv_device_reports.credential_hash IS DISTINCT FROM EXCLUDED.credential_hash
+                """, (display_id, bytes.fromhex(digest)),
+            )
+    except UniqueViolation:
+        # A digest already bound to another display cannot be claimed here.
+        return
+
+
+def admin_displays(connection):
+    return connection.execute(
+        """
+        SELECT tv.id, tv.name, tv.slide_seconds, tv.rotation_degrees, tv.layout,
+            tv.max_grid_photos, tv.event_qr_corner, tv.cycle_hours,
+            tv.favor_recent, tv.revoked_at, status.last_seen,
+            status.last_seen > now() - interval '30 seconds' AS online,
+            report.last_seen AS device_seen, report.last_seen > now() - interval '75 seconds' AS device_online,
+            report.snapshot,
+            power.action AS power_action, power.expires_at > now() AS power_pending,
+            power.offered_at IS NOT NULL AS power_offered, power.dispatched_at IS NOT NULL AS power_sent,
+            power.failed_at IS NOT NULL AS power_failed,
+            CASE WHEN assignment.event_id IS NOT NULL AND NOT photo.booth_deleted AND photo.deleted_at IS NULL
+                AND photo.hidden_at IS NULL AND photo.purged_at IS NULL THEN photo.source_filename END AS current_capture
+        FROM tv_displays AS tv LEFT JOIN tv_display_status AS status ON status.display_id = tv.id
+            LEFT JOIN tv_device_reports AS report ON report.display_id = tv.id
+            LEFT JOIN tv_power_requests AS power ON power.display_id = tv.id AND power.credential_hash = report.credential_hash
+            LEFT JOIN photos AS photo ON photo.id = status.current_photo_id
+            LEFT JOIN tv_assignments AS assignment ON assignment.display_id = tv.id AND assignment.event_id = photo.event_id
+        ORDER BY tv.revoked_at NULLS FIRST, lower(tv.name), tv.id
+        """,
+    ).fetchall()
+
+
+def admin_status(display):
+    report = display["snapshot"] or {}
+    total, free = disk_space(report)
+    package_updates = report.get("package_updates")
+    return {
+        "state": translate("Revoked" if display["revoked_at"] else "Online" if display["online"] else "Offline"),
+        "revoked": bool(display["revoked_at"]),
+        "last_seen": display["last_seen"].isoformat() if display["last_seen"] else "",
+        "current_capture": display["current_capture"] if display["online"] and not display["revoked_at"] else "",
+        "device_seen": display["device_seen"].isoformat() if display["device_seen"] else "",
+        "device_state": translate("Online" if display["device_online"] and not display["revoked_at"] else "Offline"),
+        "power": admin_power_status(display),
+        "package_lists_at": report.get("package_lists_at"),
+        "stats": {
+            "hostname": report.get("hostname") or "—",
+            "uptime": format_duration(report.get("uptime_seconds"), translate),
+            "wifi": report.get("wifi") or "—",
+            "addresses": ", ".join(report.get("addresses", [])) or "—",
+            "os": report.get("os") or "—",
+            "disk": translate("{free:.1f} GiB free of {total:.1f} GiB", free=free / 1024**3, total=total / 1024**3) if total else "—",
+            "package_updates": str(package_updates) if package_updates is not None else "—",
+        },
+    }
 
 
 def device_cookie(response, name, value, max_age):
@@ -42,10 +147,42 @@ def optional_uuid(value):
 
 def authorized_display(connection, *, lock=False):
     query = """
-        SELECT id, slide_seconds, config_revision, cycle_hours, favor_recent FROM tv_displays
+        SELECT id, slide_seconds, rotation_degrees, layout, max_grid_photos, event_qr_corner,
+            config_revision, cycle_hours, favor_recent FROM tv_displays
         WHERE credential_hash = %s AND revoked_at IS NULL
     """
     return connection.execute(query + (" FOR SHARE" if lock else ""), (device_hash(),)).fetchone()
+
+
+def tv_event_for_photo(connection, photo_id):
+    return connection.execute(
+        """
+        SELECT event.id, event.name, event.is_public, event.is_link_shared, event.guest_password_hash,
+            event.guest_share_id, asset.revision AS logo FROM photos AS photo
+        JOIN events AS event ON event.id = photo.event_id
+        LEFT JOIN event_assets AS asset ON asset.event_id = event.id AND asset.kind = 'logo'
+        WHERE photo.id = %s
+        """, (photo_id,),
+    ).fetchone()
+
+
+def grid_board(event, photo_ids, hold):
+    return {
+        "name": event["name"],
+        "hold": hold,
+        "logo": url_for("tv_event_logo", event_id=event["id"], revision=event["logo"]) if event["logo"] else None,
+        "tiles": [{"id": photo_id, "url": url_for("tv_tile", photo_id=photo_id)} for photo_id in photo_ids],
+    }
+
+
+def event_qr_revision(event):
+    if not event:
+        return None
+    if event["guest_share_id"]:
+        return str(event["guest_share_id"])
+    if event["is_public"] or event["is_link_shared"] or event["guest_password_hash"]:
+        return "guest"
+    return None
 
 
 def bounded_decimal(value, minimum, maximum):
@@ -100,10 +237,13 @@ def edit_assignments(connection):
     }
 
 
-def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audit_action):
+def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audit_action, qr_png, event_share_url):
+    register_tv_power(app, database, is_admin, check_csrf, audit_action, authorized_display, json_request, optional_uuid)
+
     @app.get("/tv")
     def tv_player():
-        return render_template("tv.html")
+        display = authorized_display(database()) if device_hash() else None
+        return render_template("tv.html", rotation_degrees=display["rotation_degrees"] if display else 0)
 
     @app.post("/tv/pair")
     def tv_pair():
@@ -159,6 +299,11 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
     def tv_state():
         payload = json_request()
         current_id = optional_uuid(payload.get("current"))
+        backdrop_id = optional_uuid(payload.get("backdrop"))
+        raw_tiles = payload.get("visible_tiles", [])
+        if not isinstance(raw_tiles, list) or len(raw_tiles) > MAX_GRID_PHOTOS:
+            abort(400)
+        reported_tiles = list(dict.fromkeys(value for tile in raw_tiles if (value := optional_uuid(tile))))
         if not device_hash():
             abort(401)
         connection = database()
@@ -166,12 +311,30 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
             display = authorized_display(connection, lock=True)
             if not display:
                 abort(401)
+            layout = display["layout"] if payload.get("grids") is True else "single"
+            grid_size = (display["max_grid_photos"] or TV_LAYOUT_SIZES[layout]) if layout != "single" else None
+            visible_tiles = visible_grid_ids(connection, display["id"], reported_tiles)
+            link_device(connection, display["id"], payload.get("device"))
+            power = offer_power(connection, display["id"], claim_digest(payload.get("power_device")))
             playback = advance_playback(
                 connection, display, current_id, optional_uuid(payload.get("offer")),
                 payload.get("live") is True, payload.get("advance") is True, payload.get("reconnect") is True,
-                legacy="reconnect" not in payload, buffering=payload.get("buffer") is True,
+                legacy="reconnect" not in payload, buffering=payload.get("buffer") is True and grid_size is None,
+                grid_size=grid_size, visible_tiles=visible_tiles,
             )
             current = playback.pop("current")
+            grid_ids = playback.pop("grid_ids")
+            hold = playback.pop("hold_grid")
+            qr_corner = display["event_qr_corner"]
+            qr_enabled = qr_corner != "off"
+            active_event = tv_event_for_photo(connection, playback["photo_id"]) if grid_ids or qr_enabled else None
+            board = grid_board(active_event, grid_ids, hold) if active_event and grid_ids else None
+            qr_revision = event_qr_revision(active_event) if qr_enabled else None
+            event_qr = {
+                "corner": qr_corner,
+                "url": url_for("tv_event_qr", event_id=active_event["id"], revision=qr_revision),
+            } if qr_revision else None
+            backdrop_allowed = backdrop_id is not None and eligible_photo(connection, display["id"], backdrop_id) is not None
             assignment = connection.execute(
                 "SELECT event_id FROM tv_assignments WHERE display_id = %s ORDER BY event_id LIMIT 1", (display["id"],),
             ).fetchone()
@@ -187,13 +350,39 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
         buffer_photo_id = playback["buffer_photo_id"]
         return jsonify(
             **playback, revision=display["config_revision"], has_assignments=bool(assignment),
+            rotation_degrees=display["rotation_degrees"],
+            layout=layout, board=board, visible_tiles=visible_tiles, event_qr=event_qr,
+            power=power,
             event_id=assignment["event_id"] if assignment else None, slide_seconds=display["slide_seconds"],
-            current_allowed=current is not None, photo_url=url_for("tv_photo", photo_id=photo_id) if photo_id else None,
+            current_allowed=current is not None, backdrop_allowed=backdrop_allowed,
+            photo_url=url_for("tv_photo", photo_id=photo_id) if photo_id else None,
             buffer_photo_url=url_for("tv_photo", photo_id=buffer_photo_id) if buffer_photo_id else None,
         )
 
+    @app.post("/tv/report")
+    def tv_report():
+        header = request.headers.get("Authorization", "")
+        digest = session_digest(header.removeprefix("Bearer ")) if header.startswith("Bearer ") else None
+        if not digest:
+            abort(401)
+        request.max_content_length = 4096
+        snapshot = device_snapshot(json_request())
+        connection = database()
+        with connection.transaction():
+            report = authorized_report(connection, digest)
+            if not report:
+                abort(401)
+            connection.execute(
+                """
+                UPDATE tv_device_reports SET last_seen = now(), snapshot = %s
+                WHERE display_id = %s AND credential_hash = %s
+                    AND (last_seen IS NULL OR last_seen <= now() - interval '7 seconds')
+                """, (Jsonb(snapshot), report["id"], digest),
+            )
+        return "", 204
+
     @app.get("/tv/photos/<uuid:photo_id>")
-    def tv_photo(photo_id):
+    def tv_photo(photo_id, *, filename="display.jpg"):
         token_hash = device_hash()
         if not token_hash or not database().execute(
             f"""
@@ -204,7 +393,48 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
             """, (token_hash, photo_id),
         ).fetchone():
             abort(404)
-        return send_from_directory(app.config["MEDIA_ROOT"] / str(photo_id), "display.jpg", conditional=False)
+        return send_from_directory(app.config["MEDIA_ROOT"] / str(photo_id), filename, conditional=False)
+
+    @app.get("/tv/photos/<uuid:photo_id>/tile")
+    def tv_tile(photo_id):
+        return tv_photo(photo_id, filename="thumb.jpg")
+
+    @app.get("/tv/events/<uuid:event_id>/logo/<revision>")
+    def tv_event_logo(event_id, revision):
+        token_hash = device_hash()
+        if not token_hash:
+            abort(404)
+        logo = database().execute(
+            """
+            SELECT asset.png FROM tv_displays AS tv JOIN tv_assignments AS assignment ON assignment.display_id = tv.id
+            JOIN events AS event ON event.id = assignment.event_id
+            JOIN event_assets AS asset ON asset.event_id = event.id AND asset.kind = 'logo'
+            WHERE tv.credential_hash = %s AND tv.revoked_at IS NULL AND event.deleted_at IS NULL
+                AND event.id = %s AND asset.revision = %s
+            """, (token_hash, event_id, revision),
+        ).fetchone()
+        if not logo:
+            abort(404)
+        return Response(logo["png"], mimetype="image/png")
+
+    @app.get("/tv/events/<uuid:event_id>/qr/<revision>.png")
+    def tv_event_qr(event_id, revision):
+        token_hash = device_hash()
+        if not token_hash:
+            abort(404)
+        event = database().execute(
+            """
+            SELECT event.id, event.is_public, event.is_link_shared, event.guest_password_hash, event.guest_share_id
+            FROM tv_displays AS tv JOIN tv_assignments AS assignment ON assignment.display_id = tv.id
+            JOIN events AS event ON event.id = assignment.event_id
+            WHERE tv.credential_hash = %s AND tv.revoked_at IS NULL AND tv.event_qr_corner <> 'off'
+                AND event.deleted_at IS NULL AND event.id = %s
+            """, (token_hash, event_id),
+        ).fetchone()
+        if event_qr_revision(event) != revision:
+            abort(404)
+        link = event_share_url(event) if event["guest_share_id"] else url_for("browse", event_id=event_id, _external=True)
+        return qr_png(link)
 
     def event_choice(connection):
         event_id = optional_uuid(request.form.get("event_id"))
@@ -246,18 +476,7 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
                 audit_action(connection, approved["id"], "TV pairing approved")
             return redirect(url_for("admin_tvs", approved=1), code=303)
 
-        displays = connection.execute(
-            """
-            SELECT tv.id, tv.name, tv.slide_seconds, tv.cycle_hours, tv.favor_recent, tv.revoked_at, status.last_seen,
-                status.last_seen > now() - interval '30 seconds' AS online,
-                CASE WHEN assignment.event_id IS NOT NULL AND NOT photo.booth_deleted AND photo.deleted_at IS NULL
-                    AND photo.hidden_at IS NULL AND photo.purged_at IS NULL THEN photo.source_filename END AS current_capture
-            FROM tv_displays AS tv LEFT JOIN tv_display_status AS status ON status.display_id = tv.id
-                LEFT JOIN photos AS photo ON photo.id = status.current_photo_id
-                LEFT JOIN tv_assignments AS assignment ON assignment.display_id = tv.id AND assignment.event_id = photo.event_id
-            ORDER BY tv.revoked_at NULLS FIRST, lower(tv.name), tv.id
-            """,
-        ).fetchall()
+        displays = admin_displays(connection)
         events = connection.execute(
             """
             SELECT id, name, event_date, is_public, is_link_shared, is_historical, guest_password_hash IS NOT NULL AS enabled
@@ -266,7 +485,14 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
         ).fetchall()
         for display in displays:
             display["assignments"] = assignments(connection, display["id"])
+            display["status"] = admin_status(display)
         return render_template("admin-tvs.html", displays=displays, events=events, approved=request.args.get("approved") == "1")
+
+    @app.get("/admin/tvs/status")
+    def admin_tv_status():
+        if not is_admin():
+            abort(403)
+        return jsonify({str(display["id"]): admin_status(display) for display in admin_displays(database())})
 
     @app.post("/admin/tvs/<uuid:display_id>")
     def update_tv(display_id):
@@ -283,11 +509,30 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
                 seconds = request.form.get("slide_seconds", type=int)
                 if seconds is None or not 1 <= seconds <= 120:
                     abort(400, description="Enter a slideshow interval of 1–120 whole seconds.")
+                rotation = request.form.get("rotation_degrees")
+                if rotation is not None and rotation not in {"0", "90", "180", "270"}:
+                    abort(400, description="Select a valid screen rotation.")
+                layout = request.form.get("layout")
+                if layout is not None and layout not in TV_LAYOUT_SIZES:
+                    abort(400, description="Select an available TV layout.")
+                raw_max = request.form.get("max_grid_photos")
+                max_grid_photos = request.form.get("max_grid_photos", type=int)
+                if raw_max not in (None, "") and (max_grid_photos is None or not 1 <= max_grid_photos <= MAX_GRID_PHOTOS):
+                    abort(400, description="Enter a maximum of 1–16 photos per frame.")
+                qr_corner = request.form.get("event_qr_corner")
+                if qr_corner is not None and qr_corner not in QR_CORNERS:
+                    abort(400, description="Choose an available event QR position.")
                 result = connection.execute(
                     """
                     UPDATE tv_displays SET name = %s, slide_seconds = %s, cycle_hours = %s, favor_recent = %s,
+                        rotation_degrees = COALESCE(%s, rotation_degrees),
+                        layout = COALESCE(%s, layout),
+                        max_grid_photos = CASE WHEN %s THEN %s ELSE max_grid_photos END,
+                        event_qr_corner = COALESCE(%s, event_qr_corner),
                         config_revision = config_revision + 1 WHERE id = %s AND revoked_at IS NULL
-                    """, (name, seconds, cycle, request.form.get("recency") != "equal", display_id),
+                    """, (name, seconds, cycle, request.form.get("recency") != "equal",
+                          int(rotation) if rotation is not None else None, layout, raw_max is not None,
+                          max_grid_photos, qr_corner, display_id),
                 )
                 audit_label = "TV settings updated"
             elif action == "revoke":
@@ -301,6 +546,8 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
                 abort(404)
             if action == "save":
                 save_assignments(connection, display_id, configured)
+            else:
+                connection.execute("UPDATE tv_device_reports SET credential_hash = NULL WHERE display_id = %s", (display_id,))
             connection.execute("DELETE FROM tv_display_status WHERE display_id = %s", (display_id,))
             audit_action(connection, display_id, audit_label)
         return redirect(url_for("admin_tvs"), code=303)
