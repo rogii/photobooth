@@ -90,7 +90,7 @@ sudo useradd --system --user-group --home-dir /var/lib/photobooth-gallery \
 sudo install -d -m 0755 /opt/photobooth-gallery
 sudo install -d -o photobooth_gallery -g photobooth_gallery -m 0700 /var/lib/photobooth-gallery/media
 sudo install -d -o photobooth_gallery -g photobooth_gallery -m 0750 /var/lib/photobooth-gallery/import-inbox
-sudo install -m 0644 gallery/account_admin.py gallery/app.py gallery/backup.py gallery/booth_admin.py gallery/capture_media.py gallery/historical_import.py gallery/historical_media.py gallery/localization.py gallery/owner_auth.py gallery/recovery.py gallery/tv_display.py gallery/tv_rotation.py gallery/schema.sql gallery/requirements.txt /opt/photobooth-gallery/
+sudo install -m 0644 gallery/account_admin.py gallery/app.py gallery/backup.py gallery/booth_admin.py gallery/capture_media.py gallery/historical_import.py gallery/historical_media.py gallery/localization.py gallery/owner_auth.py gallery/recovery.py gallery/tv_display.py gallery/tv_power.py gallery/tv_rotation.py gallery/schema.sql gallery/requirements.txt /opt/photobooth-gallery/
 sudo cp -R gallery/templates gallery/static gallery/locales /opt/photobooth-gallery/
 sudo install -m 0755 gallery/deploy/galleryctl /usr/local/bin/galleryctl
 
@@ -347,6 +347,14 @@ Each TV API and media request checks the device's current assignment independent
 ### Manage TV displays
 
 Under **Gallery Admin → TV Displays**, select an event by name, date, and guest visibility. Each TV can play multiple events. Several TVs can play the same event, including private events. Set a slide interval of 1–120 seconds. Weighted playback draws from eligible captures across all assigned events. Hidden, deleted, and purged photos are excluded. Displays with no event or eligible photos wait.
+
+**TV layout** offers **Single photo**, **Photo grid**, and **Contact sheet**. Grids arrange distinct eligible captures from one assigned event at their original proportions. Set **Max photos per frame** to 1–16, or leave it blank to use four for Photo grid and nine for Contact sheet. A single event whose captures fit on one page stays on screen. Larger collections cycle through pages at the slide interval. Grids show the event name and configured logo. The Live popup still uses a single capture.
+
+Use **Event QR corner** to show the current event’s guest link as a QR overlay. An event must already be public or have guest sharing enabled.
+
+For a standing TV, choose **Screen rotation** for that display and select **Save display**. The player applies the rotation on its next check-in. Choose the 90° direction that makes the picture upright. Use **0° (standard)** if the TV or its operating system already rotates the display.
+
+Use **Restart TV** or **Shut down TV** for an online Raspberry Pi kiosk. After you confirm, the TV shows a five-second countdown. Turn the Pi's power back on locally after a shutdown.
 
 The page shows the current event, connection status, last contact, and the reported capture filename when available. Change an assignment without pairing again, clear all event selections to end playback, or select **Revoke display** to invalidate the TV credential.
 

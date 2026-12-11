@@ -45,10 +45,18 @@ fi
 
 GALLERY_URL="${1:-}"
 if [[ -n "$GALLERY_URL" ]] && command -v python3 >/dev/null; then
-  GALLERY_URL="$(python3 "$SOURCE_DIR/kiosk.py" --check-url "$1")"
+  GALLERY_URL="$(
+    cd -- "$SOURCE_DIR"
+    python3 -B -c 'import sys; from settings import gallery_urls; print(gallery_urls(sys.argv[1])[0])' "$1"
+  )"
 fi
+
+BROWSER=chromium
+case "$(uname -m)" in
+  armv6*) BROWSER=cog ;;
+esac
 apt-get update
-apt-get install -y --no-install-recommends ca-certificates chromium dbus-user-session dnsmasq-base fonts-dejavu-core labwc libpam-systemd network-manager python3
+apt-get install -y --no-install-recommends ca-certificates "$BROWSER" dbus-user-session dnsmasq-base fonts-dejavu-core labwc libpam-systemd network-manager python3 python3-qrcode sudo
 
 if ! getent passwd "$KIOSK_USER" >/dev/null; then
   useradd --create-home --home-dir "$KIOSK_HOME" --user-group --shell /bin/sh "$KIOSK_USER"
@@ -58,12 +66,45 @@ if getent group render >/dev/null; then
 fi
 
 install -d -m 0755 "$PROGRAM_DIR" "$CONFIG_DIR/labwc" "$(dirname "$GETTY_DROP_IN")"
+printf '%s\n' "$BROWSER" > "$CONFIG_DIR/browser"
 install -m 0755 "$SOURCE_DIR/session.sh" "$SOURCE_DIR/kiosk.py" "$PROGRAM_DIR/"
-install -m 0644 "$SOURCE_DIR/network.py" "$SOURCE_DIR/portal.py" "$SOURCE_DIR/settings.py" "$PROGRAM_DIR/"
+install -m 0644 "$SOURCE_DIR/network.py" "$SOURCE_DIR/portal.py" "$SOURCE_DIR/settings.py" "$SOURCE_DIR/telemetry.py" "$PROGRAM_DIR/"
 install -m 0644 "$SOURCE_DIR/systemd/photobooth-tv-network.service" "$SOURCE_DIR/systemd/photobooth-tv-portal.service" /etc/systemd/system/
 install -m 0644 "$SOURCE_DIR/labwc/autostart" "$CONFIG_DIR/labwc/autostart"
 install -m 0644 "$SOURCE_DIR/labwc/rc.xml" "$CONFIG_DIR/labwc/rc.xml"
 install -m 0644 "$SOURCE_DIR/systemd/getty.conf" "$GETTY_DROP_IN"
+visudo -c -f "$SOURCE_DIR/photobooth-tv-power.sudoers"
+install -o root -g root -m 0440 "$SOURCE_DIR/photobooth-tv-power.sudoers" /etc/sudoers.d/photobooth-tv-power
+
+# Give the kiosk an invisible cursor without changing the system theme.
+CURSOR_DIR="$CONFIG_DIR/icons/photobooth-tv/cursors"
+install -d -m 0755 "$CURSOR_DIR"
+python3 - "$CURSOR_DIR/default" <<'PY'
+from pathlib import Path
+from struct import pack
+import sys
+
+image_type = 0xfffd0002
+header = pack("<4s6I", b"Xcur", 16, 1 << 16, 1, image_type, 1, 28)
+# One 1×1 image with a transparent ARGB pixel.
+image = pack("<10I", 36, image_type, 1, 1, 1, 1, 0, 0, 0, 0)
+Path(sys.argv[1]).write_bytes(header + image)
+PY
+chmod 0644 "$CURSOR_DIR/default"
+for shape in left_ptr right_ptr arrow hand1 hand2 pointer text xterm vertical-text \
+  cross crosshair tcross cell help question_arrow wait watch progress left_ptr_watch \
+  context-menu copy alias no-drop not-allowed forbidden dnd-none dnd-move dnd-copy \
+  dnd-link dnd-ask grab grabbing openhand closedhand all-scroll move fleur \
+  e-resize n-resize ne-resize nw-resize s-resize se-resize sw-resize w-resize \
+  ew-resize ns-resize nesw-resize nwse-resize col-resize row-resize \
+  sb_h_double_arrow sb_v_double_arrow top_left_corner top_right_corner \
+  bottom_left_corner bottom_right_corner top_side bottom_side left_side right_side \
+  zoom-in zoom-out; do
+  ln -sfn default "$CURSOR_DIR/$shape"
+done
+
+# Refresh package metadata daily so the Gallery can report pending updates.
+install -m 0644 "$SOURCE_DIR/apt-periodic.conf" /etc/apt/apt.conf.d/20photobooth-tv
 
 PROFILE="$(mktemp "$CONFIG_DIR/.profile.XXXXXXXX")"
 trap 'rm -f -- "$PROFILE"' EXIT

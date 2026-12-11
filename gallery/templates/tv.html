@@ -5,24 +5,44 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ gallery_t("TV player") }} | Photobooth Gallery</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='tv-display.css') }}">
+  <script src="{{ url_for('static', filename='tv-grid.js') }}" defer></script>
   <script src="{{ url_for('static', filename='tv-display.js') }}" defer></script>
 </head>
 <body>
   <main id="tv-player"
+        data-rotation="{{ rotation_degrees }}"
         data-pair-url="{{ url_for('tv_pair') }}"
         data-state-url="{{ url_for('tv_state') }}"
+        data-power-ready-url="{{ url_for('tv_power_ready') }}"
+        data-power-restarting="{{ gallery_t('Restarting TV') }}"
+        data-power-shutting-down="{{ gallery_t('Shutting down TV') }}"
         data-reconnecting="{{ gallery_t('Connecting to Gallery…') }}"
         data-pairing="{{ gallery_t('Enter this code in Gallery Admin under TV Displays.') }}"
         data-wait-event="{{ gallery_t('Waiting for an event assignment.') }}"
         data-wait-photo="{{ gallery_t('Waiting for photos.') }}"
         data-rate-limited="{{ gallery_t('Too many attempts. Try again later.') }}">
     <div id="tv-slide"></div>
-    <span id="tv-live-label">{{ gallery_t("Live") }}</span>
+    <div id="tv-live">
+      <div id="tv-live-frame">
+        <div id="tv-live-slide"></div>
+        <span id="tv-live-label">{{ gallery_t("Live") }}</span>
+      </div>
+    </div>
+    <figure id="tv-event-qr" hidden>
+      <img id="tv-event-qr-image" alt="{{ gallery_t('Event QR code') }}">
+      <figcaption>{{ gallery_t("Event photos") }}</figcaption>
+    </figure>
     <p id="tv-connection" role="status" hidden>{{ gallery_t("Connecting to Gallery…") }}</p>
     <section id="tv-message" role="status">
       <p id="tv-status">{{ gallery_t("Connecting to Gallery…") }}</p>
       <strong id="tv-code" hidden></strong>
     </section>
+    <aside id="tv-power" role="status" hidden>
+      <div>
+        <h2 id="tv-power-title"></h2>
+        <p id="tv-power-seconds"></p>
+      </div>
+    </aside>
     <noscript>{{ gallery_t("The TV player needs JavaScript.") }}</noscript>
   </main>
 </body>

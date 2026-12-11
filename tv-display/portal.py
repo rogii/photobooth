@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
 """Serve the kiosk's local status page and the hotspot setup form."""
 
+from base64 import b64encode
+from functools import lru_cache
 import html
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from io import BytesIO
 from ipaddress import ip_address, ip_network
 import json
 import secrets
 import socket
 import time
 from urllib.parse import parse_qs
+
+import qrcode
 
 from network import HOTSPOT_IP, PORT, SOCKET
 from settings import MAX_URL_LENGTH, read_gallery_urls, save_gallery_url
@@ -19,6 +24,15 @@ SETUP_URL = f"http://{HOTSPOT_IP}:{PORT}/"
 SETUP_NETWORK = ip_network(f"{HOTSPOT_IP}/24", strict=False)
 FORM_TOKEN = secrets.token_urlsafe(24)
 UNAVAILABLE = "Starting Wi-Fi recovery…"
+WIFI_QR_ESCAPES = str.maketrans({character: "\\" + character for character in ("\\", ";", ",", '"', ":")})
+
+
+@lru_cache(maxsize=1)
+def wifi_qr(ssid, password):
+    payload = f"WIFI:T:WPA;S:{ssid.translate(WIFI_QR_ESCAPES)};P:{password.translate(WIFI_QR_ESCAPES)};;"
+    image = BytesIO()
+    qrcode.make(payload, box_size=8).save(image, "PNG")
+    return b64encode(image.getvalue()).decode("ascii")
 
 
 def control(action, **data):
@@ -42,14 +56,22 @@ def render(status, *, on_tv, admin=False, submitted=False, message=""):
         if mode == "hotspot":
             ssid = html.escape(status["ssid"])
             password = html.escape(status["password"])
-            content = (f"<h1>Set up Wi-Fi</h1><p>Connect your phone to <strong>{ssid}</strong>.</p>"
-                       f"<p>Password <strong>{password}</strong></p><p>Then open <strong>{SETUP_URL}</strong>.</p>")
+            qr = wifi_qr(status["ssid"], status["password"])
+            content = f"""
+                <section class="wifi-popup" aria-labelledby="wifi-connect">
+                    <h1 id="wifi-connect">Connect to Wi-Fi</h1>
+                    <p>Scan with your phone camera to join the setup hotspot.</p>
+                    <img src="data:image/png;base64,{qr}" alt="QR code to join the Wi-Fi setup hotspot">
+                    <p>Network <strong>{ssid}</strong><br>Password <strong>{password}</strong></p>
+                    <p>After joining, open <strong>{SETUP_URL}</strong>.</p>
+                    <p><a href="/setup">Open Local Admin</a></p>
+                </section>
+            """
         else:
             title = "Connecting to Wi-Fi"
             if mode == "connected":
                 title = "Waiting for Gallery" if read_gallery_urls() else "Set up Gallery"
-            content = f"<h1>{title}</h1>"
-        content += '<p><a href="/setup">Open Local Admin</a></p>'
+            content = f'<h1>{title}</h1><p><a href="/setup">Open Local Admin</a></p>'
     elif submitted:
         refresh = '<meta http-equiv="refresh" content="4;url=/">'
         content = """
@@ -95,6 +117,11 @@ def render(status, *, on_tv, admin=False, submitted=False, message=""):
           :root {{ color-scheme: dark; font: 1.15rem/1.5 system-ui, sans-serif; }}
           body {{ margin: 0; min-height: 100vh; display: grid; place-items: center; background: #101012; color: #fff; }}
           main {{ padding: 1.5rem; max-width: 34rem; }} h1 {{ line-height: 1.1; }} form {{ display: grid; gap: .9rem; }}
+          .wifi-popup {{ padding: clamp(.85rem, 3vh, 1.75rem); text-align: center; background: #1b1b20;
+            border: 1px solid #494950; border-radius: .75rem; }}
+          .wifi-popup h1 {{ margin: 0; }}
+          .wifi-popup p {{ margin: .55rem 0; }}
+          .wifi-popup img {{ display: block; width: min(100%, 18rem, 43vh); height: auto; margin: .8rem auto; }}
           a {{ color: #b7d5ff; }}
           input:not([type=hidden]), button {{ display: block; box-sizing: border-box; width: 100%; padding: .6rem; font: inherit; }}
         </style><main>{content}<p role="status">{error or html.escape(message)}</p></main></html>""".encode()
@@ -124,7 +151,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "same-origin")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header(
-            "Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+            "Content-Security-Policy",
+            "default-src 'none'; img-src data:; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
         )
         self.end_headers()
         self.wfile.write(body)

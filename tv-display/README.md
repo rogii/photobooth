@@ -12,7 +12,7 @@ The TV Display is a fullscreen browser player for Photobooth Gallery. Each paire
 
 If the TV shows a new code, approve it again. The TV waits if it has no assigned event or the event has no eligible photos. [Gallery pairing and media access](../gallery/README.md#tv-setup-and-pairing)
 
-## Install the Pi Zero 2 W kiosk
+## Install the Raspberry Pi kiosk
 
 1. In Raspberry Pi Imager, choose **Raspberry Pi OS Lite (32-bit)** based on Debian Trixie. Set up an administration account and SSH. Give the Pi internet access for the initial package installation, for example by preconfiguring Wi-Fi in Imager. Boot the Pi with its HDMI display connected.
 2. Log in over SSH or on the local console. From the repository checkout on the Pi, run the installer, then reboot.
@@ -27,15 +27,19 @@ If the TV shows a new code, approve it again. The TV waits if it has no assigned
 
 To prepare a reusable image, install over Ethernet and capture the image before the first kiosk boot. Keep venue Wi-Fi profiles and device-specific administrator credentials out of the image. Each Pi saves its own Gallery address, Wi-Fi settings and pairing during setup.
 
-The installer configures the first local console to sign in as the dedicated `photobooth-tv` user and run Labwc and Chromium. Chromium shows the local connection status until Gallery is reachable. After a network outage or browser exit, the kiosk reopens the player using its saved browser profile. Upgrading an existing kiosk with the installer preserves its Gallery address and pairing.
+The installer configures the first local console to sign in as the dedicated `photobooth-tv` user and run Labwc. It uses Cog with WPE WebKit on ARMv6 Raspberry Pi models such as the original Pi Zero W, and Chromium on newer models such as the Pi Zero 2 W. The browser shows the local connection status until Gallery is reachable. After a network outage or browser exit, the kiosk reopens the player using its saved browser data. Upgrading an existing kiosk with the installer preserves its Gallery address and pairing when it keeps the same browser.
+
+On ARMv6 devices, the kiosk waits for an HDMI display before starting Cog. A paired Pi can still report its status and receive confirmed restart and shutdown requests in Gallery Admin while HDMI is disconnected.
+
+Gallery Admin updates the player status and the Pi's last report automatically. A paired Pi reports its hostname, uptime, Wi-Fi network, IP addresses, operating system, free storage and pending package updates. The installer configures APT to refresh its package lists daily. Pending updates are shown for information.
 
 Run `journalctl -b -t photobooth-tv` for player messages and `journalctl -b -u getty@tty1.service` for console startup. Use **Open Local Admin** from the connection status screen to correct the Gallery address. You can also pass a Gallery URL to the installer and reboot. To disable kiosk startup, remove `/etc/systemd/system/getty@tty1.service.d/zz-photobooth-tv.conf` and reboot.
 
 ## Connect the TV to venue Wi-Fi
 
-If no saved network connects after about 40 seconds, the TV starts a password-protected setup hotspot. Join the network shown on the TV using your phone and open the displayed address. Enter the Gallery's HTTPS address and select **Save Gallery**. Then enter the exact network name and a WPA/WPA2-Personal password, or select **Retry saved Wi-Fi**. Use a 2.4 GHz network.
+If no saved network connects after about 40 seconds, the TV starts a password-protected setup hotspot. Scan the **Connect to Wi-Fi** code with your phone camera, or join manually using the displayed network name and password. Open the setup address shown on the TV, enter the Gallery's HTTPS address and select **Save Gallery**. Then enter the exact network name and a WPA/WPA2-Personal password, or select **Retry saved Wi-Fi**. Use a 2.4 GHz network.
 
-The hotspot turns off while the TV attempts the connection. If it returns on the TV, reconnect your phone to it and reopen the setup page. After a successful connection, the TV saves the network for future boots and opens Gallery when reachable. If Wi-Fi is connected and Gallery is unavailable, the TV stays on the saved network. While a slide is on-screen, a brief Gallery outage shows a connection status overlay. The player clears the image after 30 seconds without authorization.
+While its hotspot is active, the TV checks for saved Wi-Fi networks every 60 seconds. A retry can briefly disconnect your phone from the hotspot. If the hotspot returns, reconnect your phone to it and reopen the setup page. After a successful connection, the TV saves the network for future boots and opens Gallery when reachable. If Wi-Fi is connected and Gallery is unavailable, the TV stays on the saved network. While a slide is on-screen, a brief Gallery outage shows a connection status overlay. The player clears the image after 30 seconds without authorization.
 
 Check the Wi-Fi and setup page logs with `journalctl -b -u photobooth-tv-network.service -u photobooth-tv-portal.service`. To stop automatic hotspot recovery, run `sudo systemctl disable --now photobooth-tv-portal.service photobooth-tv-network.service` and reboot so the Wi-Fi adapter returns to its normal startup behavior.
 
@@ -46,7 +50,7 @@ Check the Wi-Fi and setup page logs with `journalctl -b -u photobooth-tv-network
 - Fetch current settings and authorization on reconnect or reboot. Clear unauthorized images on revocation or assignment removal. Blank the screen after 30 seconds without authorization refresh.
 - Each TV has its own **Cycle duration** (`cycle_hours`, default **12 hours**). Persist the cycle through restarts. At the boundary, start fresh even if some captures never appeared. [Gallery rotation rules](../gallery/README.md#rotation-cycles)
 - Target 90% upvoted favorites and 10% unvoted captures when both are available. Favorites can repeat as soon as their own pool runs out. Within each group, use the assigned session weights and favor newer sessions by default.
-- Show eligible new uploads from the optional Live source for its configured duration. Queue bursts in arrival order and give regular playback a turn after five consecutive Live captures. Reconnect at the current upload cursor. Live leaves regular rotation history untouched.
+- Show eligible new uploads from the optional Live source in a centered overlay against the blurred regular slide. Queue bursts in arrival order and give regular playback a turn after five consecutive Live captures. When Live ends, resume the regular slideshow with a full interval. Live photos stay out of regular rotation until the other eligible photos have had a turn. A single eligible capture follows the normal rotation. Reconnect at the current upload cursor.
 - **Live is read-only.** Disable upvotes and reports during Live, including physical button presses and shortcuts. Never apply feedback to the interrupted slide. Returning to it grants no additional vote.
 - Refresh the assignment list without re-pairing. Show a waiting state if there are no eligible captures. A closed session can stay in regular rotation, with Live paused until it reopens.
 - Play assigned historical imports in regular rotation using their event date for weighting. These sessions are permanently closed to booth uploads. [Historical session import](../gallery/README.md#import-a-historical-session)

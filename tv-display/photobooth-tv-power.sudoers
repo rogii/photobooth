@@ -1,0 +1,1 @@
+photobooth-tv ALL=(root) NOPASSWD: /usr/bin/systemctl --no-block poweroff, /usr/bin/systemctl --no-block reboot

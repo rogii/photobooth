@@ -17,7 +17,7 @@
     <h2 id="pair-tv">{{ gallery_t("Pair a display") }}</h2>
     <p>{{ gallery_t("Open the TV player in the browser you want to pair.") }} <a href="{{ url_for('tv_player') }}">{{ gallery_t("Open TV player") }}</a></p>
     {% if approved %}
-      <p role="status">{{ gallery_t("Pairing approved. Refresh this page after the TV connects.") }}</p>
+      <p role="status">{{ gallery_t("Pairing approved. The TV will appear here when it connects.") }}</p>
     {% endif %}
     <form method="post" class="event-editor">
       <input type="hidden" name="csrf" value="{{ csrf_token() }}">
@@ -29,14 +29,53 @@
       <div><button type="submit">{{ gallery_t("Approve pairing") }}</button></div>
     </form>
   </section>
+  <div id="tv-list" data-status-url="{{ url_for('admin_tv_status') }}" data-list-url="{{ url_for('admin_tvs') }}">
+  <p data-status-unavailable role="status" hidden>{{ gallery_t("Live updates are temporarily unavailable.") }}</p>
   {% for display in displays %}
-    <section class="event">
+    {% set status = display.status %}
+    <section class="event" data-tv="{{ display.id }}">
       <h2>{{ display.name }}</h2>
-      <p>{{ gallery_t("Revoked" if display.revoked_at else "Online" if display.online else "Offline") }}
-        {% if display.last_seen %} · {{ gallery_t("Last contact") }} <time datetime="{{ display.last_seen.isoformat() }}">{{ display.last_seen.strftime('%Y-%m-%d %H:%M %Z') }}</time>{% endif %}
-        {% if display.online and display.current_capture %} · {{ gallery_t("Current capture") }} {{ display.current_capture }}{% endif %}
+      <p>{{ gallery_t("TV player") }} <strong data-state>{{ status.state }}</strong>
+        <span data-player-contact{% if not status.last_seen %} hidden{% endif %}> · {{ gallery_t("Last contact") }}
+          <time data-last-seen{% if status.last_seen %} datetime="{{ status.last_seen }}"{% endif %}>{{ status.last_seen }}</time>
+        </span>
+        <span data-current-capture{% if not status.current_capture %} hidden{% endif %}> · {{ gallery_t("Current capture") }}
+          <span data-capture-name>{{ status.current_capture or '' }}</span>
+        </span>
       </p>
+      <details class="tv-device-status" open>
+        <summary>{{ gallery_t("Raspberry Pi status") }}</summary>
+        <p data-device-missing{% if status.device_seen %} hidden{% endif %}>{{ gallery_t("No status report from a Raspberry Pi yet.") }}</p>
+        <div data-device-details{% if not status.device_seen %} hidden{% endif %}>
+          <p><strong data-device-state>{{ status.device_state }}</strong> · {{ gallery_t("Last device report") }}
+            <time data-device-seen{% if status.device_seen %} datetime="{{ status.device_seen }}"{% endif %}>{{ status.device_seen }}</time>
+          </p>
+          <dl class="booth-stats">
+            {% for key, label in [
+              ('hostname', 'Hostname'), ('uptime', 'Uptime'), ('wifi', 'Wi-Fi network'),
+              ('addresses', 'IP addresses'), ('os', 'Operating system'), ('disk', 'Disk space'),
+              ('package_updates', 'Pending package updates')
+            ] %}
+              <div><dt>{{ gallery_t(label) }}</dt><dd data-stat="{{ key }}">{{ status.stats[key] }}</dd></div>
+            {% endfor %}
+            <div>
+              <dt>{{ gallery_t("Package lists refreshed") }}</dt>
+              <dd><time data-package-lists-at{% if status.package_lists_at %} data-timestamp="{{ status.package_lists_at }}"{% endif %}>—</time></dd>
+            </div>
+          </dl>
+        </div>
+      </details>
       {% if not display.revoked_at %}
+        <div data-tv-controls>
+        <form action="{{ url_for('request_tv_power', display_id=display.id) }}" method="post" data-tv-power{% if not status.power.supported %} hidden{% endif %}>
+          <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+          <input type="hidden" name="confirmed" value="">
+          <button type="submit" class="quiet" name="action" value="restart"
+                  data-confirm="{{ gallery_t('Restart this TV?') }}"{% if not status.power.enabled %} disabled{% endif %}>{{ gallery_t("Restart TV") }}</button>
+          <button type="submit" class="quiet" name="action" value="shutdown"
+                  data-confirm="{{ gallery_t('Shut down this TV? You will need to turn its power back on locally.') }}"{% if not status.power.enabled %} disabled{% endif %}>{{ gallery_t("Shut down TV") }}</button>
+          <p data-power-message role="status"{% if not status.power.message %} hidden{% endif %}>{{ status.power.message }}</p>
+        </form>
         <form action="{{ url_for('update_tv', display_id=display.id) }}" method="post" class="event-editor">
           <input type="hidden" name="csrf" value="{{ csrf_token() }}">
           <label for="tv-name-{{ display.id }}">{{ gallery_t("Display name") }}</label>
@@ -68,6 +107,45 @@
           </select>
           <label for="tv-seconds-{{ display.id }}">{{ gallery_t("Interval (seconds)") }}</label>
           <input id="tv-seconds-{{ display.id }}" name="slide_seconds" type="number" min="1" max="120" value="{{ display.slide_seconds }}" required>
+          <fieldset>
+            <legend>{{ gallery_t("TV layout") }}</legend>
+            <div class="tv-layout-options">
+              {% for layout, label, count in [
+                ('single', 'Single photo', 1), ('grid4', 'Photo grid', 4), ('grid9', 'Contact sheet', 9)
+              ] %}
+                <label class="tv-layout-option">
+                  <input type="radio" name="layout" value="{{ layout }}"{% if display.layout == layout %} checked{% endif %}>
+                  <span>{{ gallery_t(label) }}</span>
+                  <span class="tv-layout-sample" data-layout="{{ layout }}" aria-hidden="true">
+                    {% for _ in range(count) %}<i></i>{% endfor %}
+                  </span>
+                </label>
+              {% endfor %}
+            </div>
+          </fieldset>
+          <label for="tv-grid-max-{{ display.id }}">{{ gallery_t("Max photos per frame") }}</label>
+          <input id="tv-grid-max-{{ display.id }}" name="max_grid_photos" type="number" min="1" max="16"
+                 value="{{ display.max_grid_photos if display.max_grid_photos is not none else '' }}"
+                 placeholder="{{ 9 if display.layout == 'grid9' else 4 }}"
+                 aria-describedby="tv-grid-help-{{ display.id }}">
+          <small id="tv-grid-help-{{ display.id }}">{{ gallery_t("For grids. Leave blank for the layout default.") }}</small>
+          <label for="tv-event-qr-{{ display.id }}">{{ gallery_t("Event QR corner") }}</label>
+          <select id="tv-event-qr-{{ display.id }}" name="event_qr_corner">
+            {% for corner, label in [
+              ('off', 'Off'), ('top-left', 'Top left'), ('top-right', 'Top right'),
+              ('bottom-left', 'Bottom left'), ('bottom-right', 'Bottom right')
+            ] %}
+              <option value="{{ corner }}"{% if display.event_qr_corner == corner %} selected{% endif %}>{{ gallery_t(label) }}</option>
+            {% endfor %}
+          </select>
+          <label for="tv-rotation-{{ display.id }}">{{ gallery_t("Screen rotation") }}</label>
+          <select id="tv-rotation-{{ display.id }}" name="rotation_degrees">
+            {% for degrees, label in [
+              (0, '0° (standard)'), (90, '90° clockwise'), (180, '180°'), (270, '90° counterclockwise')
+            ] %}
+              <option value="{{ degrees }}"{% if display.rotation_degrees == degrees %} selected{% endif %}>{{ gallery_t(label) }}</option>
+            {% endfor %}
+          </select>
           <div>
             <button type="submit" name="action" value="save">{{ gallery_t("Save display") }}</button>
             <button type="submit" name="action" value="revoke" class="quiet" formnovalidate>{{ gallery_t("Revoke display") }}</button>
@@ -89,9 +167,12 @@
             </form>
           </details>
         {% endif %}
+        </div>
       {% endif %}
     </section>
   {% else %}
-    <p>{{ gallery_t("No TV displays are paired yet.") }}</p>
+    <p data-tv-empty>{{ gallery_t("No TV displays are paired yet.") }}</p>
   {% endfor %}
+  </div>
+  <script src="{{ url_for('static', filename='tv-admin.js') }}" defer></script>
 {% endblock %}

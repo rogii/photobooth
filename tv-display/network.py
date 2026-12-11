@@ -21,6 +21,7 @@ PROFILE_DIR = Path("/etc/NetworkManager/system-connections")
 SECRET_FILE = Path("/var/lib/photobooth-tv-network/hotspot")
 JOIN_GRACE = 40
 POLL_INTERVAL = 5
+HOTSPOT_RETRY_INTERVAL = 60
 
 
 def nmcli(*args, wait=8, required=True):
@@ -51,6 +52,24 @@ def classify_connections(active):
     return "hotspot" if hotspot else "connecting"
 
 
+def saved_wifi_profiles():
+    profiles = []
+    saved = nmcli("-t", "-f", "UUID,TYPE,AUTOCONNECT,AUTOCONNECT-PRIORITY", "connection", "show")
+    for line in saved.stdout.splitlines():
+        profile, kind, autoconnect, priority = line.split(":")
+        if profile == HOTSPOT_ID or kind not in {"wifi", "802-11-wireless"} or autoconnect != "yes":
+            continue
+        details = nmcli(
+            "-e", "no", "-g", "802-11-wireless.mode,connection.interface-name,802-11-wireless.hidden,802-11-wireless.ssid",
+            "connection", "show", "uuid", profile,
+        )
+        mode, interface, hidden, ssid = details.stdout.removesuffix("\n").split("\n", 3)
+        if mode in {"", "infrastructure"} and interface in {"", INTERFACE} and ssid:
+            profiles.append((int(priority), profile, ssid, hidden == "yes"))
+    profiles.sort(key=lambda item: -item[0])
+    return profiles
+
+
 def validate_wifi(data):
     ssid, password = data.get("ssid"), data.get("password")
     if not isinstance(ssid, str) or not ssid or len(ssid.encode()) > 32 or not ssid.isprintable():
@@ -64,8 +83,9 @@ def write_profile(profile_id, ssid, password, *, hotspot=False):
     # Store only the derived WPA key and keep secrets out of command arguments.
     key = hashlib.pbkdf2_hmac("sha1", password.encode(), ssid.encode(), 4096, 32).hex()
     ssid_bytes = "".join(f"{byte};" for byte in ssid.encode())
-    mode = "mode=ap\nband=bg" if hotspot else "mode=infrastructure\nhidden=true"
-    security = "proto=rsn" if hotspot else ""
+    # Use the WPA2 hotspot settings verified with a phone on the Pi Zero 2 W.
+    mode = "mode=ap\nband=bg\nchannel=6" if hotspot else "mode=infrastructure\nhidden=true"
+    security = "proto=rsn\npmf=1\npairwise=ccmp;\ngroup=ccmp;" if hotspot else ""
     ipv4 = f"method=shared\naddress1={HOTSPOT_IP}/24" if hotspot else "method=auto"
     ipv6 = "disabled" if hotspot else "auto"
     profile = f"""[connection]
@@ -112,6 +132,8 @@ class Network:
         self.error = ""
         self.pending = None
         self.retry_at = time.monotonic() + JOIN_GRACE
+        self.hotspot_retry_at = None
+        self.attempted_profiles = set()
 
     def snapshot(self):
         state = {"mode": self.mode, "error": self.error}
@@ -124,6 +146,41 @@ class Network:
         nmcli("connection", "load", str(path))
         nmcli("connection", "up", "uuid", HOTSPOT_ID, "ifname", INTERFACE, wait=20)
         self.mode = "hotspot"
+        self.hotspot_retry_at = time.monotonic() + HOTSPOT_RETRY_INTERVAL
+
+    def retry_from_hotspot(self):
+        try:
+            saved = saved_wifi_profiles()
+            if not saved:
+                return
+            try:
+                scan = nmcli("-e", "no", "-g", "SSID", "device", "wifi", "list",
+                             "ifname", INTERFACE, "--rescan", "yes")
+                visible = set(scan.stdout.splitlines()) - {""}
+            except (OSError, subprocess.SubprocessError):
+                # Some adapters cannot scan while serving the hotspot.
+                visible = set()
+            profiles = [profile for _, profile, ssid, hidden in saved if not visible or ssid in visible or hidden]
+            if not profiles:
+                return
+            profile = next((profile for profile in profiles if profile not in self.attempted_profiles), None)
+            if profile is None:
+                self.attempted_profiles.difference_update(profiles)
+                profile = profiles[0]
+            self.attempted_profiles.add(profile)
+            try:
+                nmcli("connection", "up", "uuid", profile, "ifname", INTERFACE, wait=15)
+            except (OSError, subprocess.SubprocessError):
+                self.mode = connection_type()
+                if self.mode == "connecting":
+                    self.start_hotspot()
+            else:
+                self.mode = "connected"
+                self.retry_at = time.monotonic() + JOIN_GRACE
+                self.error = ""
+                self.attempted_profiles.clear()
+        finally:
+            self.hotspot_retry_at = time.monotonic() + HOTSPOT_RETRY_INTERVAL
 
     def join(self, ssid, password):
         profile_id = str(uuid.uuid4())
@@ -163,8 +220,15 @@ class Network:
             if self.mode == "hotspot":
                 nmcli("connection", "down", "uuid", HOTSPOT_ID, required=False)
             self.retry_at = time.monotonic() + JOIN_GRACE
+            self.hotspot_retry_at = None
+            self.attempted_profiles.clear()
             self.error = ""
         self.mode = mode
+        if mode == "hotspot":
+            if self.hotspot_retry_at is None:
+                self.hotspot_retry_at = time.monotonic() + HOTSPOT_RETRY_INTERVAL
+            elif time.monotonic() >= self.hotspot_retry_at:
+                self.retry_from_hotspot()
         if mode == "connecting" and time.monotonic() >= self.retry_at:
             self.start_hotspot()
 

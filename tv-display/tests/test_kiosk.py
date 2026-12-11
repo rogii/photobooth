@@ -1,4 +1,5 @@
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -72,6 +73,7 @@ class KioskTests(unittest.TestCase):
             patch("kiosk.subprocess.Popen") as launch,
             patch("kiosk.watch_browser", side_effect=[None, KeyboardInterrupt]),
             patch("kiosk.close_browser") as close,
+            patch("kiosk.Reporter") as report,
             self.assertRaises(KeyboardInterrupt),
         ):
             kiosk.run_kiosk("/usr/bin/chromium", profile)
@@ -82,10 +84,54 @@ class KioskTests(unittest.TestCase):
         self.assertIn(f"--user-data-dir={profile}", launch_args)
         self.assertIn("--password-store=basic", launch_args)
         self.assertIn("--kiosk", launch_args)
-        self.assertEqual(launch_args[-1], player)
+        report.assert_called_once_with(player, cog_profile=None)
+        report.return_value.close.assert_called_once()
+        self.assertEqual(launch_args[-1], report.return_value.player_url)
         self.assertEqual(launch.call_args_list[0].args[0], [*launch_args[:-1], kiosk.LOCAL_URL])
         self.assertEqual(close.call_count, 2)
         sleep.assert_called_once_with(kiosk.RESTART_DELAY)
+
+    def test_cog_launch_uses_wayland_and_persists_pairing_cookies(self):
+        profile = Path("/var/lib/photobooth-tv/.local/share/photobooth-tv/cog")
+        player = "https://gallery.example/tv"
+        self.assertEqual(
+            kiosk.browser_command("/usr/bin/cog", player, profile),
+            [
+                "/usr/bin/cog",
+                "--platform=wl",
+                "--webprocess-failure=exit",
+                f"--cookie-jar=sqlite:{profile / 'cookies.sqlite'}",
+                player,
+            ],
+        )
+
+    def test_cog_waits_for_hdmi_before_loading_the_player(self):
+        profile = Path("/unused")
+        urls = kiosk.gallery_urls("https://gallery.example")
+        with (
+            patch("kiosk.hdmi_available", side_effect=[False, False, True]),
+            patch("kiosk.time.sleep") as sleep,
+            patch("kiosk.read_gallery_urls", side_effect=[urls, urls, KeyboardInterrupt]),
+            patch("kiosk.Reporter") as report,
+            patch("kiosk.subprocess.Popen") as launch,
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            kiosk.run_kiosk("/usr/bin/cog", profile)
+        report.assert_called_once_with(urls[0], cog_profile=profile)
+        report.return_value.close.assert_called_once()
+        self.assertEqual(sleep.call_count, 2)
+        launch.assert_not_called()
+
+    def test_hdmi_status_allows_connected_or_unknown_outputs(self):
+        with tempfile.TemporaryDirectory() as directory, patch("telemetry.DRM_DEVICES", Path(directory)):
+            self.assertTrue(kiosk.hdmi_available())
+            output = Path(directory) / "card0-HDMI-A-1"
+            output.mkdir()
+            status = output / "status"
+            status.write_text("disconnected\n")
+            self.assertFalse(kiosk.hdmi_available())
+            status.write_text("connected\n")
+            self.assertTrue(kiosk.hdmi_available())
 
     def test_watch_reopens_when_gallery_is_saved_from_setup(self):
         process = MagicMock()
