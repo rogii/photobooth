@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Start and supervise the Gallery player in a single Chromium kiosk window."""
+"""Start and supervise the Gallery player in a single kiosk window."""
 
 import argparse
 import json
@@ -17,6 +17,8 @@ from telemetry import Reporter
 PROBE_TIMEOUT = 3
 PROBE_INTERVAL = 5
 RESTART_DELAY = 2
+BROWSER_CONFIG = Path("/etc/photobooth-tv/browser")
+DRM_DEVICES = Path("/sys/class/drm")
 
 
 def fetch_json(url):
@@ -35,7 +37,23 @@ def gallery_ready(health_url):
     return fetch_json(health_url).get("status") == "ok"
 
 
+def hdmi_available():
+    statuses = list(DRM_DEVICES.glob("card*-HDMI-A-*/status"))
+    try:
+        return not statuses or any(status.read_text().strip() != "disconnected" for status in statuses)
+    except OSError:
+        return True
+
+
 def browser_command(browser, player_url, profile):
+    if Path(browser).name == "cog":
+        return [
+            browser,
+            "--platform=wl",
+            "--webprocess-failure=exit",
+            f"--cookie-jar=sqlite:{profile / 'cookies.sqlite'}",
+            player_url,
+        ]
     return [
         browser,
         "--ozone-platform=wayland",
@@ -73,7 +91,7 @@ def watch_browser(process, urls, *, local, portal_open=True):
                 outage = True
                 print("Waiting for Gallery to reconnect.", flush=True)
         else:
-            print(f"Chromium exited ({status}). Reopening the player.", flush=True)
+            print(f"The browser exited ({status}). Reopening the player.", flush=True)
             return
 
 
@@ -91,8 +109,13 @@ def close_browser(process):
 def run_kiosk(browser, profile):
     reporter = None
     previous_urls = None
+    uses_cog = Path(browser).name == "cog"
     try:
         while True:
+            if uses_cog and not hdmi_available():
+                print("Waiting for an HDMI display before launching Cog.", flush=True)
+                while not hdmi_available():
+                    time.sleep(PROBE_INTERVAL)
             urls = read_gallery_urls()
             local = not urls or not gallery_ready(urls[1])
             if urls != previous_urls:
@@ -122,7 +145,7 @@ def shutdown(*_args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check-url", metavar="URL", help="Validate and print the player URL without launching Chromium.")
+    parser.add_argument("--check-url", metavar="URL", help="Validate and print the player URL.")
     args = parser.parse_args()
     if args.check_url is not None:
         try:
@@ -132,10 +155,16 @@ def main():
         print(player_url)
         return
 
-    browser = shutil.which("chromium")
+    try:
+        browser_name = BROWSER_CONFIG.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        browser_name = "chromium"
+    if browser_name not in {"chromium", "cog"}:
+        parser.exit(1, "Invalid TV browser configuration. Run the TV installer.\n")
+    browser = shutil.which(browser_name)
     if not browser:
-        parser.exit(1, "Chromium was not found. Run the TV installer.\n")
-    profile = Path.home() / ".local" / "share" / "photobooth-tv" / "chromium"
+        parser.exit(1, f"The {browser_name} browser was not found. Run the TV installer.\n")
+    profile = Path.home() / ".local" / "share" / "photobooth-tv" / browser_name
     profile.mkdir(mode=0o700, parents=True, exist_ok=True)
     signal.signal(signal.SIGTERM, shutdown)
     signal.signal(signal.SIGHUP, shutdown)

@@ -12,7 +12,7 @@ The TV Display is a fullscreen browser player for Photobooth Gallery. Each paire
 
 If the TV shows a new code, approve it again. The TV waits if it has no assigned event or the event has no eligible photos. [Gallery pairing and media access](../gallery/README.md#tv-setup-and-pairing)
 
-## Install the Pi Zero 2 W kiosk
+## Install the Raspberry Pi kiosk
 
 1. In Raspberry Pi Imager, choose **Raspberry Pi OS Lite (32-bit)** based on Debian Trixie. Set up an administration account and SSH. Give the Pi internet access for the initial package installation, for example by preconfiguring Wi-Fi in Imager. Boot the Pi with its HDMI display connected.
 2. Log in over SSH or on the local console. From the repository checkout on the Pi, run the installer, then reboot.
@@ -27,7 +27,9 @@ If the TV shows a new code, approve it again. The TV waits if it has no assigned
 
 To prepare a reusable image, install over Ethernet and capture the image before the first kiosk boot. Keep venue Wi-Fi profiles and device-specific administrator credentials out of the image. Each Pi saves its own Gallery address, Wi-Fi settings and pairing during setup.
 
-The installer configures the first local console to sign in as the dedicated `photobooth-tv` user and run Labwc and Chromium. Chromium shows the local connection status until Gallery is reachable. After a network outage or browser exit, the kiosk reopens the player using its saved browser profile. Upgrading an existing kiosk with the installer preserves its Gallery address and pairing.
+The installer configures the first local console to sign in as the dedicated `photobooth-tv` user and run Labwc. It uses Cog with WPE WebKit on ARMv6 Raspberry Pi models such as the original Pi Zero W, and Chromium on newer models such as the Pi Zero 2 W. The browser shows the local connection status until Gallery is reachable. After a network outage or browser exit, the kiosk reopens the player using its saved browser data. Upgrading an existing kiosk with the installer preserves its Gallery address and pairing when it keeps the same browser.
+
+On ARMv6 devices, the kiosk waits for an HDMI display before starting Cog.
 
 Gallery Admin updates the player status and the Pi's last report automatically. A paired Pi reports its hostname, uptime, Wi-Fi network, IP addresses, operating system, free storage and pending package updates. The installer configures APT to refresh its package lists daily. Pending updates are shown for information.
 

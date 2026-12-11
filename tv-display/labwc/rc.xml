@@ -3,4 +3,9 @@
   <core>
     <xwaylandPersistence>no</xwaylandPersistence>
   </core>
+  <windowRules>
+    <windowRule identifier="com.igalia.Cog" serverDecoration="no">
+      <action name="ToggleFullscreen" />
+    </windowRule>
+  </windowRules>
 </labwc_config>

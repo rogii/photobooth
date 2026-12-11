@@ -45,10 +45,18 @@ fi
 
 GALLERY_URL="${1:-}"
 if [[ -n "$GALLERY_URL" ]] && command -v python3 >/dev/null; then
-  GALLERY_URL="$(python3 "$SOURCE_DIR/kiosk.py" --check-url "$1")"
+  GALLERY_URL="$(
+    cd -- "$SOURCE_DIR"
+    python3 -B -c 'import sys; from settings import gallery_urls; print(gallery_urls(sys.argv[1])[0])' "$1"
+  )"
 fi
+
+BROWSER=chromium
+case "$(uname -m)" in
+  armv6*) BROWSER=cog ;;
+esac
 apt-get update
-apt-get install -y --no-install-recommends ca-certificates chromium dbus-user-session dnsmasq-base fonts-dejavu-core labwc libpam-systemd network-manager python3 python3-qrcode sudo
+apt-get install -y --no-install-recommends ca-certificates "$BROWSER" dbus-user-session dnsmasq-base fonts-dejavu-core labwc libpam-systemd network-manager python3 python3-qrcode sudo
 
 if ! getent passwd "$KIOSK_USER" >/dev/null; then
   useradd --create-home --home-dir "$KIOSK_HOME" --user-group --shell /bin/sh "$KIOSK_USER"
@@ -58,6 +66,7 @@ if getent group render >/dev/null; then
 fi
 
 install -d -m 0755 "$PROGRAM_DIR" "$CONFIG_DIR/labwc" "$(dirname "$GETTY_DROP_IN")"
+printf '%s\n' "$BROWSER" > "$CONFIG_DIR/browser"
 install -m 0755 "$SOURCE_DIR/session.sh" "$SOURCE_DIR/kiosk.py" "$PROGRAM_DIR/"
 install -m 0644 "$SOURCE_DIR/network.py" "$SOURCE_DIR/portal.py" "$SOURCE_DIR/settings.py" "$SOURCE_DIR/telemetry.py" "$PROGRAM_DIR/"
 install -m 0644 "$SOURCE_DIR/systemd/photobooth-tv-network.service" "$SOURCE_DIR/systemd/photobooth-tv-portal.service" /etc/systemd/system/
