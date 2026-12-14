@@ -44,13 +44,13 @@ class KioskTests(unittest.TestCase):
     def test_watch_reopens_after_a_sustained_gallery_outage(self):
         process = MagicMock()
         timeout = subprocess.TimeoutExpired("chromium", kiosk.PROBE_INTERVAL)
-        process.wait.side_effect = [timeout, timeout, timeout, timeout]
+        process.wait.side_effect = [timeout] * 5
         urls = kiosk.gallery_urls("https://gallery.example/tv")
         with (
             patch("kiosk.read_gallery_urls", return_value=urls),
             patch("kiosk.gallery_ready", side_effect=[True, False, False, True]) as ready,
             patch("kiosk.fetch_json", return_value={"mode": "connected"}),
-            patch("kiosk.time.monotonic", side_effect=[100, 100 + kiosk.PLAYER_RECOVERY_GRACE]),
+            patch("kiosk.time.monotonic", side_effect=[0, 5, 30, 60, 90]),
         ):
             kiosk.watch_browser(process, urls, local=False)
         self.assertEqual(ready.call_count, 4)
@@ -65,7 +65,7 @@ class KioskTests(unittest.TestCase):
             patch("kiosk.read_gallery_urls", return_value=urls),
             patch("kiosk.gallery_ready", side_effect=[False, True, False, True]),
             patch("kiosk.fetch_json", return_value={"mode": "connected"}),
-            patch("kiosk.time.monotonic", side_effect=[100, 105, 150, 155]),
+            patch("kiosk.time.monotonic", side_effect=[0, 30, 60, 90]),
         ):
             kiosk.watch_browser(process, urls, local=False)
         self.assertEqual(process.wait.call_count, 5)

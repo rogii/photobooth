@@ -27,13 +27,13 @@ If the TV shows a new code, approve it again. The TV waits if it has no assigned
 
 To prepare a reusable image, install over Ethernet and capture the image before the first kiosk boot. Keep venue Wi-Fi profiles and device-specific administrator credentials out of the image. Each Pi saves its own Gallery address, Wi-Fi settings and pairing during setup.
 
-The installer configures the first local console to sign in as the dedicated `photobooth-tv` user and run Labwc. It uses Cog with WPE WebKit on ARMv6 Raspberry Pi models such as the original Pi Zero W, and Chromium on newer models such as the Pi Zero 2 W. The browser shows the local connection status until Gallery is reachable. During a brief Gallery outage, the player reconnects in place. The kiosk reopens the player using its saved browser data after a browser exit or when Gallery recovers after at least 30 seconds of failed health checks. Upgrading an existing kiosk with the installer preserves its Gallery address and pairing when it keeps the same browser.
+The installer configures the first local console to sign in as the dedicated `photobooth-tv` user and run Labwc. It uses Cog with WPE WebKit on ARMv6 Raspberry Pi models such as the original Pi Zero W, and Chromium on newer models such as the Pi Zero 2 W. The browser shows the local connection status until Gallery is reachable. During a brief Gallery outage, the player reconnects in place. The kiosk reopens the online player using its saved browser data after a browser exit or when Gallery recovers after two or more missed health checks. Upgrading an existing kiosk with the installer preserves its Gallery address and pairing when it keeps the same browser.
 
 On ARMv6 devices, the kiosk waits for an HDMI display before starting Cog. A paired Pi can still report its status and receive confirmed restart and shutdown requests in Gallery Admin while HDMI is disconnected.
 
 ## Playback from the Pi
 
-After pairing, the Pi downloads display previews for the sessions assigned in Gallery Admin and runs the slideshow locally. Existing pairings carry over. New captures join the library as they download. The Pi uses the synchronized display settings for rotation, event weights, grids, and the optional Live source.
+After pairing, the Pi downloads display previews for the sessions assigned in Gallery Admin and runs the slideshow locally. Existing pairings carry over. The Pi checks Gallery for updates about every 30 seconds, and new captures join the library as they download. The Pi uses the synchronized display settings for rotation, event weights, grids, and the optional Live source.
 
 The kiosk can start and continue playing its saved library without internet access after the first sync. A connection popup shows when it is retrying, and local playback continues underneath. Changes to assignments, visibility, and pairing take effect when the Pi next reaches Gallery. Until then, it uses the last synchronized library.
 

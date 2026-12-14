@@ -33,6 +33,18 @@ class LocalPlayerTests(unittest.TestCase):
         reserve.start()
         self.addCleanup(reserve.stop)
 
+    def test_sync_checks_gallery_twice_a_minute(self):
+        with tempfile.TemporaryDirectory() as directory:
+            player = self.player(Path(directory))
+            player.gallery_connection = Mock()
+            player.sync_once = Mock()
+            player.stopped = Mock()
+            player.stopped.is_set.side_effect = [False, True]
+            with patch("local_player.time.monotonic", side_effect=[100, 103]):
+                player.sync()
+            player.sync_once.assert_called_once_with(player.gallery_connection.return_value, deadline=130)
+            player.stopped.wait.assert_called_once_with(27)
+
     def test_playback_advances_without_gallery_and_sync_replaces_removed_media(self):
         manifest = library(photo(1), photo(2))
         denied = False

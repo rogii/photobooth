@@ -12,12 +12,11 @@ from urllib.request import Request, urlopen
 
 from local_player import LocalPlayer
 from portal import LOCAL_URL
-from settings import gallery_urls, read_gallery_urls
+from settings import GALLERY_CHECK_INTERVAL, gallery_urls, read_gallery_urls
 from telemetry import Reporter, hdmi_available
 
 PROBE_TIMEOUT = 3
 PROBE_INTERVAL = 5
-PLAYER_RECOVERY_GRACE = 30
 RESTART_DELAY = 2
 BROWSER_CONFIG = Path("/etc/photobooth-tv/browser")
 
@@ -63,7 +62,8 @@ def browser_command(browser, player_url, profile):
 
 
 def watch_browser(process, urls, *, local, portal_open=True, player=None, cached=False):
-    outage_started = None
+    missed_checks = 0
+    next_check = 0
     while True:
         try:
             status = process.wait(timeout=PROBE_INTERVAL)
@@ -75,23 +75,26 @@ def watch_browser(process, urls, *, local, portal_open=True, player=None, cached
                 return
             if cached:
                 continue
-            reachable = bool(urls and gallery_ready(urls[1]))
-            if local and reachable:
-                return
             if local and not portal_open and fetch_json(LOCAL_URL + "status").get("mode"):
                 return
-            if not local and not reachable and fetch_json(LOCAL_URL + "status").get("mode") == "hotspot":
+            now = time.monotonic()
+            if urls and now >= next_check:
+                next_check = now + GALLERY_CHECK_INTERVAL
+                if gallery_ready(urls[1]):
+                    if local:
+                        return
+                    if missed_checks >= 2:
+                        print("Gallery recovered after a sustained outage. Reopening the player.", flush=True)
+                        return
+                    if missed_checks:
+                        print("Gallery recovered. Keeping the player open.", flush=True)
+                    missed_checks = 0
+                else:
+                    missed_checks += 1
+                    if missed_checks == 1:
+                        print("Waiting for Gallery to reconnect.", flush=True)
+            if not local and missed_checks and fetch_json(LOCAL_URL + "status").get("mode") == "hotspot":
                 return
-            if reachable and outage_started is not None:
-                # The player retries in place and keeps the slide while its authorization is valid.
-                if time.monotonic() - outage_started >= PLAYER_RECOVERY_GRACE:
-                    print("Gallery recovered after a sustained outage. Reopening the player.", flush=True)
-                    return
-                print("Gallery recovered. Keeping the player open.", flush=True)
-                outage_started = None
-            if urls and not reachable and outage_started is None:
-                outage_started = time.monotonic()
-                print("Waiting for Gallery to reconnect.", flush=True)
         else:
             print(f"The browser exited ({status}). Reopening the player.", flush=True)
             return

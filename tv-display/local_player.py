@@ -14,8 +14,8 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 from local_rotation import Rotation
+from settings import GALLERY_CHECK_INTERVAL
 
-SYNC_INTERVAL = 5
 MAX_ASSET = 8 * 1024**2
 MAX_MANIFEST = 32 * 1024**2
 CACHE_LIMIT = 2 * 1024**3
@@ -248,17 +248,19 @@ class LocalPlayer:
         connection = self.gallery_connection()
         try:
             while not self.stopped.is_set():
+                self.retry_at = time.monotonic() + GALLERY_CHECK_INTERVAL
                 try:
-                    self.sync_once(connection)
+                    self.sync_once(connection, deadline=self.retry_at)
                 except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
                     connection.close()
                     self.online = False
-                self.retry_at = time.monotonic() + SYNC_INTERVAL
-                self.stopped.wait(SYNC_INTERVAL)
+                self.stopped.wait(max(0, self.retry_at - time.monotonic()))
         finally:
             connection.close()
 
-    def sync_once(self, connection=None):
+    def sync_once(self, connection=None, *, deadline=None):
+        if deadline is None:
+            deadline = time.monotonic() + GALLERY_CHECK_INTERVAL
         with self.request("GET", "/tv/sync", connection=connection) as response:
             if response.status == 401:
                 self.online = False
@@ -280,7 +282,6 @@ class LocalPlayer:
         if not saved.exists() or saved.read_bytes() != raw:
             atomic_write(saved, raw)
         self.online = True
-        deadline = time.monotonic() + SYNC_INTERVAL
         for location, url in self.assets.items():
             if self.stopped.is_set() or time.monotonic() >= deadline:
                 break
@@ -293,6 +294,7 @@ class LocalPlayer:
                 if connection:
                     connection.close()
                 self.online = False
+                break
             self.asset_retry[location] = time.monotonic() + 15
 
     def download(self, location, url, connection):
@@ -326,13 +328,19 @@ class LocalPlayer:
 
     def report(self):
         while not self.stopped.is_set():
-            if self.status_at and time.monotonic() - self.status_at <= 10:
+            delay = 2
+            if self.online and self.status_at and time.monotonic() - self.status_at <= 10:
                 try:
                     with self.request("POST", "/tv/local-status", {"current": self.current}) as response:
-                        self.power = json.loads(response.read(4096)).get("power") if response.status == 200 else None
+                        if response.status == 200:
+                            self.power = json.loads(response.read(4096)).get("power")
+                        else:
+                            self.power = None
+                            delay = GALLERY_CHECK_INTERVAL
                 except (OSError, ValueError, http.client.HTTPException):
                     self.power = None
-            self.stopped.wait(2)
+                    delay = GALLERY_CHECK_INTERVAL
+            self.stopped.wait(delay)
 
     def power_ready(self, payload):
         try:
