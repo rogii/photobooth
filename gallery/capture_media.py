@@ -151,10 +151,11 @@ def capture_files(photo, root):
 
 def capture_page(connection, event_id, view, offset, limit, root, *, admin):
     query = """
-        SELECT id, source_filename, source_type, booth_deleted, deleted_at, delete_ack_at, hidden_at FROM photos
+        SELECT id, source_filename, source_type, booth_deleted, deleted_at, delete_ack_at, hidden_at, captured_at
+        FROM photos
         WHERE event_id = %s AND purged_at IS NULL AND (booth_deleted OR deleted_at IS NOT NULL) = %s
             AND (%s OR hidden_at IS NULL)
-        ORDER BY created_at DESC, id DESC
+        ORDER BY COALESCE(captured_at, created_at) DESC, created_at DESC, id DESC
     """
     params = (event_id, view == "deleted", admin)
     roles = VIEW_ROLES.get(view)
@@ -462,14 +463,18 @@ def register_capture_media(app, database, authenticated_booth, event_record, is_
         for photo in rows:
             booth_name = safe_entry(photo["booth_name"], "booth")
             primary_name = safe_entry(photo["source_filename"], "capture.jpg")
-            capture_name = f"{primary_name.rsplit('.', 1)[0]}-{photo['id']}"
+            capture_id = str(photo["id"])
+            # Leave room for the ID and longest suffix within a 255-byte filename.
+            max_stem_length = 255 - len(f"-{capture_id}-original.jpg")
+            stem = primary_name.rsplit(".", 1)[0][:max_stem_length]
+            capture_name = f"{stem}-{capture_id}"
             prefix = (f"{event_name}/Imported" if photo["source_type"] == "historical_import"
                       else f"{event_name}/{booth_name}-{photo['booth_id']}")
             if capture_tags(photo):
                 prefix += "/Deleted"
             for role in capture_files(photo, root):
-                filename = f"sequence/{role}.jpg" if role.startswith("frame-") else f"{role}.jpg"
-                entries.append((root / str(photo["id"]) / f"{role}.jpg", f"{prefix}/{capture_name}/{filename}"))
+                suffix = "framed" if role == "overlay" else role
+                entries.append((root / capture_id / f"{role}.jpg", f"{prefix}/{capture_name}-{suffix}.jpg"))
         return Response(
             stream_zip(entries), mimetype="application/zip",
             headers={"Content-Disposition": f'attachment; filename="{event_name}.zip"'},

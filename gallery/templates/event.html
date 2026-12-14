@@ -35,6 +35,7 @@
             {% set thumb_url = url_for('photo', event_id=event.id, photo_id=photo.id, variant='thumb') %}
           {% endif %}
           <a href="{{ display_url }}" data-capture
+             {% if photo.captured_at %}data-captured-at="{{ photo.captured_at.isoformat() }}"{% endif %}
              {% if view == 'all' and not photo.hidden_at %}data-slideshow-capture{% endif %}>
             <img src="{{ thumb_url }}" alt="{{ gallery_t('View photo {number}', number=(page - 1) * page_size + loop.index) }}"
                  loading="lazy" decoding="async">

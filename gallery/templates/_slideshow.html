@@ -47,6 +47,9 @@
     {% endif %}
     <span id="slide-position" aria-live="polite"></span>
     {% if popup_slideshow %}
+      <span data-slide-capture-time hidden>
+        {{ gallery_t("Capture started") }} <time></time>
+      </span>
       <span class="capture-viewer-status" role="status" data-feedback-status></span>
     {% endif %}
   </div>

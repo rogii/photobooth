@@ -1,6 +1,9 @@
 const viewer = document.querySelector("[data-capture-viewer]");
 const captureMessages = JSON.parse(viewer.dataset.messages);
 const captures = Array.from(document.querySelectorAll("[data-capture]"));
+const captureTimes = Object.fromEntries(
+    captures.map((link) => [link.getAttribute("href"), link.dataset.capturedAt]),
+);
 const upvote = viewer.querySelector("[data-upvote]");
 const report = viewer.querySelector("[data-report]");
 const reportDialog = document.querySelector("[data-report-dialog]");
@@ -90,7 +93,7 @@ if (typeof viewer.showModal === "function") {
             next: viewer.dataset.nextPage,
         };
         viewer.showModal();
-        player.start(photo, preview);
+        player.start(photo, preview, captureTimes);
     }
 
     for (const capture of captures) {

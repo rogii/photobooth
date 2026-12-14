@@ -926,23 +926,21 @@ def create_app():
         if not can_view(event):
             abort(404)
         include_live = "live_cursor" in request.args
+        include_latest = request.args.get("include_latest") == "1"
         head = upload_head(database(), event_id) if include_live else None
         photos = database().execute(
             """
-            SELECT id, created_at, COALESCE(captured_at, created_at) AS capture_time
+            SELECT id, captured_at
             FROM photos WHERE event_id = %s AND NOT booth_deleted AND deleted_at IS NULL
                 AND hidden_at IS NULL AND purged_at IS NULL
-            ORDER BY created_at, id
-            """, (event_id,),
+            ORDER BY CASE WHEN %s THEN COALESCE(captured_at, created_at) END, created_at, id
+            """, (event_id, include_latest),
         ).fetchall()
         photo_ids = [photo["id"] for photo in photos]
-        include_latest = request.args.get("include_latest") == "1"
-        latest = None
-        if include_latest and photos:
-            latest = max(photos, key=lambda photo: (photo["capture_time"], photo["created_at"], photo["id"]))
         revision_data = b"".join(photo_id.bytes for photo_id in photo_ids)
-        if latest:
-            revision_data += latest["id"].bytes
+        if include_latest:
+            capture_times = [photo["captured_at"].isoformat() if photo["captured_at"] else "" for photo in photos]
+            revision_data += b"\x00popup\x00" + b"\x00".join(value.encode("ascii") for value in capture_times)
         revision = hashlib.sha256(revision_data).hexdigest()
         unchanged = request.if_none_match.contains_weak(revision)
         if unchanged and not include_live:
@@ -953,9 +951,10 @@ def create_app():
                 for photo_id in photo_ids
             ]}
             if include_latest and not unchanged:
-                payload["latest"] = (
-                    url_for("photo", event_id=event_id, photo_id=latest["id"], variant="display") if latest else None
-                )
+                payload["latest"] = payload["photos"][-1] if photos else None
+                payload["capture_times"] = {
+                    url: value for url, value in zip(payload["photos"], capture_times) if value
+                }
             if include_live:
                 after = request.args.get("live_cursor", type=int)
                 available = not event["is_historical"] and event["uploads_closed_at"] is None
