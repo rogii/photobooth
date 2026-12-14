@@ -1,5 +1,6 @@
 """Pair Bluetooth capture remotes and monitor Bluetooth HID input events."""
 
+import logging
 import re
 import shutil
 import subprocess
@@ -17,6 +18,11 @@ except ImportError:
 ADDRESS = r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}"
 BLUETOOTH_BUS = 0x05
 RECONNECT_INTERVAL = 5
+CONNECT_TIMEOUT = 10
+CONNECT_STALL_GRACE = 45
+INPUT_STALL_GRACE = 15
+RECOVERY_INTERVAL = 60
+LOG = logging.getLogger(__name__)
 
 
 class BluetoothRemote:
@@ -45,8 +51,8 @@ class BluetoothRemote:
             raise RuntimeError("Bluetooth capture remotes require BlueZ and python3-evdev on the Pi.")
         try:
             result = subprocess.run(
-                [self.bluetoothctl, "--timeout", str(timeout), *args],
-                capture_output=True, text=True, timeout=timeout + 2,
+                # With --timeout, BlueZ 5.82 keeps the client alive even after replying.
+                [self.bluetoothctl, *args], capture_output=True, text=True, timeout=timeout,
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise RuntimeError("Bluetooth did not respond.") from exc
@@ -125,23 +131,70 @@ class BluetoothRemote:
             self.address = ""
 
     def reconnect(self):
-        # A sleeping shutter may miss BlueZ's own reconnect window. Keep trying
-        # the saved pairing without blocking the input reader.
+        address = ""
+        pending_since = input_missing_since = None
+        next_recovery = 0.0
         while not self.stop_event.wait(RECONNECT_INTERVAL):
             if not self.setup_lock.acquire(blocking=False):
                 continue
             try:
-                address = self.address
+                if address != self.address:
+                    address = self.address
+                    pending_since = input_missing_since = None
+                    next_recovery = 0.0
                 if not address or address == self.ready_address:
+                    pending_since = input_missing_since = None
                     continue
+                if self.scan_process and self.scan_process.poll() is None:
+                    pending_since = input_missing_since = None
+                    continue
+
                 info = self.command("info", address)
-                if (re.search(r"^\s*Paired: yes\s*$", info, re.MULTILINE)
-                        and not re.search(r"^\s*Connected: yes\s*$", info, re.MULTILINE)
-                        and not self.stop_event.is_set() and address != self.ready_address):
-                    self.command("connect", address)
-            except RuntimeError:
-                # The shutter may still be asleep or out of range.
-                pass
+                if not re.search(r"^\s*Paired: yes\s*$", info, re.MULTILINE):
+                    pending_since = input_missing_since = None
+                    continue
+                if self.stop_event.is_set() or address == self.ready_address:
+                    pending_since = input_missing_since = None
+                    continue
+
+                now = time.monotonic()
+                if re.search(r"^\s*Connected: yes\s*$", info, re.MULTILINE):
+                    pending_since = None
+                    if input_missing_since is None:
+                        input_missing_since = now
+                    if now - input_missing_since < INPUT_STALL_GRACE:
+                        continue
+                    reason = "BlueZ connected without a capture input device"
+                else:
+                    input_missing_since = None
+                    try:
+                        self.command("connect", address, timeout=CONNECT_TIMEOUT)
+                    except RuntimeError as exc:
+                        if "org.bluez.Error.InProgress" not in str(exc):
+                            pending_since = None
+                            LOG.debug("Bluetooth remote connection attempt failed: %s", exc)
+                            continue
+                        now = time.monotonic()
+                        if pending_since is None:
+                            pending_since = now
+                        if now - pending_since < CONNECT_STALL_GRACE:
+                            continue
+                    else:
+                        pending_since = None
+                        continue
+                    reason = "BlueZ connection attempt stayed in progress"
+
+                if now >= next_recovery and address != self.ready_address and not self.stop_event.is_set():
+                    next_recovery = now + RECOVERY_INTERVAL
+                    pending_since = input_missing_since = None
+                    LOG.warning("Resetting the Bluetooth connection for the saved remote: %s", reason)
+                    try:
+                        self.command("disconnect", address)
+                    except RuntimeError as exc:
+                        LOG.warning("Could not reset the Bluetooth connection for the saved remote: %s", exc)
+            except RuntimeError as exc:
+                pending_since = input_missing_since = None
+                LOG.debug("Bluetooth remote status check failed: %s", exc)
             finally:
                 self.setup_lock.release()
 

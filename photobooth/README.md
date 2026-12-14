@@ -182,7 +182,7 @@ Photobooth listens for volume-up and volume-down from selfie shutters and for `A
 
 On Raspberry Pi OS desktops using `wf-panel-pi`, the installer removes the Bluetooth widget from the kiosk user's panel so it cannot open a connection dialog over the kiosk. Pairing is available in Photobooth Admin. Restart the desktop session if it was already running during installation.
 
-The selected remote is saved across restarts. While it is disconnected, the booth periodically tries to reconnect using the saved pairing. Bring a sleeping remote back within range and press its button to wake it. If it goes back to sleep before reconnecting, press it again while in range. You can also use **Pair or reconnect** in admin.
+The selected remote is saved across restarts. While it is disconnected, the booth periodically tries to reconnect using the saved pairing. If BlueZ leaves a connection attempt pending or connects without providing a capture input device, the booth resets the connection for that remote and retries with the same pairing. Bring a sleeping remote back within range and press its button to wake it. If it goes back to sleep before reconnecting, press it again while in range. You can also use **Pair or reconnect** in admin.
 
 The Photo Wall footer tracks the remote saved in Admin. When there is no saved remote, it tracks any Bluetooth HID device with supported capture keys. The footer begins showing connection status after the first connection of the active photo session.
 
