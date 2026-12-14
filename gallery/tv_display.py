@@ -13,8 +13,9 @@ from psycopg.types.json import Jsonb
 from booth_admin import disk_space, format_duration
 from localization import translate
 from owner_auth import session_digest
-from tv_power import admin_power_status, authorized_report, claim_digest, offer_power, register_tv_power
-from tv_rotation import PHOTO_ELIGIBLE, advance_playback, candidates, eligible_photo, estimated_shares, visible_grid_ids
+from tv_power import admin_power_status, authorized_report, claim_digest, offer_power, register_tv_power, report_digest
+from tv_rotation import advance_playback, candidates, eligible_photo, estimated_shares, visible_grid_ids
+from tv_sync import register_tv_sync, update_player_status
 
 PAIR_COOKIE = "photobooth_tv_pair"
 DEVICE_COOKIE = "photobooth_tv_device"
@@ -156,6 +157,13 @@ def authorized_display(connection, *, lock=False):
     return connection.execute(query + (" FOR SHARE" if lock else ""), (device_hash(),)).fetchone()
 
 
+def media_display(connection):
+    digest = report_digest()
+    if digest:
+        return authorized_report(connection, digest)
+    return authorized_display(connection) if device_hash() else None
+
+
 def tv_event_for_photo(connection, photo_id):
     return connection.execute(
         """
@@ -241,6 +249,7 @@ def edit_assignments(connection):
 
 def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audit_action, qr_png, event_share_url):
     register_tv_power(app, database, is_admin, check_csrf, audit_action, authorized_display, json_request, optional_uuid)
+    register_tv_sync(app, database, json_request, optional_uuid, event_qr_revision, TV_LAYOUT_SIZES)
 
     @app.get("/tv")
     def tv_player():
@@ -340,14 +349,7 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
             assignment = connection.execute(
                 "SELECT event_id FROM tv_assignments WHERE display_id = %s ORDER BY event_id LIMIT 1", (display["id"],),
             ).fetchone()
-            connection.execute(
-                """
-                INSERT INTO tv_display_status (display_id, last_seen, current_photo_id) VALUES (%s, now(), %s)
-                ON CONFLICT (display_id) DO UPDATE SET last_seen = now(), current_photo_id = EXCLUDED.current_photo_id
-                WHERE tv_display_status.last_seen <= now() - interval '10 seconds'
-                    OR tv_display_status.current_photo_id IS DISTINCT FROM EXCLUDED.current_photo_id
-                """, (display["id"], current["id"] if current else None),
-            )
+            update_player_status(connection, display["id"], current["id"] if current else None)
         photo_id = playback["photo_id"]
         buffer_photo_id = playback["buffer_photo_id"]
         return jsonify(
@@ -401,15 +403,9 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
 
     @app.get("/tv/photos/<uuid:photo_id>")
     def tv_photo(photo_id, *, filename="display.jpg"):
-        token_hash = device_hash()
-        if not token_hash or not database().execute(
-            f"""
-            SELECT 1 FROM tv_displays JOIN tv_assignments ON tv_assignments.display_id = tv_displays.id
-            JOIN photos AS photo ON photo.event_id = tv_assignments.event_id
-            JOIN events ON events.id = photo.event_id
-            WHERE credential_hash = %s AND revoked_at IS NULL AND photo.id = %s AND events.deleted_at IS NULL AND {PHOTO_ELIGIBLE}
-            """, (token_hash, photo_id),
-        ).fetchone():
+        connection = database()
+        display = media_display(connection)
+        if not display or not eligible_photo(connection, display["id"], photo_id):
             abort(404)
         return send_from_directory(app.config["MEDIA_ROOT"] / str(photo_id), filename, conditional=False)
 
@@ -419,17 +415,18 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
 
     @app.get("/tv/events/<uuid:event_id>/logo/<revision>")
     def tv_event_logo(event_id, revision):
-        token_hash = device_hash()
-        if not token_hash:
+        connection = database()
+        display = media_display(connection)
+        if not display:
             abort(404)
-        logo = database().execute(
+        logo = connection.execute(
             """
             SELECT asset.png FROM tv_displays AS tv JOIN tv_assignments AS assignment ON assignment.display_id = tv.id
             JOIN events AS event ON event.id = assignment.event_id
             JOIN event_assets AS asset ON asset.event_id = event.id AND asset.kind = 'logo'
-            WHERE tv.credential_hash = %s AND tv.revoked_at IS NULL AND event.deleted_at IS NULL
+            WHERE tv.id = %s AND tv.revoked_at IS NULL AND event.deleted_at IS NULL
                 AND event.id = %s AND asset.revision = %s
-            """, (token_hash, event_id, revision),
+            """, (display["id"], event_id, revision),
         ).fetchone()
         if not logo:
             abort(404)
@@ -437,17 +434,18 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
 
     @app.get("/tv/events/<uuid:event_id>/qr/<revision>.png")
     def tv_event_qr(event_id, revision):
-        token_hash = device_hash()
-        if not token_hash:
+        connection = database()
+        display = media_display(connection)
+        if not display:
             abort(404)
-        event = database().execute(
+        event = connection.execute(
             """
             SELECT event.id, event.is_public, event.is_link_shared, event.guest_password_hash, event.guest_share_id
             FROM tv_displays AS tv JOIN tv_assignments AS assignment ON assignment.display_id = tv.id
             JOIN events AS event ON event.id = assignment.event_id
-            WHERE tv.credential_hash = %s AND tv.revoked_at IS NULL AND tv.event_qr_corner <> 'off'
+            WHERE tv.id = %s AND tv.revoked_at IS NULL AND tv.event_qr_corner <> 'off'
                 AND event.deleted_at IS NULL AND event.id = %s
-            """, (token_hash, event_id),
+            """, (display["id"], event_id),
         ).fetchone()
         if event_qr_revision(event) != revision:
             abort(404)

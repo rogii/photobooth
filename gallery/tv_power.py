@@ -17,6 +17,11 @@ def claim_digest(value):
     return None
 
 
+def report_digest():
+    scheme, _, credential = request.headers.get("Authorization", "").partition(" ")
+    return session_digest(credential) if scheme.lower() == "bearer" else None
+
+
 def authorized_report(connection, digest, *, lock_report=False):
     return connection.execute(
         """
@@ -119,7 +124,11 @@ def register_tv_power(app, database, is_admin, check_csrf, audit_action, authori
             abort(400)
         connection = database()
         with connection.transaction():
-            display = authorized_display(connection, lock=True)
+            bearer = report_digest()
+            if bearer is not None and bearer != digest:
+                abort(401)
+            display = (authorized_report(connection, bearer, lock_report=True) if bearer is not None
+                       else authorized_display(connection, lock=True))
             if not display:
                 abort(401)
             ready = connection.execute(
