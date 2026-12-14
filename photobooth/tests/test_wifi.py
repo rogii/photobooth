@@ -2,7 +2,46 @@ import threading
 import unittest
 from unittest.mock import Mock, call, patch
 
-from wifi import HOTSPOT_UUID, Wifi
+from wifi import HOTSPOT_UUID, Wifi, configure_hotspot
+
+
+class HotspotProfileTests(unittest.TestCase):
+    @patch("wifi.nmcli")
+    def test_installer_updates_saved_hotspot_without_activating_it(self, nmcli):
+        nmcli.return_value = f"office\n{HOTSPOT_UUID}"
+
+        configure_hotspot()
+
+        self.assertEqual(nmcli.call_args_list, [
+            call("-g", "UUID", "connection", "show"),
+            call(
+                "connection", "modify", "uuid", HOTSPOT_UUID,
+                "wifi.band", "bg", "wifi.channel", "6",
+                "wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.proto", "rsn",
+                "wifi-sec.pmf", "disable", "wifi-sec.pairwise", "ccmp", "wifi-sec.group", "ccmp",
+            ),
+        ])
+
+    @patch("wifi.nmcli", return_value="office")
+    def test_installer_leaves_other_connections_alone(self, nmcli):
+        configure_hotspot()
+
+        nmcli.assert_called_once_with("-g", "UUID", "connection", "show")
+
+    @patch("wifi.nmcli", return_value="office")
+    def test_start_creates_compatible_hotspot_before_activating_it(self, nmcli):
+        Wifi(threading.Event()).start_hotspot("wlan0")
+
+        create = nmcli.call_args_list[1].args
+        self.assertEqual(create[:6], ("connection", "add", "type", "wifi", "ifname", "wlan0"))
+        settings = dict(zip(create[6::2], create[7::2]))
+        self.assertEqual(settings["connection.uuid"], HOTSPOT_UUID)
+        self.assertEqual(settings["wifi.channel"], "6")
+        self.assertEqual(settings["wifi-sec.proto"], "rsn")
+        self.assertEqual(settings["wifi-sec.pmf"], "disable")
+        self.assertEqual(settings["wifi-sec.pairwise"], "ccmp")
+        self.assertEqual(settings["wifi-sec.group"], "ccmp")
+        nmcli.assert_called_with("connection", "up", "uuid", HOTSPOT_UUID, "ifname", "wlan0", wait=20)
 
 
 class WifiRecoveryTests(unittest.TestCase):
