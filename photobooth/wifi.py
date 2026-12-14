@@ -14,6 +14,12 @@ HOTSPOT_SSID = "Photobooth Setup"
 HOTSPOT_PSK = "photobooth-setup"
 HOTSPOT_IP = "10.42.0.1"
 HOTSPOT_UUID = "4a8d52c3-a1f9-4714-a8dd-2d335e5e0cb0"
+# Match the WPA2 hotspot settings verified with a phone on the TV display.
+HOTSPOT_WIFI_SETTINGS = (
+    "wifi.band", "bg", "wifi.channel", "6",
+    "wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.proto", "rsn",
+    "wifi-sec.pmf", "disable", "wifi-sec.pairwise", "ccmp", "wifi-sec.group", "ccmp",
+)
 SETTINGS = "org.freedesktop.NetworkManager.Settings"
 LOG = logging.getLogger(__name__)
 COMMAND_ERRORS = (RuntimeError, OSError, subprocess.SubprocessError)
@@ -34,6 +40,21 @@ def nmcli(*args, wait=8):
     if result.returncode:
         raise RuntimeError(result.stderr.strip() or "NetworkManager command failed")
     return result.stdout.removesuffix("\n")
+
+
+def configure_hotspot(interface=None):
+    profiles = nmcli("-g", "UUID", "connection", "show").splitlines()
+    if HOTSPOT_UUID in profiles:
+        nmcli("connection", "modify", "uuid", HOTSPOT_UUID, *HOTSPOT_WIFI_SETTINGS)
+    elif interface is not None:
+        nmcli(
+            "connection", "add", "type", "wifi", "ifname", interface,
+            "con-name", HOTSPOT_SSID, "connection.uuid", HOTSPOT_UUID,
+            "autoconnect", "no", "ssid", HOTSPOT_SSID, "wifi.mode", "ap",
+            *HOTSPOT_WIFI_SETTINGS, "wifi-sec.psk", HOTSPOT_PSK,
+            "ipv4.method", "shared", "ipv4.addresses", f"{HOTSPOT_IP}/24",
+            "ipv6.method", "disabled",
+        )
 
 
 def fields(line):
@@ -245,16 +266,7 @@ class Wifi:
             self.hotspot_retry_at = time.monotonic() + HOTSPOT_RETRY_INTERVAL
 
     def start_hotspot(self, interface):
-        profiles = nmcli("-g", "UUID", "connection", "show").splitlines()
-        if HOTSPOT_UUID not in profiles:
-            nmcli(
-                "connection", "add", "type", "wifi", "ifname", interface,
-                "con-name", HOTSPOT_SSID, "connection.uuid", HOTSPOT_UUID,
-                "autoconnect", "no", "ssid", HOTSPOT_SSID, "wifi.mode", "ap",
-                "wifi.band", "bg", "wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.proto", "rsn",
-                "wifi-sec.psk", HOTSPOT_PSK, "ipv4.method", "shared",
-                "ipv4.addresses", f"{HOTSPOT_IP}/24", "ipv6.method", "disabled",
-            )
+        configure_hotspot(interface)
         nmcli("connection", "up", "uuid", HOTSPOT_UUID, "ifname", interface, wait=20)
 
     def scan(self):

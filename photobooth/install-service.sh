@@ -22,6 +22,11 @@ polkit.addRule(function(action, subject) {
 });
 EOF
 
+# Update any saved booth hotspot before the service starts, without activating it.
+if systemctl is-active --quiet NetworkManager.service; then
+  (cd "$APP_DIR" && python3 -c 'from wifi import configure_hotspot; configure_hotspot()')
+fi
+
 # Prevent the desktop from claiming the camera through D-Bus activation.
 systemctl --user mask --now gvfs-gphoto2-volume-monitor.service
 
