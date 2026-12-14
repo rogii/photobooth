@@ -135,6 +135,8 @@
     "Connected to {ssid}.": "Ansluten till {ssid}.",
     "Connecting": "Ansluter",
     "Connecting to Gallery…": "Ansluter till galleriet…",
+    "Connection to Gallery lost": "Anslutningen till galleriet bröts",
+    "Retrying in {seconds} s": "Försöker igen om {seconds} s",
     "Contact sheet": "Kontaktkarta",
     "Copy session settings": "Kopiera sessionsinställningar",
     "Copy this credential into the booth’s persistent settings. It is shown once.": "Kopiera åtkomstnyckeln till fotobåsets sparade inställningar. Den visas bara en gång.",

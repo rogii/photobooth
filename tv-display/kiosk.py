@@ -10,8 +10,9 @@ import subprocess
 import time
 from urllib.request import Request, urlopen
 
+from local_player import LocalPlayer
 from portal import LOCAL_URL
-from settings import gallery_urls, read_gallery_urls
+from settings import GALLERY_CHECK_INTERVAL, gallery_urls, read_gallery_urls
 from telemetry import Reporter, hdmi_available
 
 PROBE_TIMEOUT = 3
@@ -60,27 +61,40 @@ def browser_command(browser, player_url, profile):
     ]
 
 
-def watch_browser(process, urls, *, local, portal_open=True):
-    outage = False
+def watch_browser(process, urls, *, local, portal_open=True, player=None, cached=False):
+    missed_checks = 0
+    next_check = 0
     while True:
         try:
             status = process.wait(timeout=PROBE_INTERVAL)
         except subprocess.TimeoutExpired:
             if read_gallery_urls() != urls:
                 return
-            reachable = bool(urls and gallery_ready(urls[1]))
-            if local and reachable:
+            if player and player.ready != cached:
+                print("Switching to local playback." if player.ready else "Local playback is unavailable. Reopening Gallery.", flush=True)
                 return
+            if cached:
+                continue
             if local and not portal_open and fetch_json(LOCAL_URL + "status").get("mode"):
                 return
-            if not local and not reachable and fetch_json(LOCAL_URL + "status").get("mode") == "hotspot":
+            now = time.monotonic()
+            if urls and now >= next_check:
+                next_check = now + GALLERY_CHECK_INTERVAL
+                if gallery_ready(urls[1]):
+                    if local:
+                        return
+                    if missed_checks >= 2:
+                        print("Gallery recovered after a sustained outage. Reopening the player.", flush=True)
+                        return
+                    if missed_checks:
+                        print("Gallery recovered. Keeping the player open.", flush=True)
+                    missed_checks = 0
+                else:
+                    missed_checks += 1
+                    if missed_checks == 1:
+                        print("Waiting for Gallery to reconnect.", flush=True)
+            if not local and missed_checks and fetch_json(LOCAL_URL + "status").get("mode") == "hotspot":
                 return
-            if reachable and outage:
-                print("Gallery is reachable again. Reopening the player.", flush=True)
-                return
-            if urls and not reachable and not outage:
-                outage = True
-                print("Waiting for Gallery to reconnect.", flush=True)
         else:
             print(f"The browser exited ({status}). Reopening the player.", flush=True)
             return
@@ -99,6 +113,7 @@ def close_browser(process):
 
 def run_kiosk(browser, profile):
     reporter = None
+    player = None
     previous_urls = None
     uses_cog = Path(browser).name == "cog"
     waiting_for_hdmi = False
@@ -106,9 +121,17 @@ def run_kiosk(browser, profile):
         while True:
             urls = read_gallery_urls()
             if urls != previous_urls:
+                if player:
+                    player.close()
                 if reporter:
                     reporter.close()
                 reporter = Reporter(urls[0], cog_profile=profile if uses_cog else None) if urls else None
+                player = None
+                if reporter:
+                    try:
+                        player = LocalPlayer(reporter, profile.parent / "cache" / reporter.digest)
+                    except OSError as exc:
+                        print(f"Could not start local playback: {exc}", flush=True)
                 previous_urls = urls
             if uses_cog and not hdmi_available():
                 if not waiting_for_hdmi:
@@ -117,19 +140,22 @@ def run_kiosk(browser, profile):
                 time.sleep(PROBE_INTERVAL)
                 continue
             waiting_for_hdmi = False
-            local = not urls or not gallery_ready(urls[1])
+            cached = bool(player and player.ready)
+            local = not cached and (not urls or not gallery_ready(urls[1]))
             portal_open = True
             if local:
                 print("Showing the local network status page.", flush=True)
                 portal_open = bool(fetch_json(LOCAL_URL + "status").get("mode"))
-            player_url = LOCAL_URL if local else reporter.player_url
+            player_url = player.player_url if cached else LOCAL_URL if local else reporter.player_url
             process = subprocess.Popen(browser_command(browser, player_url, profile))
             try:
-                watch_browser(process, urls, local=local, portal_open=portal_open)
+                watch_browser(process, urls, local=local, portal_open=portal_open, player=player, cached=cached)
             finally:
                 close_browser(process)
             time.sleep(RESTART_DELAY)
     finally:
+        if player:
+            player.close()
         if reporter:
             reporter.close()
 

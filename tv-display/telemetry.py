@@ -18,6 +18,8 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from settings import GALLERY_CHECK_INTERVAL
+
 SYSTEMCTL = ("/usr/bin/systemctl", "--no-block")
 POWER_ACTIONS = {"shutdown": "poweroff", "restart": "reboot"}
 DRM_DEVICES = Path("/sys/class/drm")
@@ -182,7 +184,7 @@ class Reporter:
                     if command("sudo", "-n", *SYSTEMCTL, verb) is not None:
                         return
                     failed = queued.get("id")
-            self.stopped.wait(2)
+            self.stopped.wait(2 if response is not None else GALLERY_CHECK_INTERVAL)
 
     def run(self):
         packages = {}
@@ -197,4 +199,4 @@ class Reporter:
             if sent and time.monotonic() >= check_packages_at and not self.stopped.is_set():
                 packages = package_details()
                 check_packages_at = time.monotonic() + (900 if packages else 120)
-            self.stopped.wait(15 if sent else 5)
+            self.stopped.wait(15 if sent else GALLERY_CHECK_INTERVAL)

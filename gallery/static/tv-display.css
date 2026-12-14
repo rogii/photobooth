@@ -172,13 +172,23 @@ body {
 
 #tv-connection {
   position: absolute;
-  z-index: 1;
-  right: 1rem;
+  z-index: 2;
+  left: 1rem;
   bottom: 1rem;
-  margin: 0;
-  border-radius: .25rem;
-  background: #101010;
-  padding: .5rem .85rem;
+  max-width: calc(100% - 2rem);
+  box-sizing: border-box;
+  border: 1px solid #ffffff40;
+  border-radius: .65rem;
+  background: #17171b;
+  padding: .85rem 1.15rem;
+  text-align: left;
+  font-size: clamp(1rem, calc(var(--screen-width) * .022), 1.65rem);
+}
+
+#tv-connection-retry {
+  margin: .25em 0 0;
+  color: #ddd;
+  font-variant-numeric: tabular-nums;
 }
 
 #tv-live {

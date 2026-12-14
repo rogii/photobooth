@@ -35,6 +35,8 @@ function startPlayer(defaultResponse) {
     });
     const element = id => elements[id] ??= makeElement();
     element("tv-player").dataset.powerReadyUrl = "/tv/power-ready";
+    element("tv-connection").hidden = true;
+    element("tv-connection-retry").dataset.countdown = "Retrying in {seconds} s";
 
     class TestImage {
         constructor() {
@@ -91,6 +93,56 @@ function startPlayer(defaultResponse) {
 
     return {element, images, refresh, requests, powerRequests, step};
 }
+
+test("the TV counts down to the next reconnect attempt and keeps the slide during a brief outage", async () => {
+    const {element, images, refresh, step} = startPlayer();
+    const slide = {revision: 1, seconds: 10, live: false, current_allowed: true, photo_id: "first", photo_url: "/first"};
+    const popup = element("tv-connection");
+    const countdown = element("tv-connection-retry");
+    await refresh(slide);
+    images[0].finish();
+
+    await refresh(null, 503);
+    assert.equal(popup.hidden, false);
+    assert.equal(countdown.textContent, "Retrying in 3 s");
+    assert.equal(element("tv-slide").image, images[0]);
+    await step();
+    assert.equal(countdown.textContent, "Retrying in 2 s");
+    await step();
+    assert.equal(countdown.textContent, "Retrying in 1 s");
+    await refresh(slide);
+    assert.equal(popup.hidden, true);
+    assert.equal(element("tv-slide").image, images[0]);
+});
+
+test("the reconnect popup stays visible after the slide authorization expires", async () => {
+    const {element, images, refresh, step} = startPlayer({status: 503, ok: false});
+    const slide = {revision: 1, seconds: 10, live: false, current_allowed: true, photo_id: "first", photo_url: "/first"};
+    await refresh(slide);
+    images[0].finish();
+    while (await step() < 30000) {}
+    assert.equal(element("tv-slide").image, undefined);
+    assert.equal(element("tv-connection").hidden, false);
+    assert.equal(element("tv-message").hidden, true);
+});
+
+test("the locally served player advances while Gallery sync is unavailable", async () => {
+    const {element, images, refresh, step} = startPlayer();
+    const slide = {revision: 1, seconds: 1, live: false, current_allowed: true, photo_id: "first", photo_url: "/first"};
+    await refresh(slide);
+    images[0].finish();
+    await refresh({...slide, sync_delay_ms: 5000});
+    assert.equal(element("tv-connection").hidden, false);
+    await refresh({...slide, photo_id: "second", photo_url: "/second", sync_delay_ms: 4050});
+    images[1].finish();
+    assert.equal(element("tv-slide").image, images[1]);
+    assert.equal(element("tv-connection").hidden, false);
+    const popup = element("tv-connection");
+    const recovery = {...slide, photo_id: "second", photo_url: "/second", sync_delay_ms: null};
+    await refresh(recovery);
+    if (!popup.hidden) await step();
+    assert.equal(popup.hidden, true);
+});
 
 test("the TV keeps one preview and shows it only when Gallery advances", async () => {
     const {element, images, refresh, requests} = startPlayer();

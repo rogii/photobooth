@@ -68,7 +68,11 @@ fi
 install -d -m 0755 "$PROGRAM_DIR" "$CONFIG_DIR/labwc" "$(dirname "$GETTY_DROP_IN")"
 printf '%s\n' "$BROWSER" > "$CONFIG_DIR/browser"
 install -m 0755 "$SOURCE_DIR/session.sh" "$SOURCE_DIR/kiosk.py" "$PROGRAM_DIR/"
-install -m 0644 "$SOURCE_DIR/network.py" "$SOURCE_DIR/portal.py" "$SOURCE_DIR/settings.py" "$SOURCE_DIR/telemetry.py" "$PROGRAM_DIR/"
+install -m 0644 "$SOURCE_DIR/network.py" "$SOURCE_DIR/portal.py" "$SOURCE_DIR/settings.py" "$SOURCE_DIR/telemetry.py" \
+  "$SOURCE_DIR/local_player.py" "$SOURCE_DIR/local_rotation.py" "$PROGRAM_DIR/"
+install -d -m 0755 "$PROGRAM_DIR/player-static"
+install -m 0644 "$SOURCE_DIR/../gallery/static/tv-display.css" "$SOURCE_DIR/../gallery/static/tv-display.js" \
+  "$SOURCE_DIR/../gallery/static/tv-grid.js" "$PROGRAM_DIR/player-static/"
 install -m 0644 "$SOURCE_DIR/systemd/photobooth-tv-network.service" "$SOURCE_DIR/systemd/photobooth-tv-portal.service" /etc/systemd/system/
 install -m 0644 "$SOURCE_DIR/labwc/autostart" "$CONFIG_DIR/labwc/autostart"
 install -m 0644 "$SOURCE_DIR/labwc/rc.xml" "$CONFIG_DIR/labwc/rc.xml"

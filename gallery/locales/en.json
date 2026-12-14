@@ -135,6 +135,8 @@
     "Connected to {ssid}.": "Connected to {ssid}.",
     "Connecting": "Connecting",
     "Connecting to Gallery…": "Connecting to Gallery…",
+    "Connection to Gallery lost": "Connection to Gallery lost",
+    "Retrying in {seconds} s": "Retrying in {seconds} s",
     "Contact sheet": "Contact sheet",
     "Copy session settings": "Copy session settings",
     "Copy this credential into the booth’s persistent settings. It is shown once.": "Copy this credential into the booth’s persistent settings. It is shown once.",

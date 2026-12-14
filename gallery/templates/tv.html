@@ -32,7 +32,10 @@
       <img id="tv-event-qr-image" alt="{{ gallery_t('Event QR code') }}">
       <figcaption>{{ gallery_t("Event photos") }}</figcaption>
     </figure>
-    <p id="tv-connection" role="status" hidden>{{ gallery_t("Connecting to Gallery…") }}</p>
+    <aside id="tv-connection" hidden>
+      <strong role="status">{{ gallery_t("Connection to Gallery lost") }}</strong>
+      <p id="tv-connection-retry" data-countdown="{{ gallery_t('Retrying in {seconds} s') }}"></p>
+    </aside>
     <section id="tv-message" role="status">
       <p id="tv-status">{{ gallery_t("Connecting to Gallery…") }}</p>
       <strong id="tv-code" hidden></strong>

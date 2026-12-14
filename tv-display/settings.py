@@ -8,6 +8,7 @@ STATE_CONFIG = Path("/var/lib/photobooth-tv-portal/gallery-url")
 LEGACY_CONFIG = Path("/etc/photobooth-tv/gallery-url")
 URL_ERROR = "Enter an HTTPS Gallery address, such as https://gallery.example.com."
 MAX_URL_LENGTH = 512
+GALLERY_CHECK_INTERVAL = 30
 
 
 def gallery_urls(value):

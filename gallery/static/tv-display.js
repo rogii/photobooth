@@ -8,6 +8,7 @@
     const status = document.getElementById("tv-status");
     const code = document.getElementById("tv-code");
     const connection = document.getElementById("tv-connection");
+    const connectionRetry = document.getElementById("tv-connection-retry");
     const powerPopup = document.getElementById("tv-power");
     const powerTitle = document.getElementById("tv-power-title");
     const powerSeconds = document.getElementById("tv-power-seconds");
@@ -27,6 +28,8 @@
     let authorizedUntil = 0;
     let authorizationTimer;
     let refreshTimer;
+    let connectionTimer;
+    let syncRetryAt = null;
     let busy = false;
     const device = /^#device=([a-f0-9]{64})$/.exec(window.location.hash)?.[1];
     let deviceLinked = false;
@@ -135,8 +138,11 @@
         reconnect = true;
         clearTimeout(authorizationTimer);
         clearSlides();
-        connection.hidden = true;
-        showMessage(player.dataset.reconnecting);
+        if (connection.hidden) {
+            showMessage(player.dataset.reconnecting);
+        } else {
+            message.hidden = true;
+        }
     }
 
     function delayUntilRefresh() {
@@ -151,7 +157,23 @@
 
     function schedule(delay) {
         clearTimeout(refreshTimer);
+        clearTimeout(connectionTimer);
         refreshTimer = setTimeout(tick, delay);
+        if (!connection.hidden) {
+            const retryAt = syncRetryAt ?? performance.now() + delay;
+            function updateCountdown() {
+                const remaining = retryAt - performance.now();
+                if (remaining <= 0) {
+                    connectionRetry.textContent = player.dataset.reconnecting;
+                    return;
+                }
+                const seconds = Math.ceil(remaining / 1000);
+                connectionRetry.textContent = connectionRetry.dataset.countdown.replace("{seconds}", seconds);
+                const untilNextSecond = remaining - (seconds - 1) * 1000;
+                connectionTimer = setTimeout(updateCountdown, untilNextSecond);
+            }
+            updateCountdown();
+        }
     }
 
     function clearBuffer() {
@@ -181,7 +203,7 @@
     }
 
     function boardKey(data) {
-        return data.board ? JSON.stringify([data.layout, data.board.name, data.board.logo, data.board.tiles.map(tile => tile.id)]) : null;
+        return data.board ? JSON.stringify([data.layout, data.board.name, data.board.logo, data.board.tiles]) : data.photo_url;
     }
 
     function fitBoard(board) {
@@ -310,7 +332,9 @@
             loadBoard(data, key);
             return;
         }
-        const returning = !data.live && [regular, shown].find(photo => photo?.photo_id === data.photo_id)?.image;
+        const returning = !data.live && [regular, shown].find(
+            photo => photo?.photo_id === data.photo_id && photo.photo_url === data.photo_url
+        )?.image;
         const preloaded = returning || (!data.live && buffered?.url === data.photo_url ? buffered.image : null);
         if (preloaded && preloaded === buffered?.image) {
             buffered = null;
@@ -409,6 +433,7 @@
         if (!data) {
             throw new Error("Display refresh failed");
         }
+        syncRetryAt = typeof data.sync_delay_ms === "number" ? performance.now() + data.sync_delay_ms : null;
         const rotation = String(data.rotation_degrees ?? 0);
         if (player.dataset.rotation !== rotation) {
             player.dataset.rotation = rotation;
@@ -439,7 +464,6 @@
             }
         }
         reconnect = false;
-        connection.hidden = true;
         authorizedUntil = Date.now() + authorizationMs;
         clearTimeout(authorizationTimer);
         authorizationTimer = setTimeout(expireAuthorization, authorizationMs);
@@ -483,16 +507,21 @@
             return;
         }
         busy = true;
+        clearTimeout(connectionTimer);
+        if (!connection.hidden && syncRetryAt === null) {
+            connectionRetry.textContent = player.dataset.reconnecting;
+        }
         let delay = refreshMs;
         try {
             delay = pairing ? await refreshPairing() : await refreshPlayback();
+            connection.hidden = syncRetryAt === null;
         } catch {
             reconnect = true;
+            syncRetryAt = null;
             clearBuffer();
+            connection.hidden = false;
             if (!shown || Date.now() >= authorizedUntil) {
                 expireAuthorization();
-            } else {
-                connection.hidden = false;
             }
         } finally {
             busy = false;
