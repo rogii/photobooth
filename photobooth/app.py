@@ -143,6 +143,14 @@ def read_config():
         return {}
 
 
+def sync_path(path):
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 class CameraCommandError(RuntimeError):
     """gPhoto2 rejected a command and returned control to the shell."""
 
@@ -1621,11 +1629,22 @@ class PhotoboothService:
                     self.photo_total = 0
 
     def queue_gallery_capture(self, photo, session, captured_at):
+        # The worker may start as soon as the queue entry is visible.
+        assets = [path for _, path in capture_assets(photo, photo)]
+        for path in [photo, *assets]:
+            sync_path(path)
+        for directory in dict.fromkeys(path.parent for path in assets):
+            sync_path(directory)
+        sync_path(photo.parent)
+
         metadata = {
             "file": str(photo), "session_id": session["id"], "session_name": session["name"],
             "idempotency_key": uuid.uuid4().hex, "event_id": session.get("gallery_event_id"), "captured_at": captured_at,
         }
-        write_job(self, capture_receipt(SESSIONS, session["id"], photo.name), metadata)
+        receipt = capture_receipt(SESSIONS, session["id"], photo.name)
+        write_job(self, receipt, metadata)
+        for directory in (receipt.parent.parent, SESSIONS, DATA):
+            sync_path(directory)
         write_job(self, UPLOAD_QUEUE / f"{session['id']}-{photo.name}.json", metadata)
         self.upload_wakeup.set()
 
@@ -1923,8 +1942,12 @@ class PhotoboothService:
     def write_gallery_file(path, contents):
         with tempfile.TemporaryDirectory(dir=path.parent) as temp_dir:
             pending = Path(temp_dir) / path.name
-            pending.write_bytes(contents)
+            with pending.open("wb") as file:
+                file.write(contents)
+                file.flush()
+                os.fsync(file.fileno())
             pending.replace(path)
+            sync_path(path.parent)
 
     def sync_logo_library(self, endpoint, token):
         api = self.gallery_api(endpoint)
