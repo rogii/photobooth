@@ -1,3 +1,4 @@
+from datetime import datetime
 import os
 from pathlib import Path
 import re
@@ -142,6 +143,58 @@ class EventSharingTests(unittest.TestCase):
                 self.assertEqual(guest.get(path).json, {
                     "upvotes": expected_votes, "upvoted": True, "reported": False,
                 })
+
+    def test_capture_grid_and_popup_follow_capture_time(self):
+        self.connection.execute("UPDATE events SET is_public = true WHERE id = %s", (self.event_id,))
+        booth_id = self.connection.execute(
+            "SELECT booth_id FROM photos WHERE id = %s", (self.photo_id,),
+        ).fetchone()[0]
+        self.connection.execute(
+            "UPDATE photos SET created_at = '2026-12-10 15:00:00+00', captured_at = '2026-12-09 16:00:00+00' WHERE id = %s",
+            (self.photo_id,),
+        )
+        newest, legacy = uuid4(), uuid4()
+        self.connection.execute(
+            """
+            INSERT INTO photos (id, event_id, upload_key, booth_id, origin_event_id, origin_booth_session_id,
+                                created_at, captured_at)
+            VALUES (%s, %s, %s, %s, %s, 'test-session', '2026-12-10 14:00:00+00', '2026-12-10 13:00:00+00'),
+                   (%s, %s, %s, %s, %s, 'test-session', '2026-12-10 12:00:00+00', NULL)
+            """,
+            (newest, self.event_id, uuid4(), booth_id, self.event_id,
+             legacy, self.event_id, uuid4(), booth_id, self.event_id),
+        )
+        latest_url, legacy_url, oldest_url = [
+            f"{self.event_path}/photos/{photo_id}/display" for photo_id in (newest, legacy, self.photo_id)
+        ]
+        capture_time = datetime.fromisoformat("2026-12-10T13:00:00+00:00")
+        for client, path in ((self.guest, self.event_path), (self.admin, f"/admin{self.event_path}/captures")):
+            page = client.get(path).get_data(as_text=True)
+            self.assertLess(page.index(latest_url), page.index(legacy_url))
+            self.assertLess(page.index(legacy_url), page.index(oldest_url))
+            timestamp = re.search(rf'href="{re.escape(latest_url)}" data-capture\s+data-captured-at="([^"]+)"', page)
+            self.assertIsNotNone(timestamp)
+            self.assertEqual(datetime.fromisoformat(timestamp.group(1)), capture_time)
+
+        playlist = f"{self.event_path}/slideshow/photos"
+        self.assertEqual(self.guest.get(playlist).json["photos"], [legacy_url, latest_url, oldest_url])
+        popup = playlist + "?include_latest=1"
+        result = self.guest.get(popup)
+        self.assertEqual(result.json["photos"], [oldest_url, legacy_url, latest_url])
+        self.assertEqual(result.json["latest"], latest_url)
+        self.assertEqual({url: datetime.fromisoformat(value) for url, value in result.json["capture_times"].items()}, {
+            oldest_url: datetime.fromisoformat("2026-12-09T16:00:00+00:00"),
+            latest_url: capture_time,
+        })
+        cached = {"If-None-Match": result.headers["ETag"]}
+        self.assertEqual(self.guest.get(popup, headers=cached).status_code, 304)
+        self.connection.execute("UPDATE photos SET captured_at = captured_at + interval '1 minute' WHERE id = %s", (newest,))
+        changed = self.guest.get(popup, headers=cached)
+        self.assertEqual(changed.status_code, 200)
+        self.assertEqual(
+            datetime.fromisoformat(changed.json["capture_times"][latest_url]),
+            datetime.fromisoformat("2026-12-10T13:01:00+00:00"),
+        )
 
     def test_passwordless_link_and_existing_guest_are_revoked(self):
         photo_path = f"{self.event_path}/photos/{self.photo_id}/thumb"

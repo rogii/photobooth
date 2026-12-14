@@ -13,6 +13,11 @@ function createSlideshow(player, onPhotoChange = () => {}) {
   const interval = player.querySelector("#slide-interval");
   const fullscreen = player.querySelector("#slide-fullscreen");
   const position = player.querySelector("#slide-position");
+  const captureTimeLabel = player.querySelector("[data-slide-capture-time]");
+  const captureTime = captureTimeLabel?.querySelector("time");
+  const captureDateFormat = captureTime && new Intl.DateTimeFormat(document.documentElement.lang || undefined, {
+    dateStyle: "medium", timeStyle: "medium",
+  });
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   const transition = player.dataset.transition;
   const liveSeconds = Number(player.dataset.liveSeconds);
@@ -22,6 +27,7 @@ function createSlideshow(player, onPhotoChange = () => {}) {
   let pendingImage;
   let outgoingImage;
   let photos = [];
+  let captureTimes = {};
   let order = [];
   let index = 0;
   let playing = false;
@@ -115,6 +121,17 @@ function createSlideshow(player, onPhotoChange = () => {}) {
     }
   }
 
+  function showCaptureTime() {
+    if (!captureTime) return;
+    const displayed = liveCard.hidden ? image.getAttribute("src") : liveImage.getAttribute("src");
+    const timestamp = captureTimes[displayed];
+    captureTimeLabel.hidden = !timestamp;
+    if (timestamp) {
+      captureTime.dateTime = timestamp;
+      captureTime.textContent = captureDateFormat.format(new Date(timestamp));
+    }
+  }
+
   function setPlaying(value) {
     playing = value;
     if (playing) following = false;
@@ -196,6 +213,7 @@ function createSlideshow(player, onPhotoChange = () => {}) {
         image.id = "slide-image";
         stage.append(image);
         transitionPhoto(outgoing, direction);
+        showCaptureTime();
         showFeedbackForVisiblePhoto();
       } else if (image.hidden && !livePhoto) {
         message.textContent = messages.loadError;
@@ -220,6 +238,7 @@ function createSlideshow(player, onPhotoChange = () => {}) {
     const photo = order[index];
     showBackground(livePhoto === photo && image.hidden ? undefined : photo, direction);
     showLiveCapture();
+    showCaptureTime();
     message.hidden = Boolean(photo || livePhoto);
     if (!photo && !livePhoto) {
       message.textContent = emptyMessage;
@@ -324,6 +343,7 @@ function createSlideshow(player, onPhotoChange = () => {}) {
         if (!response.ok) throw new Error("Cannot load photos.");
         const data = await response.json();
         if (generation !== run) return;
+        if (data.capture_times) captureTimes = data.capture_times;
         const refreshLive = liveEnabled && requestedLive === liveGeneration && data.live_cursor !== undefined;
         if (refreshLive) {
           liveCursor = data.live_available ? data.live_cursor : null;
@@ -403,6 +423,7 @@ function createSlideshow(player, onPhotoChange = () => {}) {
     if (!livePhoto) return;
     liveCard.hidden = false;
     stage.classList.add("behind-live");
+    showCaptureTime();
     showFeedbackForVisiblePhoto();
     scheduleNext();
   });
@@ -435,10 +456,11 @@ function createSlideshow(player, onPhotoChange = () => {}) {
     }
   });
 
-  function start(photo, preview) {
+  function start(photo, preview, initialCaptureTimes = {}) {
     if (active) stop();
     active = true;
     previewPages = preview;
+    captureTimes = initialCaptureTimes;
     startAt = photo;
     if (photo) {
       photos = preview?.photos ?? [photo];
@@ -462,6 +484,7 @@ function createSlideshow(player, onPhotoChange = () => {}) {
     shuffled = false;
     setLive(false);
     photos = [];
+    captureTimes = {};
     order = [];
     index = 0;
     photoController?.abort();

@@ -1564,7 +1564,7 @@ class PhotoboothService:
             session = self.session
             display_result = self.make_overlaid_photo(result, session)
             self.make_display_image(display_result)
-            self.queue_gallery_capture(result, session, capture_result["captured_at"])
+            self.queue_gallery_capture(result, session, captured_times[0])
             with self.state_lock:
                 self.photo_wall_revision += 1
                 self.gallery_admin.record_capture()
