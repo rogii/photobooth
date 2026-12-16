@@ -83,6 +83,33 @@ def capture_assets(original, primary):
             yield role, path
 
 
+def overlay_history(path):
+    prefix = f"{path.stem}_old"
+    return (
+        candidate for candidate in path.parent.glob(f"*{path.suffix}")
+        if candidate.stem.startswith(prefix) and candidate.stem.removeprefix(prefix).isdigit()
+    )
+
+
+def requeue_capture_overlay(service, queue, sessions, session, primary, revision):
+    session_id = session["id"]
+    names = [primary.name]
+    if primary.parent.name == "deleted":
+        stem, separator, collision = primary.stem.rpartition("__")
+        if separator and collision.isdigit():
+            names.insert(0, stem + primary.suffix)
+    for name in names:
+        receipt = capture_receipt(sessions, session_id, name)
+        if receipt.is_file():
+            metadata = json.loads(receipt.read_text())
+            if str(primary) == (metadata.get("deleted_file") or metadata.get("file")):
+                # A newer overlay can be queued while the previous upload is still in flight.
+                pending = queue / f"overlay-{revision[:12]}-{session_id}-{name}.json"
+                write_job(service, pending, metadata)
+                service.upload_wakeup.set()
+                return
+
+
 def upload_capture(service, endpoint, token, job, sessions):
     metadata = json.loads(job.read_text())
     target = (endpoint, token)
@@ -92,6 +119,9 @@ def upload_capture(service, endpoint, token, job, sessions):
     try:
         original, primary = locate_capture(metadata)
     except FileNotFoundError:
+        if job.name.startswith("overlay-"):
+            job.unlink(missing_ok=True)
+            return
         if api and service.recovery.routed(target, metadata):
             service.recovery.report_transfer_failure(target, api, service.gallery_request, metadata)
         raise

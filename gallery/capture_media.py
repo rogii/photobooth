@@ -2,14 +2,18 @@
 
 import hashlib
 import io
+import os
 import shutil
 import tempfile
+import time
 import zipfile
 from itertools import islice
 from pathlib import Path
 
+import click
 from flask import Response, abort, current_app, jsonify, redirect, render_template, request, send_from_directory, url_for
 from PIL import Image, ImageOps, UnidentifiedImageError
+from werkzeug.exceptions import HTTPException
 from werkzeug.utils import secure_filename
 
 SEQUENCE_FRAMES = ("frame-1", "frame-2", "frame-3", "frame-4")
@@ -42,11 +46,132 @@ def decode_jpeg(stream, preview_size=None):
     return corrected
 
 
-def save_previews(image, directory):
+def save_display_preview(image, destination):
     image.thumbnail((1920, 1920), Image.Resampling.LANCZOS)
-    image.save(directory / "display.jpg", "JPEG", quality=88, optimize=True)
+    image.save(destination, "JPEG", quality=88, optimize=True)
+
+
+def save_previews(image, directory):
+    save_display_preview(image, directory / "display.jpg")
     image.thumbnail((640, 640), Image.Resampling.LANCZOS)
     image.save(directory / "thumb.jpg", "JPEG", quality=82, optimize=True)
+
+
+def composite_overlay(image, png, *, contain=False):
+    with Image.open(io.BytesIO(png)) as source:
+        resize = ImageOps.contain if contain else ImageOps.fit
+        art = resize(source.convert("RGBA"), image.size, Image.Resampling.LANCZOS)
+    background = image.convert("RGBA")
+    background.alpha_composite(art, ((image.width - art.width) // 2, (image.height - art.height) // 2))
+    return background.convert("RGB")
+
+
+def legacy_overlay_preview(directory, original):
+    # Older booth uploads only kept the framed look in the display preview.
+    display = directory / "display.jpg"
+    if not (directory / "overlay.jpg").is_file() and display.is_file():
+        with io.BytesIO() as preview:
+            save_display_preview(original, preview)
+            preview.seek(0)
+            if jpeg_digest(preview) != original_digest(display):
+                return display
+    return None
+
+
+def publish_overlay(staged, directory, *, legacy=None):
+    current = directory / "overlay.jpg"
+    incoming = staged / current.name
+    if current.is_file():
+        if original_digest(current) == original_digest(incoming):
+            if (directory / "display.jpg").is_file() and (directory / "thumb.jpg").is_file():
+                return
+            legacy = None
+        else:
+            legacy = current
+    elif legacy and original_digest(legacy) == original_digest(staged / "display.jpg"):
+        legacy = None
+    if legacy:
+        index = 1
+        while (previous := directory / f"overlay_old{index}.jpg").exists():
+            if previous.samefile(legacy):
+                break
+            index += 1
+        else:
+            # Preserve the previous file while leaving the current path available until replacement.
+            os.link(legacy, previous)
+    for variant in ("display.jpg", "thumb.jpg", "overlay.jpg"):
+        path = staged / variant
+        with path.open("rb") as stream:
+            os.fsync(stream.fileno())
+        path.replace(directory / variant)
+    fd = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def reapply_next_overlay(connection, root, render_historical):
+    candidate = connection.execute(
+        """
+        SELECT photo.id, photo.event_id
+        FROM event_assets AS asset JOIN events AS event ON event.id = asset.event_id
+        JOIN photos AS photo ON photo.event_id = event.id
+        WHERE asset.kind = 'overlay' AND asset.reapply_existing AND event.deleted_at IS NULL
+            AND photo.purged_at IS NULL AND photo.applied_overlay_revision IS DISTINCT FROM asset.revision
+            AND (photo.overlay_retry_at IS NULL OR photo.overlay_retry_at <= now())
+        ORDER BY photo.created_at, photo.id LIMIT 1
+        """
+    ).fetchone()
+    if not candidate:
+        return False
+    with connection.transaction():
+        event = connection.execute(
+            "SELECT id FROM events WHERE id = %s AND deleted_at IS NULL FOR SHARE", (candidate["event_id"],),
+        ).fetchone()
+        if not event:
+            return True
+        capture = connection.execute(
+            """
+            SELECT asset.revision, asset.png, settings.ratio
+            FROM photos AS photo JOIN event_assets AS asset ON asset.event_id = photo.event_id AND asset.kind = 'overlay'
+            LEFT JOIN historical_sessions AS settings ON settings.id = photo.event_id
+                AND photo.source_type = 'historical_import'
+            WHERE photo.id = %s AND photo.event_id = %s AND photo.purged_at IS NULL AND asset.reapply_existing
+                AND photo.applied_overlay_revision IS DISTINCT FROM asset.revision
+                AND (photo.overlay_retry_at IS NULL OR photo.overlay_retry_at <= now())
+            FOR UPDATE OF photo
+            """, (candidate["id"], candidate["event_id"]),
+        ).fetchone()
+        if not capture:
+            return True
+        directory = root / str(candidate["id"])
+        try:
+            with tempfile.TemporaryDirectory(prefix=".upload-", dir=root) as temporary:
+                staged = Path(temporary)
+                legacy = None
+                with (directory / "original.jpg").open("rb") as original:
+                    if capture["ratio"]:
+                        image = render_historical(original, capture["ratio"], capture["png"], "original.jpg", full_size=True)
+                    else:
+                        source = decode_jpeg(original)
+                        image = composite_overlay(source, capture["png"])
+                        legacy = legacy_overlay_preview(directory, source)
+                image.save(staged / "overlay.jpg", "JPEG", quality=92, optimize=True)
+                save_previews(image, staged)
+                publish_overlay(staged, directory, legacy=legacy)
+        except (OSError, ValueError, HTTPException) as error:
+            current_app.logger.error("Could not reapply overlay to capture %s: %s", candidate["id"], error)
+            connection.execute(
+                "UPDATE photos SET overlay_retry_at = now() + interval '10 minutes' WHERE id = %s",
+                (candidate["id"],),
+            )
+        else:
+            connection.execute(
+                "UPDATE photos SET applied_overlay_revision = %s, overlay_retry_at = NULL WHERE id = %s",
+                (capture["revision"], candidate["id"]),
+            )
+    return True
 
 
 def jpeg_digest(stream):
@@ -219,7 +344,20 @@ def stream_zip(entries):
     yield from output.drain()
 
 
-def register_capture_media(app, database, authenticated_booth, event_record, is_admin, check_csrf, audit_action):
+def register_capture_media(app, database, authenticated_booth, event_record, is_admin, check_csrf, audit_action,
+                           render_historical):
+    @app.cli.command("overlay-worker")
+    @click.option("--once", is_flag=True, help="Process at most one capture.")
+    def overlay_worker(once):
+        """Rebuild captures with the session's current overlay."""
+        connection = database()
+        while True:
+            worked = reapply_next_overlay(connection, app.config["MEDIA_ROOT"], render_historical)
+            if once:
+                return
+            if not worked:
+                time.sleep(2)
+
     def photo_record(event_id, photo_id, *, lock=False):
         event_record(event_id)
         row = database().execute(
@@ -262,7 +400,9 @@ def register_capture_media(app, database, authenticated_booth, event_record, is_
             with connection.transaction():
                 capture = connection.execute(
                     """
-                    SELECT photo.purged_at, event.deleted_at FROM photos AS photo JOIN events AS event ON event.id = photo.event_id
+                    SELECT photo.purged_at, event.deleted_at, EXISTS (
+                        SELECT 1 FROM event_assets WHERE event_id = event.id AND kind = 'overlay' AND reapply_existing
+                    ) AS managed_overlay FROM photos AS photo JOIN events AS event ON event.id = photo.event_id
                     WHERE photo.id = %s AND photo.booth_id = %s FOR SHARE OF event FOR UPDATE OF photo
                     """,
                     (photo_id, booth_id),
@@ -273,8 +413,14 @@ def register_capture_media(app, database, authenticated_booth, event_record, is_
                     abort(410)
                 if not directory.is_dir():
                     abort(409, description="Upload the capture original first.")
-                for file in temporary.iterdir():
-                    file.replace(directory / file.name)
+                if role == "overlay":
+                    if not capture["managed_overlay"]:
+                        publish_overlay(temporary, directory)
+                        connection.execute(
+                            "UPDATE photos SET applied_overlay_revision = NULL WHERE id = %s", (photo_id,),
+                        )
+                else:
+                    staged.replace(directory / staged.name)
         return "", 204
 
     @app.get("/api/booth/deletions")
@@ -465,7 +611,13 @@ def register_capture_media(app, database, authenticated_booth, event_record, is_
             primary_name = safe_entry(photo["source_filename"], "capture.jpg")
             capture_id = str(photo["id"])
             # Leave room for the ID and longest suffix within a 255-byte filename.
-            max_stem_length = 255 - len(f"-{capture_id}-original.jpg")
+            directory = root / capture_id
+            history = [
+                file for file in sorted(directory.glob("overlay_old*.jpg"))
+                if file.stem.removeprefix("overlay_old").isdigit()
+            ]
+            longest_suffix = max((len(file.name) for file in history), default=0)
+            max_stem_length = 255 - len(f"-{capture_id}-") - max(len("original.jpg"), longest_suffix)
             stem = primary_name.rsplit(".", 1)[0][:max_stem_length]
             capture_name = f"{stem}-{capture_id}"
             prefix = (f"{event_name}/Imported" if photo["source_type"] == "historical_import"
@@ -474,7 +626,10 @@ def register_capture_media(app, database, authenticated_booth, event_record, is_
                 prefix += "/Deleted"
             for role in capture_files(photo, root):
                 suffix = "framed" if role == "overlay" else role
-                entries.append((root / capture_id / f"{role}.jpg", f"{prefix}/{capture_name}-{suffix}.jpg"))
+                entries.append((directory / f"{role}.jpg", f"{prefix}/{capture_name}-{suffix}.jpg"))
+            for file in history:
+                suffix = file.name.replace("overlay", "framed", 1)
+                entries.append((file, f"{prefix}/{capture_name}-{suffix}"))
         return Response(
             stream_zip(entries), mimetype="application/zip",
             headers={"Content-Disposition": f'attachment; filename="{event_name}.zip"'},

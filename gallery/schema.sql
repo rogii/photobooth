@@ -484,3 +484,6 @@ CREATE OR REPLACE TRIGGER photos_preserve_origin
     BEFORE UPDATE OF booth_id, origin_booth_session_id, origin_event_id, upload_key, source_type,
         import_batch_id, import_sha256 ON photos
     FOR EACH ROW EXECUTE FUNCTION preserve_photo_origin();
+ALTER TABLE event_assets ADD COLUMN IF NOT EXISTS reapply_existing boolean NOT NULL DEFAULT false;
+ALTER TABLE photos ADD COLUMN IF NOT EXISTS applied_overlay_revision text;
+ALTER TABLE photos ADD COLUMN IF NOT EXISTS overlay_retry_at timestamptz;

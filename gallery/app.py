@@ -29,10 +29,11 @@ from account_admin import account_event_ids, register_account_admin
 from backup import register_backup
 from booth_admin import booth_status_rows, register_booth_admin
 from capture_media import (
-    CAPTURE_VIEWS, capture_files, capture_page, capture_tags, decode_jpeg,
+    CAPTURE_VIEWS, capture_files, capture_page, capture_tags, composite_overlay, decode_jpeg,
     find_capture_by_digest, find_legacy_upload, purge_capture, register_capture_media, save_previews,
 )
 from historical_import import register_historical_import
+from historical_media import render_capture
 from localization import LANGUAGES, gallery_language, translate
 from owner_auth import (
     account_for_session, record_account_action, register_owner_commands, session_digest, sign_in_account, username_key,
@@ -221,11 +222,7 @@ def save_photo(upload, media_root, photo_id, overlay):
     corrected = decode_jpeg(upload.stream)
     corrected.thumbnail((1920, 1920), Image.Resampling.LANCZOS)
     if overlay:
-        with Image.open(io.BytesIO(overlay)) as source:
-            overlay_image = ImageOps.fit(source, corrected.size, Image.Resampling.LANCZOS)
-            composited = corrected.convert("RGBA")
-            composited.alpha_composite(overlay_image)
-            corrected = composited.convert("RGB")
+        corrected = composite_overlay(corrected, overlay)
     destination = media_root / str(photo_id)
     destination.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".upload-", dir=media_root) as temporary:
@@ -517,6 +514,8 @@ def create_app():
             """
             SELECT events.id, events.name, events.created_at, events.event_date,
                    events.uploads_closed_at IS NOT NULL AS uploads_closed, event_booths.booth_session_id AS session_id,
+                   (SELECT revision FROM event_assets WHERE event_id = events.id AND kind = 'overlay'
+                    AND reapply_existing AND events.deleted_at IS NULL) AS overlay_reapply,
                    COALESCE((SELECT jsonb_object_agg(kind, revision) FROM event_assets
                              WHERE event_id = events.id), '{}'::jsonb) AS assets
             FROM events LEFT JOIN event_booths ON event_booths.event_id = events.id
@@ -729,9 +728,15 @@ def create_app():
                 created = inserted is not None
                 if created:
                     overlay = connection.execute(
-                        "SELECT png FROM event_assets WHERE event_id = %s AND kind = 'overlay'", (event_id,),
+                        "SELECT png, revision, reapply_existing FROM event_assets WHERE event_id = %s AND kind = 'overlay'",
+                        (event_id,),
                     ).fetchone()
                     save_photo(image, app.config["MEDIA_ROOT"], photo_id, overlay["png"] if overlay else None)
+                    if overlay and overlay["reapply_existing"]:
+                        connection.execute(
+                            "UPDATE photos SET applied_overlay_revision = %s WHERE id = %s",
+                            (overlay["revision"], photo_id),
+                        )
                     publish_upload(connection, event_id, photo_id)
                 else:
                     updated = connection.execute(
@@ -1257,15 +1262,19 @@ def create_app():
                           updated_date or datetime.now(timezone.utc).date()),
                 )
             for kind, png in changes.items():
+                if kind == "overlay" and event is not None and event["is_historical"]:
+                    connection.execute("UPDATE historical_sessions SET overlay = %s WHERE id = %s", (png, event_id))
                 if png is None:
                     connection.execute("DELETE FROM event_assets WHERE event_id = %s AND kind = %s", (event_id, kind))
                 else:
                     connection.execute(
                         """
-                        INSERT INTO event_assets (event_id, kind, revision, png) VALUES (%s, %s, %s, %s)
-                        ON CONFLICT (event_id, kind) DO UPDATE SET revision = EXCLUDED.revision, png = EXCLUDED.png
+                        INSERT INTO event_assets (event_id, kind, revision, png, reapply_existing)
+                        VALUES (%s, %s, %s, %s, %s)
+                        ON CONFLICT (event_id, kind) DO UPDATE SET revision = EXCLUDED.revision,
+                            png = EXCLUDED.png, reapply_existing = EXCLUDED.reapply_existing
                         """,
-                        (event_id, kind, hashlib.sha256(png).hexdigest(), png),
+                        (event_id, kind, hashlib.sha256(png).hexdigest(), png, kind == "overlay" and event is not None),
                     )
         return redirect(url_for("admin"))
 
@@ -1501,7 +1510,8 @@ def create_app():
     def revoke_booth(name):
         cli_booth_action("revoke", name)
 
-    register_capture_media(app, database, authenticated_booth, event_record, is_admin, check_csrf, audit_action)
+    register_capture_media(app, database, authenticated_booth, event_record, is_admin, check_csrf, audit_action,
+                           render_capture)
     register_backup(app, database, is_owner, check_csrf)
     register_booth_admin(app, database, authenticated_booth, is_admin, check_csrf)
     register_owner_commands(app, database)

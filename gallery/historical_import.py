@@ -128,13 +128,14 @@ def publish_batch(connection, batch, prepared, captures, total, duplicates):
                         "INSERT INTO event_assets (event_id, kind, revision, png) VALUES (%s, %s, %s, %s)",
                         (batch["event_id"], kind, hashlib.sha256(image).hexdigest(), image),
                     )
+        overlay_revision = hashlib.sha256(batch["overlay"]).hexdigest() if batch["overlay"] else None
         with connection.cursor() as cursor:
             cursor.executemany(
                 """
                 INSERT INTO photos (id, event_id, upload_key, source_filename, captured_at, import_batch_id,
-                                    import_sha256, source_type)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, 'historical_import')
-                """, captures,
+                                    import_sha256, source_type, applied_overlay_revision)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, 'historical_import', %s)
+                """, [(*capture, overlay_revision) for capture in captures],
             )
         for capture_id, *_ in captures:
             target = root / str(capture_id)
