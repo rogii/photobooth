@@ -35,7 +35,8 @@ from bluetooth_remote import BluetoothRemote
 from gallery_admin import GalleryAdmin
 from gallery_recovery import GalleryRecovery
 from gallery_media import (
-    capture_assets, capture_receipt, capture_sha256, capture_variant_paths, queue_deleted_capture,
+    capture_assets, capture_receipt, capture_sha256, capture_variant_paths, overlay_history, queue_deleted_capture,
+    requeue_capture_overlay,
     sync_gallery_deletions, sync_gallery_purges, sync_gallery_session_purges, sync_local_purges, upload_capture, write_job,
 )
 from wifi import Wifi
@@ -243,6 +244,7 @@ class PhotoboothService:
         if not self.demo:
             threading.Thread(target=self.camera_health_worker, daemon=True, name="camera-health").start()
         threading.Thread(target=self.gallery_worker, daemon=True, name="gallery-events").start()
+        threading.Thread(target=self.overlay_worker, daemon=True, name="session-overlays").start()
         threading.Thread(target=self.upload_worker, daemon=True, name="upload-queue").start()
 
     def set_selfie_connection(self, connected):
@@ -327,6 +329,7 @@ class PhotoboothService:
                 "photo_dir": metadata.get("photo_dir", ""),
                 "overlay": metadata.get("overlay", ""),
                 "overlay_paused": bool(metadata.get("overlay_paused", False)),
+                "overlay_reapply": bool(metadata.get("overlay_reapply", False)),
                 "sort_time": sort_time,
                 "locked": bool(self.locked_session and self.locked_session.get("id") == folder.name),
                 "hidden": bool(metadata.get("hidden", False)),
@@ -366,7 +369,7 @@ class PhotoboothService:
     @staticmethod
     def session_from_item(item):
         keys = (
-            "id", "name", "created_at", "hidden", "photo_dir", "overlay", "overlay_paused",
+            "id", "name", "created_at", "hidden", "photo_dir", "overlay", "overlay_paused", "overlay_reapply",
             "gallery_event_id", "gallery_sync", "origin",
         )
         return {key: item[key] for key in keys if key in item}
@@ -484,6 +487,7 @@ class PhotoboothService:
                     (folder / name).unlink(missing_ok=True)
                 session.pop("overlay", None)
                 session.pop("overlay_paused", None)
+                session.pop("overlay_reapply", None)
             else:
                 if not upload or not upload.filename:
                     raise ValueError("Choose a PNG or WebP overlay image")
@@ -505,6 +509,7 @@ class PhotoboothService:
                     (folder / name).unlink(missing_ok=True)
                 temporary.replace(folder / filename)
                 session["overlay"] = filename
+                session["overlay_reapply"] = True
             (folder / "session.json").write_text(json.dumps(session, ensure_ascii=False, indent=2))
             if self.session and self.session.get("id") == session_id:
                 self.session = session
@@ -542,6 +547,11 @@ class PhotoboothService:
         output_dir = photo.parent / "overlay"
         output_dir.mkdir(parents=True, exist_ok=True)
         output = output_dir / f"{photo.stem}_overlay.jpg"
+        self.render_overlay(photo, overlay_path, output)
+        return output
+
+    @staticmethod
+    def render_overlay(photo, overlay_path, output):
         with Image.open(photo) as source, Image.open(overlay_path) as overlay_source:
             base = ImageOps.exif_transpose(source).convert("RGBA")
             overlay = ImageOps.exif_transpose(overlay_source).convert("RGBA")
@@ -549,7 +559,110 @@ class PhotoboothService:
                 overlay = ImageOps.fit(overlay, base.size, method=Image.Resampling.LANCZOS)
             base.alpha_composite(overlay)
             base.convert("RGB").save(output, format="JPEG", quality=92, optimize=True)
-        return output
+
+    def overlay_for_reapply(self, session):
+        shared = self.gallery_asset_path(session, "overlay")
+        if shared:
+            if self.gallery_asset_manifest(shared.parent).get("overlay_reapply") == shared.stem.removeprefix("overlay-"):
+                return shared, False
+        elif session["overlay_reapply"] and session["overlay"] in ("overlay.png", "overlay.webp"):
+            return SESSIONS / session["id"] / session["overlay"], True
+        return None, False
+
+    def reapply_session_overlay(self, session):
+        session_id = session["id"]
+        folder = SESSIONS / session_id
+        overlay, local = self.overlay_for_reapply(session)
+        if not overlay or not overlay.is_file():
+            return
+        stamp = overlay.stat().st_mtime_ns
+        revision = capture_sha256(overlay)
+        completed = folder / "applied-overlay"
+        if completed.is_file() and completed.read_text() == revision:
+            return
+        root = self.session_photo_dir(session)
+        if root.is_symlink() or folder.is_symlink():
+            return
+        photos = self.local_admin_photos(session_id)[1] + self.local_admin_photos(session_id, deleted=True)[1]
+        progress = folder / "overlay-progress.json"
+        state = self._read_session_file(progress) or {}
+        processed = set(state.get("photos", [])) if state.get("revision") == revision else set()
+        failed = False
+        for item in photos:
+            relative = item["relative_path"]
+            if relative in processed:
+                continue
+            photo = root / relative
+            output = photo.parent / "overlay" / f"{photo.stem}_overlay.jpg"
+            try:
+                # Render without the lock so the kiosk can accept captures during a sweep.
+                with tempfile.TemporaryDirectory(prefix=".overlay-", dir=folder) as temporary:
+                    staged = Path(temporary) / output.name
+                    self.render_overlay(photo, overlay, staged)
+                    with self.state_lock:
+                        if self.stop_event.is_set() or self.busy or not folder.is_dir():
+                            return
+                        if not photo.is_file():
+                            return
+                        if photo.resolve() != photo or output.parent.resolve() != output.parent:
+                            raise ValueError("Invalid capture path")
+                        if self.overlay_for_reapply(session) != (overlay, local) or overlay.stat().st_mtime_ns != stamp:
+                            return
+                        previous = self.photo_display_path(photo)
+                        if previous == photo:
+                            original = photo
+                            stem, separator, collision = photo.stem.rpartition("__")
+                            if photo.parent.name == "deleted" and separator and collision.isdigit():
+                                original = root / (stem + photo.suffix)
+                            previous = next((path for role, path in capture_assets(original, photo)
+                                             if role == "overlay"), photo)
+                        if previous.is_symlink() or previous.resolve() != previous:
+                            raise ValueError("Invalid previous overlay path")
+                        if previous == photo or capture_sha256(previous) != capture_sha256(staged):
+                            output.parent.mkdir(exist_ok=True)
+                            sync_path(staged)
+                            if previous != photo:
+                                index = 1
+                                while (old := previous.with_stem(f"{previous.stem}_old{index}")).exists():
+                                    if old.samefile(previous):
+                                        break
+                                    index += 1
+                                else:
+                                    os.link(previous, old)
+                            staged.replace(output)
+                            sync_path(output.parent)
+                            if previous not in (photo, output):
+                                previous.unlink(missing_ok=True)
+                                sync_path(previous.parent)
+                            if (self.recent_photo and self.recent_photo_session_id == session_id
+                                    and self.recent_photo_version == photo.name):
+                                self.make_display_image(output)
+                            self.photo_wall_revision += 1
+                        if local:
+                            requeue_capture_overlay(self, UPLOAD_QUEUE, SESSIONS, session, photo, revision)
+                        processed.add(relative)
+                        write_job(self, progress, {"revision": revision, "photos": sorted(processed)})
+            except (OSError, ValueError, Image.DecompressionBombError) as error:
+                if photo.is_file():
+                    failed = True
+                    print(f"Session overlay pending for {photo.name}: {error}")
+        if not failed:
+            with self.state_lock:
+                if folder.is_dir() and overlay.is_file() and overlay.stat().st_mtime_ns == stamp:
+                    self.write_gallery_file(completed, revision.encode())
+                    progress.unlink(missing_ok=True)
+
+    def overlay_worker(self):
+        while not self.stop_event.is_set():
+            if not self.busy:
+                for session in self.list_sessions(include_hidden=True):
+                    if self.stop_event.is_set() or self.busy:
+                        break
+                    try:
+                        self.reapply_session_overlay(session)
+                    except (OSError, ValueError) as error:
+                        print(f"Session overlay pending for {session['id']}: {error}")
+            self.stop_event.wait(10)
 
     @staticmethod
     def photo_display_path(photo):
@@ -750,6 +863,8 @@ class PhotoboothService:
                 if len(group_relative.parts) == 1 and group_relative.suffix.lower() in (".jpg", ".jpeg"):
                     original = root / group_relative
                     for role, variant in capture_variant_paths(original, original):
+                        if role == "overlay":
+                            group["paths"].update(old.relative_to(root) for old in overlay_history(variant))
                         if variant.is_file() and not variant.is_symlink():
                             group["paths"].add(variant.relative_to(root))
                             if role == "overlay":
@@ -775,7 +890,10 @@ class PhotoboothService:
                 while any(path.exists() or path.is_symlink() for path in destinations.values()):
                     index += 1
                     destinations = {
-                        relative: deleted_root / relative.with_name(f"{relative.stem}__{index}{relative.suffix}")
+                        relative: deleted_root / relative.with_stem(
+                            re.sub(r"(_old\d+)?$", lambda match: f"__{index}{match[0]}", relative.stem, count=1)
+                            if relative.parent.name in {"overlay", "overlays"} else f"{relative.stem}__{index}"
+                        )
                         for relative in group["paths"]
                     }
                 group_moved = False
@@ -870,6 +988,7 @@ class PhotoboothService:
             paths.add(path)
             if role == "overlay":
                 paths.add(path.with_suffix(path.suffix + ".overlay.json"))
+                paths.update(overlay_history(path))
         data_root = DATA.resolve()
         paths = {data_root / path.relative_to(DATA) if DATA in path.parents else path for path in paths}
         paths = {path for path in paths if path.is_file() or path.is_symlink()}
@@ -1012,7 +1131,12 @@ class PhotoboothService:
         for path in files:
             display = self.photo_display_path(path)
             relative = display.relative_to(folder).as_posix()
-            result.append({"name": path.name, "url": f"/api/photos/{folder.name}/{relative}"})
+            try:
+                version = display.stat().st_mtime_ns
+            except FileNotFoundError:
+                continue
+            url = f"/api/photos/{folder.name}/{relative}?v={version}"
+            result.append({"name": path.name, "url": url})
         return result
 
     @staticmethod
@@ -1999,6 +2123,9 @@ class PhotoboothService:
 
     def sync_gallery_assets(self, endpoint, token, event):
         assets = event.get("assets", {})
+        manifest = {**assets}
+        if event.get("overlay_reapply") and event["overlay_reapply"] == assets.get("overlay"):
+            manifest["overlay_reapply"] = event["overlay_reapply"]
         event_id = str(uuid.UUID(event["id"]))
         folder = GALLERY_BRANDING / event_id
         existing = self.gallery_asset_manifest(folder)
@@ -2013,18 +2140,19 @@ class PhotoboothService:
             if len(content) > 8 * 1024 * 1024 or hashlib.sha256(content).hexdigest() != revision:
                 raise ValueError("Gallery branding download was incomplete")
             downloads[kind] = content
-        if assets == existing and not downloads:
+        if manifest == existing and not downloads:
             return
         with self.state_lock:
             target, events = self.gallery_catalog
             latest = next((item for item in events if item["id"] == event_id), None)
             if (self.busy or target != (endpoint, token) or target != self.gallery_target()
-                    or not latest or latest.get("assets", {}) != assets):
+                    or not latest or latest.get("assets", {}) != assets
+                    or latest.get("overlay_reapply") != event.get("overlay_reapply")):
                 raise ValueError("Gallery branding changed while syncing")
             folder.mkdir(parents=True, exist_ok=True)
             for kind, content in downloads.items():
                 self.write_gallery_file(folder / f"{kind}-{assets[kind]}.png", content)
-            self.write_gallery_file(folder / "assets.json", json.dumps(assets).encode())
+            self.write_gallery_file(folder / "assets.json", json.dumps(manifest).encode())
             for kind, revision in existing.items():
                 if (kind in {"logo", "overlay"} and assets.get(kind) != revision
                         and isinstance(revision, str) and re.fullmatch(r"[a-f0-9]{64}", revision)):

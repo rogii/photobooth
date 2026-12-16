@@ -1,9 +1,12 @@
 from datetime import datetime
+import hashlib
+import io
 import os
 from pathlib import Path
 import re
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -92,6 +95,75 @@ class EventSharingTests(unittest.TestCase):
     def redeem(self, link, client=None):
         client = client or self.guest
         return client.post(link.path, data={"csrf": self.csrf(client), "token": link.fragment})
+
+    def test_editing_overlay_rebuilds_previews_from_original_and_archives_previous_versions(self):
+        from owner_auth import session_digest
+
+        directory = self.app.config["MEDIA_ROOT"] / str(self.photo_id)
+        Image.new("RGB", (20, 20), "white").save(directory / "original.jpg")
+        original = (directory / "original.jpg").read_bytes()
+        Image.new("RGB", (20, 20), "black").save(directory / "display.jpg")
+        initial = (directory / "display.jpg").read_bytes()
+        event_editor = f"/admin/events/{self.event_id}/edit"
+        display_id = uuid4()
+        token = "c" * 43
+        self.connection.execute(
+            "INSERT INTO tv_displays (id, name, layout, credential_hash) VALUES (%s, 'Overlay TV', 'grid4', %s)",
+            (display_id, session_digest("b" * 43)),
+        )
+        self.connection.execute(
+            "INSERT INTO tv_assignments (display_id, event_id) VALUES (%s, %s)", (display_id, self.event_id),
+        )
+        self.connection.execute(
+            "INSERT INTO tv_device_reports (display_id, credential_hash) VALUES (%s, %s)",
+            (display_id, session_digest(token)),
+        )
+        tv_headers = {"Authorization": f"Bearer {token}"}
+        old_tv_photo = self.guest.get("/tv/sync", headers=tv_headers).json["photos"][0]
+
+        def set_overlay(color):
+            artwork = Image.new("RGBA", (20, 20))
+            artwork.paste(color, (0, 0, 10, 20))
+            upload = io.BytesIO()
+            artwork.save(upload, "PNG")
+            upload.seek(0)
+            response = self.admin.post(event_editor, data={
+                "csrf": self.csrf(self.admin), "name": "Private event", "overlay": (upload, "overlay.png"),
+            })
+            self.assertEqual(response.status_code, 302)
+            result = self.app.test_cli_runner().invoke(args=["overlay-worker", "--once"])
+            self.assertEqual(result.exit_code, 0, result.exception)
+
+        set_overlay("red")
+        red = (directory / "overlay.jpg").read_bytes()
+        self.assertEqual((directory / "overlay_old1.jpg").read_bytes(), initial)
+        set_overlay("blue")
+        self.assertEqual((directory / "overlay_old2.jpg").read_bytes(), red)
+        self.assertEqual((directory / "original.jpg").read_bytes(), original)
+        for variant in ("overlay", "display", "thumb"):
+            with Image.open(directory / f"{variant}.jpg") as image:
+                self.assertGreater(image.getpixel((4, 10))[2], 230)
+                self.assertGreater(min(image.getpixel((16, 10))), 230)
+        new_tv_photo = self.guest.get("/tv/sync", headers=tv_headers).json["photos"][0]
+        for key, variant in (("image", "display"), ("tile", "thumb")):
+            self.assertNotEqual(new_tv_photo[key], old_tv_photo[key])
+            with self.guest.get(new_tv_photo[key], headers=tv_headers) as response:
+                self.assertEqual(response.data, (directory / f"{variant}.jpg").read_bytes())
+
+        current = (directory / "overlay.jpg").read_bytes()
+        set_overlay("blue")
+        self.assertFalse((directory / "overlay_old3.jpg").exists())
+        self.connection.execute("UPDATE booths SET token_hash = %s", (hashlib.sha256(b"overlay-test-booth").digest(),))
+        stale = self.guest.put(f"/api/booth/captures/{self.photo_id}/assets/overlay", data=red, headers={
+            "Authorization": "Bearer overlay-test-booth", "Content-Type": "image/jpeg",
+        })
+        self.assertEqual(stale.status_code, 204)
+        self.assertEqual((directory / "overlay.jpg").read_bytes(), current)
+
+        with self.admin.get(f"/admin/events/{self.event_id}/download") as response:
+            with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
+                self.assertEqual(sum(name.endswith(("-framed_old1.jpg", "-framed_old2.jpg"))
+                                     for name in archive.namelist()), 2)
 
     def test_signed_in_admin_can_browse_public_events_without_management_controls(self):
         self.connection.execute("UPDATE events SET is_public = true WHERE id = %s", (self.event_id,))

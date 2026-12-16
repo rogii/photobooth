@@ -16,7 +16,7 @@ import zlib
 from PIL import Image, ImageOps
 from werkzeug.exceptions import HTTPException
 
-from capture_media import decode_jpeg, save_previews
+from capture_media import composite_overlay, decode_jpeg, save_previews
 
 WEB_ARCHIVE_LIMIT = 20 * 1024**2
 INBOX_ARCHIVE_LIMIT = 8 * 1024**3
@@ -189,9 +189,9 @@ def capture_time(stream, event_date):
     return fallback
 
 
-def render_capture(stream, ratio, overlay, filename):
+def render_capture(stream, ratio, overlay, filename, *, full_size=False):
     try:
-        image = decode_jpeg(stream, preview_size=(1920, 1920))
+        image = decode_jpeg(stream, preview_size=None if full_size else (1920, 1920))
     except (HTTPException, OSError, ValueError, SyntaxError, struct.error) as exc:
         raise ImportProblem(f"Invalid or oversized JPEG: {filename[:250]!r}") from exc
     finally:
@@ -201,13 +201,10 @@ def render_capture(stream, ratio, overlay, filename):
         numerator, denominator = map(int, ratio.split(":"))
         crop = min(width, max(1, height * numerator // denominator)), min(height, max(1, width * denominator // numerator))
         image = ImageOps.fit(image, crop, Image.Resampling.LANCZOS)
-    image.thumbnail((1920, 1920), Image.Resampling.LANCZOS)
+    if not full_size:
+        image.thumbnail((1920, 1920), Image.Resampling.LANCZOS)
     if overlay:
-        with Image.open(io.BytesIO(overlay)) as source:
-            art = ImageOps.contain(source.convert("RGBA"), image.size, Image.Resampling.LANCZOS)
-        background = image.convert("RGBA")
-        background.alpha_composite(art, ((image.width - art.width) // 2, (image.height - art.height) // 2))
-        image = background.convert("RGB")
+        image = composite_overlay(image, overlay, contain=True)
     return image
 
 

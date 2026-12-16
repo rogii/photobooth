@@ -15,7 +15,7 @@ from localization import translate
 from owner_auth import session_digest
 from tv_power import admin_power_status, authorized_report, claim_digest, offer_power, register_tv_power, report_digest
 from tv_rotation import advance_playback, candidates, eligible_photo, estimated_shares, visible_grid_ids
-from tv_sync import register_tv_sync, update_player_status
+from tv_sync import preview_url, register_tv_sync, update_player_status
 
 PAIR_COOKIE = "photobooth_tv_pair"
 DEVICE_COOKIE = "photobooth_tv_device"
@@ -176,12 +176,13 @@ def tv_event_for_photo(connection, photo_id):
     ).fetchone()
 
 
-def grid_board(event, photo_ids, hold):
+def grid_board(event, photo_ids, hold, root):
     return {
         "name": event["name"],
         "hold": hold,
         "logo": url_for("tv_event_logo", event_id=event["id"], revision=event["logo"]) if event["logo"] else None,
-        "tiles": [{"id": photo_id, "url": url_for("tv_tile", photo_id=photo_id)} for photo_id in photo_ids],
+        "tiles": [{"id": photo_id, "url": preview_url(root, photo_id, "thumb.jpg", "tv_tile")
+                   or url_for("tv_tile", photo_id=photo_id)} for photo_id in photo_ids],
     }
 
 
@@ -308,6 +309,7 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
 
     @app.post("/tv/state")
     def tv_state():
+        root = app.config["MEDIA_ROOT"]
         payload = json_request()
         current_id = optional_uuid(payload.get("current"))
         backdrop_id = optional_uuid(payload.get("backdrop"))
@@ -339,7 +341,7 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
             qr_corner = display["event_qr_corner"]
             qr_enabled = qr_corner != "off"
             active_event = tv_event_for_photo(connection, playback["photo_id"]) if grid_ids or qr_enabled else None
-            board = grid_board(active_event, grid_ids, hold) if active_event and grid_ids else None
+            board = grid_board(active_event, grid_ids, hold, root) if active_event and grid_ids else None
             qr_revision = event_qr_revision(active_event) if qr_enabled else None
             event_qr = {
                 "corner": qr_corner,
@@ -359,8 +361,10 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
             power=power,
             event_id=assignment["event_id"] if assignment else None, slide_seconds=display["slide_seconds"],
             current_allowed=current is not None, backdrop_allowed=backdrop_allowed,
-            photo_url=url_for("tv_photo", photo_id=photo_id) if photo_id else None,
-            buffer_photo_url=url_for("tv_photo", photo_id=buffer_photo_id) if buffer_photo_id else None,
+            photo_url=(preview_url(root, photo_id, "display.jpg", "tv_photo")
+                       or url_for("tv_photo", photo_id=photo_id)) if photo_id else None,
+            buffer_photo_url=(preview_url(root, buffer_photo_id, "display.jpg", "tv_photo")
+                              or url_for("tv_photo", photo_id=buffer_photo_id)) if buffer_photo_id else None,
         )
 
     @app.post("/tv/device-link")

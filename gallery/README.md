@@ -114,10 +114,12 @@ sudo -u photobooth_gallery galleryctl init-db
 sudo -u photobooth_gallery galleryctl setup-owner
 sudo -u photobooth_gallery galleryctl verify-owner
 sudo install -m 0644 gallery/deploy/photobooth-gallery.service gallery/deploy/photobooth-gallery-import.service \
+  gallery/deploy/photobooth-gallery-overlay.service \
   gallery/deploy/photobooth-gallery-backup.service gallery/deploy/photobooth-gallery-backup.timer \
   /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now photobooth-gallery photobooth-gallery-import.service photobooth-gallery-backup.timer
+sudo systemctl enable --now photobooth-gallery photobooth-gallery-import.service \
+  photobooth-gallery-overlay.service photobooth-gallery-backup.timer
 curl --fail http://127.0.0.1:8000/healthz
 ```
 
@@ -191,7 +193,7 @@ In **Manage events**, choose **Prepare an event**. Enter the event name, choose 
 
 Uploads from registered booths also appear in the shared library. Choose **Manage logos** to remove an uploaded logo from the library and from connected booth selectors. Existing events keep their saved branding. To clear an event's logo, choose **No logo** in **Edit event and branding**.
 
-Registered booths can join the prepared event immediately. The booth downloads the branding when first joining and keeps its copy for offline use. The logo appears in the booth's footer and on the event's Gallery page. The shared overlay applies to newly captured booth previews and newly uploaded Gallery photos. Both systems retain original captures. **Edit event and branding** updates the name or assets for the event. Connected booths refresh their local copy when idle. Removing a Gallery asset restores the booth's local artwork if configured. Existing photo previews keep the artwork applied when they were created.
+Registered booths can join the prepared event immediately. The booth downloads the branding when first joining and keeps its copy for offline use. The logo appears in the booth's footer and on the event's Gallery page. Upload a new overlay through **Edit event and branding** to apply it to existing and future captures. Gallery rebuilds finished photos and collages from their stored originals in the background. Paired TVs pick up the refreshed previews, and connected booths rebuild the captures they still have when idle. Gallery and booths retain the originals and archive previous overlays with numbered suffixes such as `_old1` and `_old2`. Gallery includes those versions in the event ZIP. Removing a Gallery asset restores the booth's local artwork if configured.
 
 ### Import a historical session
 
@@ -230,7 +232,7 @@ Upload under a temporary suffix so Gallery cannot select a partial transfer. Onc
 #### Add captures to an existing import
 
 1. From the historical event in **Manage events**, choose **Add captures**, then pick one browser ZIP or a ZIP from the SCP inbox.
-2. Review and start the batch. It uses the original crop and overlay settings even if the event branding changed later. The event date, visibility and TV assignments stay as configured.
+2. Review and start the batch. It uses the original crop ratio and the session's current overlay.
 3. Each batch skips byte-identical originals already in the event or repeated in its ZIP, including photos in Deleted. A purged photo stays excluded unless an Admin selects **Allow reimporting permanently deleted photos** for the new batch.
 4. Published captures join regular TV rotation using the historical event date for event weighting.
 
