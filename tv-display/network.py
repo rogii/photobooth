@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Manage the TV's Wi-Fi and expose a restricted local control socket."""
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -12,6 +13,8 @@ import tempfile
 import time
 import uuid
 
+from settings import GALLERY_CHECK_INTERVAL, read_gallery_urls
+
 INTERFACE = "wlan0"
 SOCKET = Path("/run/photobooth-tv-network/control")
 HOTSPOT_ID = "bb450d0f-1334-434d-877e-32cf10ebcc5f"
@@ -20,8 +23,12 @@ PORT = 8780
 PROFILE_DIR = Path("/etc/NetworkManager/system-connections")
 SECRET_FILE = Path("/var/lib/photobooth-tv-network/hotspot")
 JOIN_GRACE = 40
+RECONNECT_JOIN_GRACE = 60
 POLL_INTERVAL = 5
 HOTSPOT_RETRY_INTERVAL = 60
+INTERNET_RECONNECT_INTERVAL = 300
+INTERNET_FAILURE_LIMIT = 2
+INTERNET_CHECK_URL = "https://connectivitycheck.gstatic.com/generate_204"
 
 
 def nmcli(*args, wait=8, required=True):
@@ -34,22 +41,45 @@ def nmcli(*args, wait=8, required=True):
     return result
 
 
-def connection_type():
+def connection_state():
     active = nmcli("-t", "-e", "no", "-f", "UUID,TYPE,DEVICE,STATE", "connection", "show", "--active")
     return classify_connections(active.stdout)
 
 
 def classify_connections(active):
     hotspot = False
+    wifi = None
+    connected = False
     for line in active.splitlines():
         profile, kind, device, state = line.split(":", 3)
         if state != "activated":
             continue
         if profile == HOTSPOT_ID and device == INTERFACE:
             hotspot = True
+        elif device == INTERFACE and kind in {"802-11-wireless", "wifi"}:
+            wifi = profile
         elif device and kind in {"802-11-wireless", "802-3-ethernet", "wifi", "ethernet"}:
-            return "connected"
-    return "hotspot" if hotspot else "connecting"
+            connected = True
+    if connected or wifi:
+        return "connected", None if connected else wifi
+    return ("hotspot" if hotspot else "connecting"), None
+
+
+def https_status(url):
+    try:
+        result = subprocess.run(
+            ["curl", "--disable", "--noproxy", "*", "--interface", INTERFACE, "--max-time", "4",
+             "--silent", "--output", os.devnull, "--write-out", "%{http_code}", "--", url],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def internet_reachable(gallery_health):
+    # A working Gallery or an independent HTTPS response is enough to keep Wi-Fi up.
+    return https_status(gallery_health) == "200" or https_status(INTERNET_CHECK_URL) == "204"
 
 
 def saved_wifi_profiles():
@@ -134,6 +164,13 @@ class Network:
         self.retry_at = time.monotonic() + JOIN_GRACE
         self.hotspot_retry_at = None
         self.attempted_profiles = set()
+        self.internet_target = None
+        self.internet_check_at = 0
+        self.internet_reconnect_at = 0
+        self.internet_reconnect_target = None
+        self.internet_failures = 0
+        self.internet_probe = None
+        self.probes = ThreadPoolExecutor(max_workers=1, thread_name_prefix="wifi-probe")
 
     def snapshot(self):
         state = {"mode": self.mode, "error": self.error}
@@ -171,7 +208,7 @@ class Network:
             try:
                 nmcli("connection", "up", "uuid", profile, "ifname", INTERFACE, wait=15)
             except (OSError, subprocess.SubprocessError):
-                self.mode = connection_type()
+                self.mode, _ = connection_state()
                 if self.mode == "connecting":
                     self.start_hotspot()
             else:
@@ -198,6 +235,53 @@ class Network:
             raise
         self.mode = "connected"
 
+    def check_internet(self, profile):
+        urls = read_gallery_urls() if profile else None
+        target = (profile, urls[1]) if urls else None
+        now = time.monotonic()
+        if target != self.internet_target:
+            self.internet_target = target
+            self.internet_probe = None
+            self.internet_check_at = now
+            self.internet_failures = 0
+        if target is None:
+            return
+        if self.internet_probe is None:
+            if now >= self.internet_check_at:
+                self.internet_probe = self.probes.submit(internet_reachable, target[1])
+                self.internet_check_at = now + GALLERY_CHECK_INTERVAL
+            return
+        if not self.internet_probe.done():
+            return
+        reachable = self.internet_probe.result()
+        self.internet_probe = None
+        if reachable:
+            if self.internet_failures or self.internet_reconnect_target == target:
+                print("Wi-Fi connectivity is working again.", flush=True)
+            self.internet_failures = 0
+            self.internet_reconnect_target = None
+            return
+
+        self.internet_failures += 1
+        if self.internet_failures == 1:
+            print("Wi-Fi is connected but Gallery and the internet probe are unreachable.", flush=True)
+        if self.internet_failures < INTERNET_FAILURE_LIMIT or now < self.internet_reconnect_at:
+            return
+        mode = nmcli("-g", "802-11-wireless.mode", "connection", "show", "uuid", profile)
+        self.internet_reconnect_at = now + INTERNET_RECONNECT_INTERVAL
+        if mode.stdout.strip() not in {"", "infrastructure"}:
+            return
+        print(f"Reconnecting Wi-Fi profile {profile} after failed connectivity checks.", flush=True)
+        self.internet_reconnect_target = target
+        try:
+            nmcli("connection", "down", "uuid", profile, required=False)
+            nmcli("connection", "up", "uuid", profile, "ifname", INTERFACE, wait=0)
+        finally:
+            now = time.monotonic()
+            self.retry_at = now + RECONNECT_JOIN_GRACE
+            self.internet_check_at = now + GALLERY_CHECK_INTERVAL
+        print("Requested Wi-Fi reactivation from NetworkManager.", flush=True)
+
     def tick(self):
         if self.pending is not None:
             action, credentials, ready_at = self.pending
@@ -215,7 +299,7 @@ class Network:
                     self.start_hotspot()
             return
 
-        mode = connection_type()
+        mode, profile = connection_state()
         if mode == "connected":
             if self.mode == "hotspot":
                 nmcli("connection", "down", "uuid", HOTSPOT_ID, required=False)
@@ -224,6 +308,7 @@ class Network:
             self.attempted_profiles.clear()
             self.error = ""
         self.mode = mode
+        self.check_internet(profile)
         if mode == "hotspot":
             if self.hotspot_retry_at is None:
                 self.hotspot_retry_at = time.monotonic() + HOTSPOT_RETRY_INTERVAL

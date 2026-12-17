@@ -56,7 +56,7 @@ case "$(uname -m)" in
   armv6*) BROWSER=cog ;;
 esac
 apt-get update
-apt-get install -y --no-install-recommends ca-certificates "$BROWSER" dbus-user-session dnsmasq-base fonts-dejavu-core labwc libpam-systemd network-manager python3 python3-qrcode sudo
+apt-get install -y --no-install-recommends ca-certificates "$BROWSER" curl dbus-user-session dnsmasq-base fonts-dejavu-core labwc libpam-systemd network-manager python3 python3-qrcode sudo
 
 if ! getent passwd "$KIOSK_USER" >/dev/null; then
   useradd --create-home --home-dir "$KIOSK_HOME" --user-group --shell /bin/sh "$KIOSK_USER"
@@ -74,6 +74,8 @@ install -d -m 0755 "$PROGRAM_DIR/player-static"
 install -m 0644 "$SOURCE_DIR/../gallery/static/tv-display.css" "$SOURCE_DIR/../gallery/static/tv-display.js" \
   "$SOURCE_DIR/../gallery/static/tv-grid.js" "$PROGRAM_DIR/player-static/"
 install -m 0644 "$SOURCE_DIR/systemd/photobooth-tv-network.service" "$SOURCE_DIR/systemd/photobooth-tv-portal.service" /etc/systemd/system/
+install -d -m 0755 /etc/systemd/journald.conf.d
+install -m 0644 "$SOURCE_DIR/systemd/90-photobooth-persistent.conf" /etc/systemd/journald.conf.d/
 install -m 0644 "$SOURCE_DIR/labwc/autostart" "$CONFIG_DIR/labwc/autostart"
 install -m 0644 "$SOURCE_DIR/labwc/rc.xml" "$CONFIG_DIR/labwc/rc.xml"
 install -m 0644 "$SOURCE_DIR/systemd/getty.conf" "$GETTY_DROP_IN"

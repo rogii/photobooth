@@ -16,6 +16,7 @@
     const qrImage = document.getElementById("tv-event-qr-image");
     const refreshMs = 2500;
     const authorizationMs = 30000;
+    const connectionWarningMs = 10 * 60 * 1000;
     let pairing = false;
     let revision = null;
     let shown = null;
@@ -29,6 +30,7 @@
     let authorizationTimer;
     let refreshTimer;
     let connectionTimer;
+    let disconnectedAt = null;
     let syncRetryAt = null;
     let busy = false;
     const device = /^#device=([a-f0-9]{64})$/.exec(window.location.hash)?.[1];
@@ -153,6 +155,12 @@
             return Math.min(refreshMs, Math.max(50, advanceAt - Date.now()));
         }
         return refreshMs;
+    }
+
+    function updateConnectionWarning(disconnected) {
+        const now = performance.now();
+        disconnectedAt = disconnected ? (disconnectedAt ?? now) : null;
+        connection.hidden = disconnectedAt === null || now - disconnectedAt < connectionWarningMs;
     }
 
     function schedule(delay) {
@@ -426,6 +434,7 @@
         });
         if (result === 401 || result === 403) {
             deviceLinked = false;
+            syncRetryAt = null;
             expireAuthorization();
             pairing = true;
             return 0;
@@ -514,12 +523,12 @@
         let delay = refreshMs;
         try {
             delay = pairing ? await refreshPairing() : await refreshPlayback();
-            connection.hidden = syncRetryAt === null;
+            updateConnectionWarning(syncRetryAt !== null);
         } catch {
             reconnect = true;
             syncRetryAt = null;
             clearBuffer();
-            connection.hidden = false;
+            updateConnectionWarning(true);
             if (!shown || Date.now() >= authorizedUntil) {
                 expireAuthorization();
             }
