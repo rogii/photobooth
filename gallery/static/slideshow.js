@@ -7,6 +7,7 @@ function createSlideshow(player, onPhotoChange = () => {}) {
   const next = player.querySelector("#slide-next");
   const play = player.querySelector("#slide-play");
   const popup = player.hasAttribute("data-popup-slideshow");
+  const dialog = popup ? player.closest("dialog") : null;
   const shuffle = player.querySelector("#slide-shuffle");
   const live = player.querySelector("#slide-live");
   const interval = player.querySelector("#slide-interval");
@@ -180,6 +181,7 @@ function createSlideshow(player, onPhotoChange = () => {}) {
       outgoingImage?.remove();
       image.hidden = true;
       image.removeAttribute("src");
+      dialog?.style.removeProperty("--capture-ratio");
       return;
     }
     const alt = format(messages.photo, {number: index + 1, total: order.length});
@@ -208,6 +210,7 @@ function createSlideshow(player, onPhotoChange = () => {}) {
         image = incoming;
         image.id = "slide-image";
         stage.append(image);
+        dialog?.style.setProperty("--capture-ratio", image.naturalWidth / image.naturalHeight);
         transitionPhoto(outgoing, direction);
         showCaptureTime();
         notifyVisiblePhoto();
@@ -431,7 +434,7 @@ function createSlideshow(player, onPhotoChange = () => {}) {
   }
   document.addEventListener("keydown", (event) => {
     if (!active || event.defaultPrevented) return;
-    if (popup && !player.closest("dialog").contains(event.target)) return;
+    if (dialog && !dialog.contains(event.target)) return;
     if (isFullscreen()) revealControls();
     if (viewportFullscreen && event.key === "Escape") {
       event.preventDefault();

@@ -145,7 +145,11 @@ nav { margin-top: 1.5rem; }
   padding: 0;
 }
 .capture-viewer::backdrop, .capture-report::backdrop { background: #08090ac2; backdrop-filter: blur(8px); }
-.capture-viewer { width: min(72rem, 100%); }
+.capture-viewer {
+  --capture-ratio: 1.7778;
+  --capture-image-width: calc(max(4rem, 100dvh - 8rem) * var(--capture-ratio));
+  width: min(72rem, max(18rem, var(--capture-image-width) + 1.5rem + 2px));
+}
 .capture-report { width: min(28rem, 100%); }
 .capture-report textarea {
   background: #21252a;
@@ -160,12 +164,12 @@ nav { margin-top: 1.5rem; }
 .capture-report-actions { display: flex; flex-wrap: wrap; gap: .45rem; justify-content: flex-end; }
 body:has(.capture-viewer[open]) { overflow: hidden; }
 .capture-viewer-content { display: grid; gap: .65rem; padding: .75rem; }
-.capture-viewer .slideshow {
-  display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
-  height: min(56rem, calc(100dvh - 2.5rem));
+.capture-viewer .slideshow-frame {
+  width: min(100%, var(--capture-image-width));
+  height: auto;
+  aspect-ratio: var(--capture-ratio);
+  margin-inline: auto;
 }
-.capture-viewer .slideshow-frame { height: auto; }
 .capture-viewer button:is(:disabled, [aria-disabled="true"]) { cursor: default; opacity: .6; }
 .capture-viewer button.capture-overlay-button {
   position: absolute;
