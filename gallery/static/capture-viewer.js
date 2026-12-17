@@ -6,6 +6,7 @@ const captureTimes = Object.fromEntries(
 );
 const upvote = viewer.querySelector("[data-upvote]");
 const report = viewer.querySelector("[data-report]");
+const download = viewer.querySelector("[data-download]");
 const reportDialog = document.querySelector("[data-report-dialog]");
 const reportForm = reportDialog.querySelector("[data-report-form]");
 const reportReason = reportForm.elements.reason;
@@ -48,6 +49,18 @@ async function changeFeedbackPhoto(photo) {
     if (displayedPhoto === photo) renderFeedback();
 }
 
+function changeDisplayedPhoto(photo, canGiveFeedback) {
+    if (photo) {
+        const url = new URL(photo, document.baseURI);
+        url.searchParams.set("download", "1");
+        download.href = url.href;
+    } else {
+        download.removeAttribute("href");
+    }
+    download.hidden = !photo;
+    changeFeedbackPhoto(canGiveFeedback ? photo : null);
+}
+
 async function submitFeedback(photo, kind, reason = "") {
     const state = reactions.get(photo);
     const alreadySent = kind === "upvote" ? state?.upvoted : state?.reported;
@@ -83,7 +96,7 @@ async function submitFeedback(photo, kind, reason = "") {
 }
 
 if (typeof viewer.showModal === "function") {
-    const player = createSlideshow(viewer.querySelector("[data-popup-slideshow]"), changeFeedbackPhoto);
+    const player = createSlideshow(viewer.querySelector("[data-popup-slideshow]"), changeDisplayedPhoto);
 
     function showCapture(capture) {
         const photo = capture.getAttribute("href");

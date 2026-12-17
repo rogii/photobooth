@@ -160,22 +160,58 @@ nav { margin-top: 1.5rem; }
 .capture-report-actions { display: flex; flex-wrap: wrap; gap: .45rem; justify-content: flex-end; }
 body:has(.capture-viewer[open]) { overflow: hidden; }
 .capture-viewer-content { display: grid; gap: .65rem; padding: .75rem; }
-.capture-viewer .slideshow:not(.is-fullscreen) {
+.capture-viewer .slideshow {
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
   height: min(50rem, calc(100dvh - 3rem));
 }
-.capture-viewer .slideshow:not(.is-fullscreen) .slideshow-frame { height: auto; }
-.capture-viewer:has(.slideshow.is-fullscreen) {
-  border: 0;
-  border-radius: 0;
-  height: 100dvh;
-  max-height: none;
-  max-width: none;
-  width: 100vw;
-}
+.capture-viewer .slideshow-frame { height: auto; }
 .capture-viewer button:is(:disabled, [aria-disabled="true"]) { cursor: default; opacity: .6; }
-.capture-viewer-status { font-size: .9rem; margin: 0; }
+.capture-viewer button.capture-overlay-button {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  border: 1px solid #ffffff66;
+  border-radius: 50%;
+  background: #101113dc;
+  color: #fff;
+  font-size: 1.65rem;
+  line-height: 1;
+}
+.capture-viewer button.capture-overlay-button:hover:not([aria-disabled="true"]) { background: #30343a; }
+.capture-previous, .capture-next { top: 50%; transform: translateY(-50%); }
+.capture-previous { left: .65rem; }
+.capture-next, .capture-close { right: .65rem; }
+.capture-close { top: .65rem; }
+@media (hover: hover) and (pointer: fine) {
+  .slideshow-frame:not(:hover) .capture-overlay-button:not(:focus-visible),
+  .capture-viewer .slideshow:not(:hover) .capture-viewer-actions:not(:has(:focus-visible)) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+.capture-viewer-footer, .capture-viewer-actions, .capture-viewer-meta {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: .45rem;
+}
+.capture-viewer-footer { justify-content: space-between; padding-top: .65rem; }
+.capture-viewer-meta { color: #cbcad0; font-size: .85rem; gap: .25rem .75rem; }
+.capture-viewer-status { flex-basis: 100%; font-size: .9rem; }
+.capture-viewer-status:empty { display: none; }
+.capture-download {
+  padding: .55rem .8rem;
+  border: 1px solid #838990;
+  border-radius: .35rem;
+  color: inherit;
+  font-weight: 650;
+  text-decoration: none;
+}
+.capture-viewer-actions :is(button, a):hover:not([aria-disabled="true"]) { background: #30343a; }
 .report-tabs { margin-top: .75rem; }
 .report-captures { grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr)); }
 .report-reasons { font-size: .9rem; overflow-wrap: anywhere; padding-left: 1.25rem; }

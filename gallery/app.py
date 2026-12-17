@@ -986,7 +986,11 @@ def create_app():
         ).fetchone()
         if not photo:
             abort(404)
-        return send_from_directory(app.config["MEDIA_ROOT"] / str(photo_id), f"{variant}.jpg")
+        download = variant == "display" and request.args.get("download") == "1"
+        return send_from_directory(
+            app.config["MEDIA_ROOT"] / str(photo_id), f"{variant}.jpg",
+            as_attachment=download, download_name=f"capture-{photo_id}.jpg" if download else None,
+        )
 
     @app.route("/admin", methods=["GET", "POST"])
     def admin():

@@ -238,13 +238,11 @@ Upload under a temporary suffix so Gallery cannot select a partial transfer. Onc
 
 ### Play an event slideshow
 
-Select a capture in the event's photo grid to open the player. **Back**, **Forward**, and the arrow keys browse the event. **Play** starts automatic playback from the current capture and loops at the end. **Pause** stops playback, and **Shuffle** changes the order. The player also has **Upvote** and **Report** for the capture on screen.
+Select a capture in the event's photo grid to open its preview. Hover over the photo or use the arrow keys to browse captures. On touchscreens, tap the arrows shown on the photo. The preview offers **Report**, **Upvote**, and **Download** for the image on screen.
 
-**Follow** switches to the latest available capture and stays on it until a newer one arrives. It checks every second and uses the booth's capture time when available, falling back to Gallery arrival time for older uploads. Turn off **Follow** or browse to another capture to leave this mode.
+Choose **Slideshow** on the event page to open the playback controls. **Play** starts automatic playback and loops at the end. **Pause** stops playback, and **Shuffle** changes the order.
 
 Turn on **Live** to check for uploads every second. New captures appear in front of the current slide, which blurs behind them. Each stays on screen for the event's **Live capture duration**, then playback resumes where it left off. When several captures arrive together, the slideshow shows each in turn. **Live** can also show new captures while playback is paused.
-
-The [planned Live changes](#live-playback) make these interruptions read-only in the Gallery player and on TVs. Upvote and Report remain unavailable until the regular view returns.
 
 Choose **Full screen** to use the whole display. The controls fade out after three seconds of inactivity. Move the pointer, tap the photo, or press a key to show them again. Choose **Exit full screen** or press Escape to leave full screen.
 
