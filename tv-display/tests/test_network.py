@@ -1,3 +1,4 @@
+from concurrent.futures import Future
 import os
 from pathlib import Path
 import subprocess
@@ -18,9 +19,75 @@ class NetworkTests(unittest.TestCase):
         hotspot = f"{network.HOTSPOT_ID}:802-11-wireless:wlan0:activated"
         connecting = "other:802-11-wireless:wlan0:activating"
         ethernet = "wired:802-3-ethernet:eth0:activated"
-        self.assertEqual(network.classify_connections(connecting), "connecting")
-        self.assertEqual(network.classify_connections(hotspot), "hotspot")
-        self.assertEqual(network.classify_connections(f"{hotspot}\n{ethernet}"), "connected")
+        wifi = "saved:802-11-wireless:wlan0:activated"
+        self.assertEqual(network.classify_connections(connecting), ("connecting", None))
+        self.assertEqual(network.classify_connections(hotspot), ("hotspot", None))
+        self.assertEqual(network.classify_connections(wifi), ("connected", "saved"))
+        self.assertEqual(network.classify_connections(f"{hotspot}\n{ethernet}"), ("connected", None))
+        self.assertEqual(network.classify_connections(f"{wifi}\n{ethernet}"), ("connected", None))
+
+    def test_gallery_failure_uses_independent_https_check(self):
+        gallery = "https://gallery.example.com/healthz"
+        with patch("network.https_status", side_effect=["503", "204"]) as status:
+            self.assertTrue(network.internet_reachable(gallery))
+        self.assertEqual(status.call_args_list, [call(gallery), call(network.INTERNET_CHECK_URL)])
+
+    def test_connected_wifi_recovers_after_two_failures_and_observes_cooldown(self):
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch("network.time.monotonic", return_value=100) as clock,
+            patch("network.connection_state", return_value=("connected", "saved")),
+            patch("network.read_gallery_urls", return_value=("https://gallery.example.com/tv",
+                                                             "https://gallery.example.com/healthz")),
+            patch("network.nmcli", return_value=Mock(stdout="infrastructure\n")) as nmcli,
+        ):
+            controller = self.make_network(directory)
+
+            def poll(at, reachable):
+                clock.return_value = at
+                result = Future()
+                with patch.object(controller.probes, "submit", return_value=result) as submit:
+                    controller.tick()
+                    submit.assert_called_once_with(network.internet_reachable, "https://gallery.example.com/healthz")
+                    controller.tick()
+                    result.set_result(reachable)
+                    controller.tick()
+
+            poll(100, False)
+            nmcli.assert_not_called()
+            poll(130, True)
+            poll(160, False)
+            nmcli.assert_not_called()
+            poll(190, False)
+            reconnect = [
+                call("-g", "802-11-wireless.mode", "connection", "show", "uuid", "saved"),
+                call("connection", "down", "uuid", "saved", required=False),
+                call("connection", "up", "uuid", "saved", "ifname", "wlan0", wait=0),
+            ]
+            self.assertEqual(nmcli.call_args_list, reconnect)
+            self.assertEqual(controller.retry_at, 250)
+            poll(220, False)
+            self.assertEqual(nmcli.call_args_list, reconnect)
+            poll(490, False)
+            self.assertEqual(nmcli.call_args_list, reconnect * 2)
+
+    def test_leaving_wifi_discards_the_in_flight_result(self):
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch("network.connection_state", return_value=("connected", "saved")) as state,
+            patch("network.read_gallery_urls", return_value=("https://gallery.example.com/tv",
+                                                             "https://gallery.example.com/healthz")),
+            patch("network.nmcli") as nmcli,
+        ):
+            controller = self.make_network(directory)
+            result = Future()
+            with patch.object(controller.probes, "submit", return_value=result):
+                controller.tick()
+            result.set_result(False)
+            state.return_value = ("connected", None)
+            controller.tick()
+            self.assertEqual(controller.internet_failures, 0)
+            nmcli.assert_not_called()
 
     def test_wifi_profile_contains_encoded_ssid_and_derived_key(self):
         with tempfile.TemporaryDirectory() as directory, patch("network.PROFILE_DIR", Path(directory)):
@@ -44,7 +111,7 @@ class NetworkTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             controller = self.make_network(directory)
             with (
-                patch("network.connection_type", return_value="connecting"),
+                patch("network.connection_state", return_value=("connecting", None)),
                 patch("network.time.monotonic") as clock,
                 patch.object(controller, "start_hotspot") as start,
             ):
@@ -76,7 +143,7 @@ class NetworkTests(unittest.TestCase):
             patch("network.time.monotonic", return_value=100) as clock,
             patch("network.write_profile", return_value=Path("/tmp/profile")),
             patch("network.nmcli"),
-            patch("network.connection_type", return_value="hotspot"),
+            patch("network.connection_state", return_value=("hotspot", None)),
         ):
             controller = self.make_network(directory)
             controller.start_hotspot()
@@ -108,7 +175,7 @@ class NetworkTests(unittest.TestCase):
             tempfile.TemporaryDirectory() as directory,
             patch("network.time.monotonic", return_value=100) as clock,
             patch("network.saved_wifi_profiles", return_value=[(20, "first", "First", False), (0, "next", "Next", False)]),
-            patch("network.connection_type", return_value="connecting"),
+            patch("network.connection_state", return_value=("connecting", None)),
             patch("network.nmcli", side_effect=[
                 Mock(stdout="First\nNext\n"), subprocess.CalledProcessError(1, ["nmcli"]),
                 Mock(stdout="First\nNext\n"), Mock(),

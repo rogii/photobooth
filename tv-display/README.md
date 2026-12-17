@@ -47,9 +47,11 @@ Run `journalctl -b -t photobooth-tv` for player messages and `journalctl -b -u g
 
 If no saved network connects after about 40 seconds, the TV starts a password-protected setup hotspot. Scan the **Connect to Wi-Fi** code with your phone camera, or join manually using the displayed network name and password. Open the setup address shown on the TV, enter the Gallery's HTTPS address and select **Save Gallery**. Then enter the exact network name and a WPA/WPA2-Personal password, or select **Retry saved Wi-Fi**. Use a 2.4 GHz network.
 
-While its hotspot is active, the TV checks for saved Wi-Fi networks every 60 seconds. A retry can briefly disconnect your phone from the hotspot. If the hotspot returns, reconnect your phone to it and reopen the setup page. After a successful connection, the TV saves the network for future boots and opens Gallery when reachable. If Wi-Fi is connected and Gallery is unavailable, the TV stays on the saved network. When a Gallery request fails, the player shows a connection popup with a countdown to the next retry. The player clears the image after 30 seconds without authorization and keeps retrying.
+While its hotspot is active, the TV checks for saved Wi-Fi networks every 60 seconds. A retry can briefly disconnect your phone from the hotspot. If the hotspot returns, reconnect your phone to it and reopen the setup page. After a successful connection, the TV saves the network for future boots and opens Gallery when reachable.
 
-Check the Wi-Fi and setup page logs with `journalctl -b -u photobooth-tv-network.service -u photobooth-tv-portal.service`. To stop automatic hotspot recovery, run `sudo systemctl disable --now photobooth-tv-portal.service photobooth-tv-network.service` and reboot so the Wi-Fi adapter returns to its normal startup behavior.
+When using Wi-Fi, the TV checks Gallery every 30 seconds and tries an independent HTTPS endpoint if Gallery fails. If both checks fail twice in a row, the TV reconnects to the saved network. It waits at least five minutes between reconnect attempts. The player shows a connection popup with a retry countdown after 10 uninterrupted minutes without Gallery. A successful connection clears the warning and resets the timer.
+
+The installer keeps the system journal across reboots with a 64 MB storage limit. Check the current boot with `sudo journalctl -b -u photobooth-tv-network.service -u NetworkManager.service -u wpa_supplicant.service`. Use `-b -1` for the previous boot. To stop automatic Wi-Fi recovery, run `sudo systemctl disable --now photobooth-tv-portal.service photobooth-tv-network.service` and reboot so the Wi-Fi adapter returns to its normal startup behavior.
 
 ## Browser playback and planned Pi controls
 
