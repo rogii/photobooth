@@ -143,9 +143,9 @@ nav { margin-top: 1.5rem; }
   max-height: calc(100dvh - 1.5rem);
   max-width: calc(100% - 1.5rem);
   padding: 0;
-  width: min(64rem, 100%);
 }
 .capture-viewer::backdrop, .capture-report::backdrop { background: #08090ac2; backdrop-filter: blur(8px); }
+.capture-viewer { width: min(72rem, 100%); }
 .capture-report { width: min(28rem, 100%); }
 .capture-report textarea {
   background: #21252a;
@@ -163,13 +163,21 @@ body:has(.capture-viewer[open]) { overflow: hidden; }
 .capture-viewer .slideshow {
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
-  height: min(50rem, calc(100dvh - 3rem));
+  height: min(56rem, calc(100dvh - 2.5rem));
 }
 .capture-viewer .slideshow-frame { height: auto; }
 .capture-viewer button:is(:disabled, [aria-disabled="true"]) { cursor: default; opacity: .6; }
 .capture-viewer button.capture-overlay-button {
   position: absolute;
   display: grid;
+  align-items: center;
+  color: #fff;
+  line-height: 1;
+}
+.capture-viewer button.capture-close {
+  z-index: 1;
+  top: .65rem;
+  right: .65rem;
   place-items: center;
   width: 2.75rem;
   height: 2.75rem;
@@ -177,15 +185,26 @@ body:has(.capture-viewer[open]) { overflow: hidden; }
   border: 1px solid #ffffff66;
   border-radius: 50%;
   background: #101113dc;
-  color: #fff;
   font-size: 1.65rem;
-  line-height: 1;
 }
-.capture-viewer button.capture-overlay-button:hover:not([aria-disabled="true"]) { background: #30343a; }
-.capture-previous, .capture-next { top: 50%; transform: translateY(-50%); }
-.capture-previous { left: .65rem; }
-.capture-next, .capture-close { right: .65rem; }
-.capture-close { top: .65rem; }
+.capture-viewer button.capture-close:hover { background: #30343a; }
+.capture-viewer button:is(.capture-previous, .capture-next) {
+  --edge-shade: #000a;
+  inset-block: 0;
+  width: 33.333%;
+  padding: 0 clamp(.85rem, 2.5vw, 2.25rem);
+  border: 0;
+  border-radius: 0;
+  background: linear-gradient(var(--fade-direction), var(--edge-shade), transparent);
+  font-size: clamp(2.5rem, 5vw, 3.5rem);
+  text-shadow: 0 1px 5px #000b;
+}
+.capture-previous { --fade-direction: to right; left: 0; justify-items: start; }
+.capture-next { --fade-direction: to left; right: 0; justify-items: end; }
+.capture-viewer button:is(.capture-previous, .capture-next):hover:not([aria-disabled="true"]) {
+  --edge-shade: #000c;
+}
+.capture-viewer button:is(.capture-previous, .capture-next):focus-visible { outline-offset: -3px; }
 @media (hover: hover) and (pointer: fine) {
   .slideshow-frame:not(:hover) .capture-overlay-button:not(:focus-visible),
   .capture-viewer .slideshow:not(:hover) .capture-viewer-actions:not(:has(:focus-visible)) {
