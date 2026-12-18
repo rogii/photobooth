@@ -34,6 +34,7 @@ class SessionPurgeTests(unittest.TestCase):
         service.state_lock = threading.Lock()
         service.stop_event = threading.Event()
         service.gallery_status_wakeup = threading.Event()
+        service.gallery_environment = "production"
         service.config = {"upload_url": self.target[0], "upload_token": self.target[1]}
         service.footer_logo_dir = root / "footer-logos"
         service.busy = False

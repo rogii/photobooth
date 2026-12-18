@@ -16,6 +16,7 @@ import shutil
 import signal
 import statistics
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -44,19 +45,40 @@ from localization import DEFAULT_LANGUAGE, LANGUAGES, localization_context, tran
 
 BASE = Path(__file__).resolve().parent
 CONFIG_PATH = BASE / "config.json"
-DATA = Path(os.environ.get("PHOTOBOOTH_DATA", Path.home() / "Photobooth"))
-SESSIONS = DATA / "sessions"
-UPLOAD_QUEUE = DATA / "upload-queue"
-GALLERY_BRANDING = DATA / ".gallery-branding"
-CAPTURE_PURGES = DATA / ".capture-purges"
-GALLERY_RECOVERY = DATA / ".gallery-recovery.json"
+DEVICE_DATA = Path(os.environ.get("PHOTOBOOTH_DATA", Path.home() / "Photobooth"))
+GALLERY_DEV_UPLOAD_URL = "https://fotodev.partition.se/api/uploads"
+
+
+def gallery_data_root(environment):
+    production = DEVICE_DATA.resolve()
+    if environment == "production":
+        return DEVICE_DATA
+    development = DEVICE_DATA.with_name(f"{DEVICE_DATA.name}-dev").resolve()
+    if production == development or production in development.parents or development in production.parents:
+        raise ValueError("Gallery development needs a separate data directory.")
+    return development
+
+
+def set_data_root(root):
+    # Select paths before starting any request handlers or background workers.
+    global DATA, SESSIONS, UPLOAD_QUEUE, GALLERY_BRANDING, CAPTURE_PURGES, GALLERY_RECOVERY
+    global LAST_SESSION, DISPLAY_FILE, NEXT_DISPLAY_FILE, LOCKED_SESSION
+    DATA = root
+    SESSIONS = root / "sessions"
+    UPLOAD_QUEUE = root / "upload-queue"
+    GALLERY_BRANDING = root / ".gallery-branding"
+    CAPTURE_PURGES = root / ".capture-purges"
+    GALLERY_RECOVERY = root / ".gallery-recovery.json"
+    LAST_SESSION = root / "last-session.json"
+    DISPLAY_FILE = root / "latest-display.jpg"
+    NEXT_DISPLAY_FILE = root / "latest-display-next.jpg"
+    LOCKED_SESSION = root / "locked-session.json"
+
+
+set_data_root(DEVICE_DATA)
 GALLERY_CATALOG_WAIT_SECONDS = 5
 GALLERY_CAPTURE_CHECK_TIMEOUT = 1.0
 GALLERY_CAPTURE_CLOSED = "This Gallery session is closed. Choose an open session to take photos."
-LAST_SESSION = DATA / "last-session.json"
-DISPLAY_FILE = DATA / "latest-display.jpg"
-NEXT_DISPLAY_FILE = DATA / "latest-display-next.jpg"
-LOCKED_SESSION = DATA / "locked-session.json"
 CAPTURE_TIMINGS_FILENAME = "capture-timings.json"
 TIMING_SAMPLE_LIMIT = 3
 ADMIN_PORT = 8081
@@ -159,6 +181,12 @@ class CameraCommandError(RuntimeError):
 class PhotoboothService:
     def __init__(self, demo=False, manage_wifi=False):
         self.config = read_config()
+        self.gallery_environment = "dev" if self.config.get("gallery_environment") == "dev" else "production"
+        set_data_root(gallery_data_root(self.gallery_environment))
+        self.active_dev_token = self.config.get("gallery_dev_token", "").strip()
+        if self.active_dev_token == self.config.get("upload_token", "").strip():
+            self.active_dev_token = ""
+        self.gallery_restart_requested = False
         self.config.setdefault("capture_lead_seconds", 1.2)
         self.config.setdefault("selfie_long_press_seconds", 1.0)
         self.config.setdefault("admin_pin", "1234")
@@ -226,6 +254,7 @@ class PhotoboothService:
             pass
 
         DATA.mkdir(parents=True, exist_ok=True)
+        DEVICE_DATA.mkdir(parents=True, exist_ok=True)
         SESSIONS.mkdir(parents=True, exist_ok=True)
         UPLOAD_QUEUE.mkdir(parents=True, exist_ok=True)
         self.gallery_admin = GalleryAdmin(self, DATA, {
@@ -233,9 +262,9 @@ class PhotoboothService:
             "event_font": EVENT_FONTS,
             "capture_aspect_ratio": {ratio: ratio for ratio in CAPTURE_ASPECT_RATIOS},
             "accent_color": {color: color.title() for color in ACCENT_COLORS},
-        }, SERVER_INSTANCE_ID)
+        }, SERVER_INSTANCE_ID, device_data=DEVICE_DATA)
         self.bluetooth_remote = BluetoothRemote(
-            DATA / ".selfie-button", self.stop_event, self.set_selfie_connection,
+            DEVICE_DATA / ".selfie-button", self.stop_event, self.set_selfie_connection,
             self.capture_from_remote, lambda: self.config["selfie_long_press_seconds"],
             enabled=not self.demo,
         )
@@ -1080,7 +1109,8 @@ class PhotoboothService:
                 "recent_photo": photo_visible,
                 "recent_photo_version": self.recent_photo_version if photo_visible else "",
                 "queued_uploads": len(list(UPLOAD_QUEUE.glob("*.json"))),
-                "gallery_upload_configured": bool(self.config.get("upload_url", "").strip()),
+                "gallery_upload_configured": bool(gallery_target[0]),
+                "gallery_environment": self.gallery_environment,
                 "capture_count": capture_count,
                 "flash_available": self.flash_available,
                 "selfie_button_connected": selfie_connected,
@@ -1198,6 +1228,8 @@ class PhotoboothService:
             for key in ("camera_command", "upload_url", "upload_token", "key_single", "key_sequence"):
                 if key in values:
                     config[key] = str(values[key]).strip()
+            if "upload_token" in values and config["upload_token"] and config["upload_token"] == config.get("gallery_dev_token"):
+                raise ValueError("Use a separate booth credential for Gallery dev.")
             if admin_pin is not None:
                 config["admin_pin"] = admin_pin
             if "accent_color" in values:
@@ -1230,12 +1262,42 @@ class PhotoboothService:
             self.gallery_status_wakeup.set()
             return {key: config.get(key) for key in values if key != "upload_token"}
 
+    def configure_gallery_environment(self, environment, dev_token):
+        if environment not in ("production", "dev") or not isinstance(dev_token, str):
+            raise ValueError("Choose a Gallery environment.")
+        dev_token = dev_token.strip()
+        if dev_token and not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", dev_token):
+            raise ValueError("Enter a valid Gallery dev booth credential.")
+        with self.state_lock:
+            if self.stop_event.is_set() or self.busy:
+                raise RuntimeError("Wait for the current capture or restart to finish.")
+            config = self.config.copy()
+            if dev_token:
+                config["gallery_dev_token"] = dev_token
+            credential = config.get("gallery_dev_token", "")
+            if credential and credential == config.get("upload_token", "").strip():
+                raise ValueError("Use a separate booth credential for Gallery dev.")
+            if environment == "dev" and not credential:
+                raise ValueError("Enter a Gallery dev booth credential first.")
+            if environment == "dev":
+                gallery_data_root(environment).mkdir(parents=True, exist_ok=True)
+            changed = environment != self.gallery_environment or (
+                environment == "dev" and credential != self.config.get("gallery_dev_token", "")
+            )
+            config["gallery_environment"] = environment
+            self.save_config(config)
+            if changed:
+                self.gallery_restart_requested = True
+                self.stop_event.set()
+            return changed
+
     def save_config(self, config):
         # Call with state_lock held so capture timing history and admin edits stay in sync.
         try:
             with tempfile.TemporaryDirectory(dir=CONFIG_PATH.parent) as temp_dir:
                 pending_config = Path(temp_dir) / CONFIG_PATH.name
                 pending_config.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n")
+                pending_config.chmod(0o600)
                 pending_config.replace(CONFIG_PATH)
         except OSError as exc:
             raise RuntimeError("Could not save settings to config.json") from exc
@@ -1334,6 +1396,8 @@ class PhotoboothService:
 
     def gallery_target(self):
         config = self.config
+        if self.gallery_environment == "dev":
+            return (GALLERY_DEV_UPLOAD_URL, self.active_dev_token) if self.active_dev_token else ("", "")
         return (config.get("upload_url", "").strip(), config.get("upload_token", "").strip())
 
     def gallery_join_choices(self, sessions):
@@ -1484,6 +1548,8 @@ class PhotoboothService:
 
     def start_capture(self, count, delay, interval, sequence_delay=None):
         with self.state_lock:
+            if self.stop_event.is_set():
+                raise RuntimeError("The photobooth is restarting.")
             if self.busy:
                 raise RuntimeError("A capture is already running")
             if not self.session:
@@ -1492,6 +1558,8 @@ class PhotoboothService:
             target = self.gallery_target()
         blocked = self.gallery_capture_closed(selected, target)
         with self.state_lock:
+            if self.stop_event.is_set():
+                raise RuntimeError("The photobooth is restarting.")
             if self.busy:
                 raise RuntimeError("A capture is already running")
             if (self.session or {}).get("id") != selected["id"] or self.gallery_target() != target:
@@ -2328,7 +2396,11 @@ def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
 
     @web.context_processor
     def inject_localization():
-        return localization_context(service.config["language"])
+        return {
+            **localization_context(service.config["language"]),
+            "gallery_environment": service.gallery_environment,
+            "gallery_dev_credential_configured": bool(service.config.get("gallery_dev_token")),
+        }
 
     def kiosk_wifi_available():
         return (
@@ -2340,6 +2412,8 @@ def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
 
     @web.before_request
     def admin_routes():
+        if request.method not in {"GET", "HEAD", "OPTIONS"} and service.stop_event.is_set():
+            return jsonify({"error": "The photobooth is restarting."}), 503
         if request.endpoint in {"kiosk_wifi_page", "kiosk_wifi_status", "kiosk_wifi_scan", "kiosk_wifi_connect"}:
             if not kiosk_wifi_available():
                 return jsonify({"error": "Open Wi-Fi setup on the booth display."}), 403
@@ -2354,7 +2428,9 @@ def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
         local_admin.update({"local_admin_wifi_page", "local_admin_wifi_status", "local_admin_wifi_scan", "local_admin_wifi_connect"})
         regular_admin.add("admin_layout")
         regular_admin.add("admin_recovery_page")
+        regular_admin.add("admin_gallery_environment")
         local_admin.add("local_admin_recovery_page")
+        local_admin.add("local_admin_gallery_environment")
         local_admin.update({"local_admin_bluetooth_remote", "local_admin_layout", "local_admin_capture_ratio", "local_admin_language"})
         if request.endpoint in regular_admin and int(request.environ.get("SERVER_PORT", 0)) != admin_port:
             return jsonify({"error": f"Open the admin interface on port {admin_port}"}), 404
@@ -2823,9 +2899,10 @@ def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
 
     @web.get("/api/photos/<event>/<path:filename>")
     def photo_file(event, filename):
-        if event == service.footer_logo_dir.name:
+        folder = DATA / event
+        if event in {".", "..", service.footer_logo_dir.name} or DATA.resolve() not in (folder / filename).resolve().parents:
             return jsonify({"error": "Photo not found"}), 404
-        return send_from_directory(DATA / event, filename)
+        return send_from_directory(folder, filename)
 
     @web.get("/api/photo-wall")
     def photo_wall():
@@ -2850,11 +2927,31 @@ def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
         except (ValueError, TypeError, RuntimeError) as exc:
             return jsonify({"error": str(exc)}), 400
 
+    @web.post("/api/admin/gallery-environment", endpoint="admin_gallery_environment")
+    @web.post("/api/local-admin/gallery-environment")
+    def local_admin_gallery_environment():
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return jsonify({"error": "Expected a JSON object"}), 400
+        if request.endpoint == "admin_gallery_environment" and not valid_admin_pin(payload.get("pin")):
+            return jsonify({"error": "Invalid admin PIN"}), 401
+        shutdown = web.config.get("shutdown_server")
+        if not shutdown:
+            return jsonify({"error": "Gallery switching requires restarting the photobooth service."}), 503
+        try:
+            restarting = service.configure_gallery_environment(payload.get("environment"), payload.get("dev_token", ""))
+        except (ValueError, RuntimeError, OSError) as exc:
+            return jsonify({"error": str(exc)}), 400
+        if restarting:
+            threading.Timer(0.3, shutdown).start()
+        return jsonify({"restarting": restarting, "server_instance_id": SERVER_INSTANCE_ID})
+
     @web.get("/api/state")
     def get_state():
         state = service.state()
         public = {key: state[key] for key in ("session", "busy", "status", "countdown", "prepare_elapsed", "prepare_estimate", "photo_number", "photo_total", "recent_photo", "recent_photo_version", "result_duration_seconds", "result_remaining_seconds", "phase", "photo_wall_version", "photo_wall_columns", "capture_layout", "event_font", "active_footer_logo", "capture_count", "queued_uploads", "gallery_upload_configured", "sessions", "locked_session", "host_info", "camera_available", "camera_error", "selfie_button_status")}
         public["gallery_events"] = state["gallery_events"]
+        public["gallery_environment"] = state["gallery_environment"]
         public["gallery_session_closed"] = state["gallery_session_closed"]
         public["gallery_held_uploads"] = state["gallery_held_uploads"]
         public["gallery_capture_blocked"] = state["gallery_capture_blocked"]
@@ -2962,6 +3059,11 @@ def main():
         server.serve_forever()
     finally:
         service.close()
+        admin_server.shutdown()
+        admin_server.server_close()
+        server.server_close()
+    if service.gallery_restart_requested:
+        os.execv(sys.executable, [sys.executable, *sys.argv])
 
 
 if __name__ == "__main__":

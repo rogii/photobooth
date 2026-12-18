@@ -103,6 +103,14 @@ Photos queue while the Gallery is unreachable, including captures moved to Delet
 
 To erase captures from a session, open the photo grid in local admin or **Remove captures** in the booth's remote admin. Move the captures to **Deleted**, switch to the **Deleted** view, select the captures, and confirm **Delete permanently**. Remote admin requires the booth PIN for this action. The booth removes the original, overlay and sequence shots from its storage and future session ZIPs. Its Gallery copy is erased on reconnect. Camera cards, existing backups and downloaded ZIPs are outside this action.
 
+### Switch a booth to Gallery dev
+
+1. Register the booth separately at [fotodev.partition.se](https://fotodev.partition.se/) in **Gallery Admin → Booths**. Keep the dev credential separate from the production Gallery credential.
+2. Open **Persistent settings → Gallery environment** in either booth admin. Select **Gallery dev · fotodev.partition.se**, enter the dev booth credential, and select **Apply Gallery settings**. On port 8081, enter the booth admin PIN to authorize the change. The booth app restarts and shows **GALLERY DEV** in its session picker and capture footer.
+3. Join or create a session in dev and capture as usual. The booth checks in to dev, and production shows it as offline after the normal check-in timeout. To resume production, select **Production** in the same settings.
+
+Each environment keeps its own session catalog, local photos, overlays, Gallery event links, upload queue, and recovery records. Dev data lives beside the production data directory with a `-dev` suffix, normally `~/Photobooth-dev`. A pending capture stays in the queue where it was created and resumes uploading when that environment is selected again. Camera settings, the admin PIN, Wi-Fi, and Bluetooth pairing apply to the booth in either environment.
+
 ### Recover uploads to a closed Gallery session
 
 Once the booth learns that Gallery closed a session, the kiosk shows an amber **Gallery session closed** warning beside the footer upload indicator, with a waiting capture count when available. Connected booths block the shutter for that session. Switch to an open session or reopen it to resume. If the booth cannot reach Gallery, captures continue locally, and a sequence interrupted by closure keeps its earlier frames as individual photos. The queue and warning survive a reboot or loss of connectivity. The warning clears once the booth has a valid active destination and no uploads held by the closure.

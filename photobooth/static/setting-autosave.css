@@ -28,3 +28,9 @@
 .save-feedback button {
   padding: 5px 9px;
 }
+.gallery-environment-form { margin-block: 1rem; }
+.gallery-environment-form fieldset { display: grid; gap: .65rem; }
+.gallery-environment-form label { display: grid; gap: .25rem; }
+.gallery-environment-form button { justify-self: start; }
+.gallery-environment-form p { margin: 0; }
+.gallery-environment-form [role="status"]:empty { display: none; }

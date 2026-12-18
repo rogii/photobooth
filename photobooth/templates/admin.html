@@ -29,6 +29,7 @@
         <div><dt>{{ t("Capture") }}</dt><dd id="admin-capture-status">—</dd></div>
         <div><dt>{{ t("Flash") }}</dt><dd id="admin-flash">—</dd></div>
         <div><dt>{{ t("Gallery queue") }}</dt><dd id="admin-uploads">—</dd>
+          {% if gallery_environment == "dev" %}<dd class="gallery-dev-label">{{ t("GALLERY DEV") }}</dd>{% endif %}
           <dd><a href="{{ url_for('admin_recovery_page') }}">{{ t("Upload recovery") }}</a></dd>
         </div>
         <div>
@@ -231,12 +232,13 @@
             </label>
             <label>{{ t("Flash GPIO pin") }}<input name="gpio_flash_pin" type="number" min="0" max="27" required></label>
             <label>{{ t("Flash duration seconds") }}<input name="flash_seconds" type="number" min="0" max="5" step="0.01" required></label>
-            <label>{{ t("Gallery upload endpoint") }}<input name="upload_url" type="url"><small>{{ t("Use the Gallery HTTPS URL ending in /api/uploads.") }}</small></label>
-            <label>{{ t("Gallery booth credential") }}<input name="upload_token" type="password" autocomplete="new-password" data-save-credential><small>{{ t("Use the credential from Gallery Admin → Booths. Leave blank to keep the current credential.") }}</small></label>
+            <label>{{ t("Production Gallery upload endpoint") }}<input name="upload_url" type="url"><small>{{ t("Use the Gallery HTTPS URL ending in /api/uploads.") }}</small></label>
+            <label>{{ t("Production Gallery booth credential") }}<input name="upload_token" type="password" autocomplete="new-password" data-save-credential><small>{{ t("Use the credential from Gallery Admin → Booths. Leave blank to keep the current credential.") }}</small></label>
             <label>{{ t("Single capture key") }}<input name="key_single" type="text" maxlength="1"></label>
             <label>{{ t("Four shot key") }}<input name="key_sequence" type="text" maxlength="1"></label>
           </fieldset>
         </form>
+        {% include "_gallery-environment.html" %}
         <form id="settings-pin-form" method="post">
           <label>{{ t("Current admin PIN") }}<input name="current_admin_pin" type="password" inputmode="numeric" autocomplete="off" required></label>
           <label>{{ t("New admin PIN") }}<input name="admin_pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="new-password" required><small>{{ t("Enter four digits to change the PIN.") }}</small></label>
