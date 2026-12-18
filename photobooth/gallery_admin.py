@@ -43,11 +43,11 @@ def read_record(path):
 
 
 class GalleryAdmin:
-    def __init__(self, booth, data, choices, service_id):
+    def __init__(self, booth, data, choices, service_id, *, device_data=None):
         self.booth = booth
         self.choices = choices
         self.result_path = data / ".gallery-admin-result.json"
-        self.counter_path = data / ".boot-captures.json"
+        self.counter_path = (device_data if device_data is not None else data) / ".boot-captures.json"
         self.started_at = time.monotonic()
         try:
             self.boot_id = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
@@ -110,7 +110,7 @@ class GalleryAdmin:
                     "disk_free_bytes": disk.free if disk else 0,
                     "disk_total_bytes": disk.total if disk else 0,
                     "active_session": (booth.session or {}).get("name"),
-                    "queued_uploads": len(tuple(self.counter_path.parent.joinpath("upload-queue").glob("*.json"))),
+                    "queued_uploads": len(tuple(self.result_path.parent.joinpath("upload-queue").glob("*.json"))),
                     "camera_ready": booth.camera_available,
                     "camera_error": booth.camera_error,
                     "busy": booth.busy,

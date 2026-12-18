@@ -35,6 +35,7 @@
       <div class="event-heading">
         <img id="footer-logo" class="footer-logo hidden" alt="">
         <strong id="event" class="event-name"></strong>
+        {% if gallery_environment == "dev" %}<span class="gallery-dev-label">{{ t("GALLERY DEV") }}</span>{% endif %}
       </div>
       <p class="capture-trigger">{{ t("Press the button") }}</p>
       <div class="event-stats">
@@ -50,6 +51,7 @@
     <div id="session-dialog" class="session-picker hidden" role="dialog" aria-modal="true">
       <div class="picker-card">
         <span class="picker-kicker">{{ t("PHOTOBOOTH SESSION") }}</span>
+        {% if gallery_environment == "dev" %}<span class="gallery-dev-label">{{ t("GALLERY DEV") }}</span>{% endif %}
         <h1>{{ t("Choose a session") }}</h1>
         <p>{{ t("Continue a saved session, join a Gallery event, or start a new session.") }}</p>
         <p id="picker-hotspot" class="hidden" role="status"></p>

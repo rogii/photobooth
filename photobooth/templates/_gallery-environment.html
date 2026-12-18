@@ -1,0 +1,29 @@
+<form class="gallery-environment-form" id="gallery-environment-form"
+      action="{{ url_for('local_admin_gallery_environment' if local else 'admin_gallery_environment') }}" method="post">
+  <fieldset>
+    <legend>{{ t("Gallery environment") }}</legend>
+    <label>{{ t("Send captures to") }}
+      <select name="environment">
+        <option value="production"{% if gallery_environment == "production" %} selected{% endif %}>{{ t("Production") }}</option>
+        <option value="dev"{% if gallery_environment == "dev" %} selected{% endif %}>{{ t("Gallery dev · fotodev.partition.se") }}</option>
+      </select>
+    </label>
+    <label>{{ t("Gallery dev booth credential") }}
+      <input name="dev_token" type="password" autocomplete="new-password" maxlength="256">
+      {% if gallery_dev_credential_configured %}
+      <small>{{ t("Leave blank to keep the saved dev credential.") }}</small>
+      {% else %}
+      <small>{{ t("Register this booth in the dev Gallery to get its own credential.") }}</small>
+      {% endif %}
+    </label>
+    {% if not local %}
+    <label>{{ t("Booth admin PIN") }}
+      <input name="pin" type="password" inputmode="numeric" autocomplete="off" required>
+    </label>
+    {% endif %}
+    <p class="muted">{{ t("Switching restarts the booth. Each Gallery keeps its own sessions and queued captures.") }}</p>
+    <button type="submit">{{ t("Apply Gallery settings") }}</button>
+  </fieldset>
+  <p role="status" data-gallery-environment-status></p>
+</form>
+<script src="/static/gallery-environment.js" defer></script>
