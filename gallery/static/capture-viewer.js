@@ -1,9 +1,12 @@
 const viewer = document.querySelector("[data-capture-viewer]");
 const captureMessages = JSON.parse(viewer.dataset.messages);
-const captures = Array.from(document.querySelectorAll("[data-capture]"));
-const captureTimes = Object.fromEntries(
-    captures.map((link) => [link.getAttribute("href"), link.dataset.capturedAt]),
-);
+const grid = document.querySelector("[data-capture-grid]");
+const pageStatus = document.querySelector("[data-capture-page-status]");
+const pageLinks = {
+    previous: document.querySelector('[data-capture-page="previous"]'),
+    next: document.querySelector('[data-capture-page="next"]'),
+};
+const pageRequests = new Map();
 const upvote = viewer.querySelector("[data-upvote]");
 const report = viewer.querySelector("[data-report]");
 const download = viewer.querySelector("[data-download]");
@@ -14,6 +17,79 @@ const status = viewer.querySelector("[data-feedback-status]");
 const reactions = new Map();
 let displayedPhoto;
 let reportPhoto;
+
+function captureLinks() {
+    return Array.from(grid.querySelectorAll("[data-capture]"));
+}
+
+function captureList() {
+    const entries = captureLinks().map((link) => [link.getAttribute("href"), link.dataset.capturedAt]);
+    return {photos: entries.map(([url]) => url), captureTimes: Object.fromEntries(entries)};
+}
+
+async function fetchCapturePage(direction, link) {
+    observer?.unobserve(link);
+    pageStatus.textContent = pageStatus.dataset.loading;
+    try {
+        const response = await fetch(link.href, {signal: AbortSignal.timeout(10000)});
+        if (!response.ok) throw new Error("Could not load capture page.");
+        const page = new DOMParser().parseFromString(await response.text(), "text/html");
+        const cards = page.querySelectorAll("[data-capture-grid] > .capture-card");
+        if (!cards.length && !page.querySelector("[data-capture-page-status]")) {
+            throw new Error("Capture page is unavailable.");
+        }
+        const known = new Set(captureLinks().map((capture) => capture.getAttribute("href")));
+        const added = Array.from(cards).filter((card) =>
+            !known.has(card.querySelector("[data-capture]").getAttribute("href")));
+        if (direction === "next") grid.append(...added);
+        else grid.prepend(...added);
+        const following = page.querySelector(`[data-capture-page="${direction}"]`);
+        if (following) {
+            link.href = following.getAttribute("href");
+            if (direction === "next") observer?.observe(link);
+        } else {
+            link.hidden = true;
+        }
+        pageStatus.textContent = "";
+        return added;
+    } catch {
+        pageStatus.textContent = pageStatus.dataset.error;
+        return null;
+    }
+}
+
+function hasCapturePage(direction) {
+    const link = pageLinks[direction];
+    return Boolean(link && !link.hidden);
+}
+
+function loadCapturePage(direction) {
+    if (!hasCapturePage(direction)) return Promise.resolve([]);
+    if (!pageRequests.has(direction)) {
+        const request = fetchCapturePage(direction, pageLinks[direction]).finally(() => pageRequests.delete(direction));
+        pageRequests.set(direction, request);
+    }
+    return pageRequests.get(direction);
+}
+
+const observer = "IntersectionObserver" in window ? new IntersectionObserver(([entry]) => {
+    if (entry.isIntersecting) loadCapturePage("next");
+}, {rootMargin: "0px 0px 320px"}) : null;
+
+for (const [direction, link] of Object.entries(pageLinks)) {
+    if (!link) continue;
+    link.textContent = link.dataset.loadLabel;
+    link.addEventListener("click", async (event) => {
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.defaultPrevented) return;
+        event.preventDefault();
+        const added = await loadCapturePage(direction);
+        const nearest = direction === "next" ? added?.[0] : added?.at(-1);
+        if (document.activeElement === link || (link.hidden && document.activeElement === document.body)) {
+            nearest?.querySelector("[data-capture]").focus();
+        }
+    });
+}
+if (pageLinks.next) observer?.observe(pageLinks.next);
 
 function feedbackUrl(photo) {
     return new URL("feedback", new URL(photo, document.baseURI));
@@ -100,22 +176,25 @@ if (typeof viewer.showModal === "function") {
 
     function showCapture(capture) {
         const photo = capture.getAttribute("href");
+        const {photos, captureTimes} = captureList();
         const preview = capture.hasAttribute("data-slideshow-capture") ? undefined : {
-            photos: captures.map((link) => link.getAttribute("href")),
-            previous: viewer.dataset.previousPage,
-            next: viewer.dataset.nextPage,
+            photos,
+            hasPage: hasCapturePage,
+            getCaptures: captureList,
+            async loadPage(direction) {
+                if (await loadCapturePage(direction) === null) status.textContent = pageStatus.dataset.error;
+            },
         };
         viewer.showModal();
         player.start(photo, preview, captureTimes);
     }
 
-    for (const capture of captures) {
-        capture.addEventListener("click", (event) => {
-            if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.defaultPrevented) return;
-            event.preventDefault();
-            showCapture(capture);
-        });
-    }
+    grid.addEventListener("click", (event) => {
+        const capture = event.target.closest("[data-capture]");
+        if (!capture || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.defaultPrevented) return;
+        event.preventDefault();
+        showCapture(capture);
+    });
 
     viewer.addEventListener("click", (event) => {
         if (event.target === viewer) viewer.close();
@@ -155,6 +234,7 @@ if (typeof viewer.showModal === "function") {
     const anchor = window.location.hash;
     if (anchor === "#first-capture" || anchor === "#last-capture") {
         history.replaceState(history.state, "", window.location.pathname + window.location.search);
+        const captures = captureLinks();
         const capture = anchor === "#first-capture" ? captures[0] : captures.at(-1);
         capture.focus();
         showCapture(capture);

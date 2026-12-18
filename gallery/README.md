@@ -238,7 +238,7 @@ Upload under a temporary suffix so Gallery cannot select a partial transfer. Onc
 
 ### Play an event slideshow
 
-Select a capture in the event's photo grid to open its preview. Hover over the photo or use the arrow keys to browse captures. On touchscreens, tap the arrows shown on the photo. The preview offers **Report**, **Upvote**, and **Download** for the image on screen.
+Scroll through the event's photo grid to load more captures, or select **Load more photos**. Select a capture to open its preview. Hover over the photo or use the arrow keys to browse captures. On touchscreens, tap the arrows shown on the photo. The preview offers **Report**, **Upvote**, and **Download** for the image on screen.
 
 Choose **Slideshow** on the event page to open the playback controls. **Play** starts automatic playback and loops at the end. **Pause** stops playback, and **Shuffle** changes the order.
 

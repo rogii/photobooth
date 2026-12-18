@@ -246,8 +246,8 @@ function createSlideshow(player, onPhotoChange = () => {}) {
     if (livePhoto) position.textContent = format(messages.newCapture, counts);
     else position.textContent = photo ? format(messages.position, counts) : "";
     const wraps = (!popup || playing) && order.length > 1;
-    const atStart = !previewPages?.previous && !wraps && index === 0;
-    const atEnd = !previewPages?.next && !wraps && index >= order.length - 1;
+    const atStart = !previewPages?.hasPage("previous") && !wraps && index === 0;
+    const atEnd = !previewPages?.hasPage("next") && !wraps && index >= order.length - 1;
     if (popup) {
       previous.setAttribute("aria-disabled", String(atStart));
       next.setAttribute("aria-disabled", String(atEnd));
@@ -275,14 +275,23 @@ function createSlideshow(player, onPhotoChange = () => {}) {
     await refreshPhotos();
     if (generation !== run || unavailable || livePhoto !== currentLive || order[index] !== current) return;
     if (automatic && !playing) return;
+    if (previewPages) {
+      let captures = previewPages.getCaptures();
+      const target = captures.photos.indexOf(current) + direction;
+      if (target < 0 || target >= captures.photos.length) {
+        await previewPages.loadPage(direction < 0 ? "previous" : "next");
+        if (generation !== run || order[index] !== current) return;
+        captures = previewPages.getCaptures();
+      }
+      photos = order = captures.photos;
+      captureTimes = captures.captureTimes;
+      index = order.indexOf(current);
+    }
     livePhoto = undefined;
     liveQueue = [];
     const target = index + direction;
     if (target >= 0 && target < order.length) index = target;
-    else if (previewPages) {
-      const page = direction < 0 ? previewPages.previous : previewPages.next;
-      if (page) window.location.assign(page);
-    } else if ((!popup || playing) && order.length > 1) {
+    else if ((!popup || playing) && order.length > 1) {
       index = (target + order.length) % order.length;
     }
     showSlide(undefined, direction);
