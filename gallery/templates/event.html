@@ -4,10 +4,15 @@
 {% block content %}
   <h1>{{ session_title(event, event_logos) }}</h1>
   <p><time datetime="{{ event.event_date }}">{{ event.event_date }}</time></p>
-  {% if admin %}
+  {% if admin or photos %}
     <nav class="event-actions" aria-label='{{ gallery_t("Event actions") }}'>
-      <a href="{{ url_for('download_event_zip', event_id=event.id) }}">{{ gallery_t("Download event ZIP") }}</a>
-      <a href="{{ url_for('delete_event', event_id=event.id) }}">{{ gallery_t("Delete session…") }}</a>
+      {% if photos %}
+        <a href="{{ url_for('slideshow', event_id=event.id) }}">{{ gallery_t("Slideshow") }}</a>
+      {% endif %}
+      {% if admin %}
+        <a href="{{ url_for('download_event_zip', event_id=event.id) }}">{{ gallery_t("Download event ZIP") }}</a>
+        <a href="{{ url_for('delete_event', event_id=event.id) }}">{{ gallery_t("Delete session…") }}</a>
+      {% endif %}
     </nav>
   {% endif %}
   {% if event.is_public or event.is_link_shared or event.guest_password_hash %}
@@ -24,7 +29,7 @@
     </nav>
   {% endif %}
   {% if photos %}
-    <ul class="photos">
+    <ul class="photos" data-capture-grid>
       {% for photo in photos %}
         <li class="capture-card">
           {% if photo.role %}
@@ -81,13 +86,7 @@
               'upvoteFailed': gallery_t('Could not save your upvote. Please try again.'),
               'reportFailed': gallery_t('Could not submit your report. Please try again.'),
               'reasonRequired': gallery_t('Enter a reason for reporting this capture.')
-            } | tojson | forceescape }}"
-            {% if page > 1 %}
-            data-previous-page="{{ url_for(gallery_endpoint, event_id=event.id, view=view_query, page=page-1, _anchor='last-capture') }}"
-            {% endif %}
-            {% if has_next %}
-            data-next-page="{{ url_for(gallery_endpoint, event_id=event.id, view=view_query, page=page+1, _anchor='first-capture') }}"
-            {% endif %}>
+            } | tojson | forceescape }}">
       <div class="capture-viewer-content">
         {% set popup_slideshow = true %}
         {% include "_slideshow.html" %}
@@ -112,8 +111,17 @@
   {% endif %}
   {% if page > 1 or has_next %}
     <nav aria-label='{{ gallery_t("Gallery pages") }}'>
-      {% if page > 1 %}<a href="{{ url_for(gallery_endpoint, event_id=event.id, view=view_query, page=page-1) }}">{{ gallery_t("Previous page") }}</a>{% endif %}
-      {% if has_next %}<a href="{{ url_for(gallery_endpoint, event_id=event.id, view=view_query, page=page+1) }}">{{ gallery_t("Next page") }}</a>{% endif %}
+      {% if page > 1 %}
+        <a data-capture-page="previous" data-load-label="{{ gallery_t('Load earlier photos') }}"
+           href="{{ url_for(gallery_endpoint, event_id=event.id, view=view_query, page=page-1) }}">{{ gallery_t("Previous page") }}</a>
+      {% endif %}
+      {% if has_next %}
+        <a data-capture-page="next" data-load-label="{{ gallery_t('Load more photos') }}"
+           href="{{ url_for(gallery_endpoint, event_id=event.id, view=view_query, page=page+1) }}">{{ gallery_t("Next page") }}</a>
+      {% endif %}
+      <span role="status" data-capture-page-status
+            data-loading="{{ gallery_t('Loading photos…') }}"
+            data-error="{{ gallery_t('Could not load more photos. Try again.') }}"></span>
     </nav>
   {% endif %}
 {% endblock %}

@@ -6,8 +6,8 @@ function createSlideshow(player, onPhotoChange = () => {}) {
   const previous = player.querySelector("#slide-previous");
   const next = player.querySelector("#slide-next");
   const play = player.querySelector("#slide-play");
-  const follow = player.querySelector("#slide-follow");
   const popup = player.hasAttribute("data-popup-slideshow");
+  const dialog = popup ? player.closest("dialog") : null;
   const shuffle = player.querySelector("#slide-shuffle");
   const live = player.querySelector("#slide-live");
   const interval = player.querySelector("#slide-interval");
@@ -31,10 +31,8 @@ function createSlideshow(player, onPhotoChange = () => {}) {
   let order = [];
   let index = 0;
   let playing = false;
-  let following = false;
   let previewPages;
   let visiblePhoto;
-  let latestPhoto;
   let shuffled = false;
   let liveEnabled = false;
   let liveCursor = null;
@@ -45,7 +43,7 @@ function createSlideshow(player, onPhotoChange = () => {}) {
   let photoRequest;
   let pollTimer;
   let unavailable = false;
-  let seconds = interval.valueAsNumber;
+  let seconds = interval?.valueAsNumber;
   let timer;
   let controlsTimer;
   let viewportFullscreen = false;
@@ -112,12 +110,12 @@ function createSlideshow(player, onPhotoChange = () => {}) {
     return popup ? [...items].reverse() : items;
   }
 
-  function showFeedbackForVisiblePhoto() {
+  function notifyVisiblePhoto() {
     const displayed = livePhoto ? null : image.getAttribute("src");
-    const photo = active && !previewPages && photos.includes(displayed) ? displayed : null;
+    const photo = active && photos.includes(displayed) ? displayed : null;
     if (photo !== visiblePhoto) {
       visiblePhoto = photo;
-      onPhotoChange(photo);
+      onPhotoChange(photo, !previewPages);
     }
   }
 
@@ -134,8 +132,7 @@ function createSlideshow(player, onPhotoChange = () => {}) {
 
   function setPlaying(value) {
     playing = value;
-    if (playing) following = false;
-    play.textContent = playing ? messages.pause : messages.play;
+    if (play) play.textContent = playing ? messages.pause : messages.play;
   }
 
   function setLive(value) {
@@ -146,7 +143,7 @@ function createSlideshow(player, onPhotoChange = () => {}) {
       liveQueue = [];
       livePhoto = undefined;
     }
-    live.setAttribute("aria-pressed", String(liveEnabled));
+    live?.setAttribute("aria-pressed", String(liveEnabled));
   }
 
   function scheduleNext() {
@@ -184,6 +181,7 @@ function createSlideshow(player, onPhotoChange = () => {}) {
       outgoingImage?.remove();
       image.hidden = true;
       image.removeAttribute("src");
+      dialog?.style.removeProperty("--capture-ratio");
       return;
     }
     const alt = format(messages.photo, {number: index + 1, total: order.length});
@@ -212,9 +210,10 @@ function createSlideshow(player, onPhotoChange = () => {}) {
         image = incoming;
         image.id = "slide-image";
         stage.append(image);
+        dialog?.style.setProperty("--capture-ratio", image.naturalWidth / image.naturalHeight);
         transitionPhoto(outgoing, direction);
         showCaptureTime();
-        showFeedbackForVisiblePhoto();
+        notifyVisiblePhoto();
       } else if (image.hidden && !livePhoto) {
         message.textContent = messages.loadError;
         message.hidden = false;
@@ -245,17 +244,22 @@ function createSlideshow(player, onPhotoChange = () => {}) {
     }
     const counts = {number: index + 1, total: order.length};
     if (livePhoto) position.textContent = format(messages.newCapture, counts);
-    else if (following && photo) position.textContent = messages.latestCapture;
     else position.textContent = photo ? format(messages.position, counts) : "";
     const wraps = (!popup || playing) && order.length > 1;
-    previous.disabled = !previewPages?.previous && !wraps && index === 0;
-    next.disabled = !previewPages?.next && !wraps && index >= order.length - 1;
-    for (const button of [play, shuffle]) button.disabled = Boolean(previewPages) || order.length < 2;
-    for (const button of [follow, live, interval]) {
-      if (button) button.disabled = Boolean(previewPages) || unavailable;
+    const atStart = !previewPages?.hasPage("previous") && !wraps && index === 0;
+    const atEnd = !previewPages?.hasPage("next") && !wraps && index >= order.length - 1;
+    if (popup) {
+      previous.setAttribute("aria-disabled", String(atStart));
+      next.setAttribute("aria-disabled", String(atEnd));
+    } else {
+      previous.disabled = atStart;
+      next.disabled = atEnd;
     }
-    follow?.setAttribute("aria-pressed", String(following));
-    showFeedbackForVisiblePhoto();
+    if (play) {
+      play.disabled = shuffle.disabled = order.length < 2;
+      live.disabled = interval.disabled = unavailable;
+    }
+    notifyVisiblePhoto();
   }
 
   async function step(direction, automatic = false) {
@@ -265,28 +269,36 @@ function createSlideshow(player, onPhotoChange = () => {}) {
       scheduleNext();
       return;
     }
-    if (!automatic) following = false;
     const generation = run;
     const current = order[index];
     const currentLive = livePhoto;
     await refreshPhotos();
     if (generation !== run || unavailable || livePhoto !== currentLive || order[index] !== current) return;
     if (automatic && !playing) return;
+    if (previewPages) {
+      let captures = previewPages.getCaptures();
+      const target = captures.photos.indexOf(current) + direction;
+      if (target < 0 || target >= captures.photos.length) {
+        await previewPages.loadPage(direction < 0 ? "previous" : "next");
+        if (generation !== run || order[index] !== current) return;
+        captures = previewPages.getCaptures();
+      }
+      photos = order = captures.photos;
+      captureTimes = captures.captureTimes;
+      index = order.indexOf(current);
+    }
     livePhoto = undefined;
     liveQueue = [];
     const target = index + direction;
     if (target >= 0 && target < order.length) index = target;
-    else if (previewPages) {
-      const page = direction < 0 ? previewPages.previous : previewPages.next;
-      if (page) window.location.assign(page);
-    } else if ((!popup || playing) && order.length > 1) {
+    else if ((!popup || playing) && order.length > 1) {
       index = (target + order.length) % order.length;
     }
     showSlide(undefined, direction);
     scheduleNext();
   }
 
-  function updatePhotos(updated, latest, arrivals = [], liveUnavailable = false) {
+  function updatePhotos(updated, arrivals = [], liveUnavailable = false) {
     const current = order[index] ?? startAt;
     startAt = undefined;
     const currentLive = livePhoto;
@@ -309,8 +321,7 @@ function createSlideshow(player, onPhotoChange = () => {}) {
       order = browsingOrder(updated);
     }
     photos = updated;
-    latestPhoto = latest ?? updated.at(-1);
-    const retained = order.indexOf(following ? latestPhoto : current);
+    const retained = order.indexOf(current);
     index = retained >= 0 ? retained : Math.min(index, Math.max(0, order.length - 1));
     liveQueue = liveQueue.filter((photo) => available.has(photo));
     if (liveEnabled) liveQueue.push(...arrivals.filter((photo) => available.has(photo)));
@@ -332,7 +343,6 @@ function createSlideshow(player, onPhotoChange = () => {}) {
       if (generation !== run) return;
       if (response.status === 404) {
         unavailable = true;
-        following = false;
         setPlaying(false);
         setLive(false);
         updatePhotos([]);
@@ -349,8 +359,7 @@ function createSlideshow(player, onPhotoChange = () => {}) {
           liveCursor = data.live_available ? data.live_cursor : null;
         }
         if (data.photos || (refreshLive && (data.live.length || !data.live_available))) {
-          updatePhotos(data.photos ?? photos, data.photos ? data.latest : latestPhoto,
-            refreshLive ? data.live : [], refreshLive && !data.live_available);
+          updatePhotos(data.photos ?? photos, refreshLive ? data.live : [], refreshLive && !data.live_available);
         }
         photoRevision = response.headers.get("ETag");
       }
@@ -373,32 +382,24 @@ function createSlideshow(player, onPhotoChange = () => {}) {
         if (generation !== run) return;
         photoRequest = undefined;
         photoController = undefined;
-        if (!unavailable) pollTimer = setTimeout(refreshPhotos, liveEnabled || following ? 1000 : 10000);
+        if (!unavailable) pollTimer = setTimeout(refreshPhotos, liveEnabled ? 1000 : 10000);
       });
     }
     return photoRequest;
   }
 
-  previous.addEventListener("click", () => step(-1));
-  next.addEventListener("click", () => step(1));
-  play.addEventListener("click", () => {
+  previous.addEventListener("click", () => {
+    if (previous.getAttribute("aria-disabled") !== "true") step(-1);
+  });
+  next.addEventListener("click", () => {
+    if (next.getAttribute("aria-disabled") !== "true") step(1);
+  });
+  play?.addEventListener("click", () => {
     setPlaying(!playing);
     showSlide();
     if (!livePhoto) scheduleNext();
   });
-  follow?.addEventListener("click", () => {
-    following = !following;
-    if (following) {
-      setPlaying(false);
-      setLive(false);
-      const latest = order.indexOf(latestPhoto);
-      if (latest >= 0) index = latest;
-    }
-    showSlide();
-    scheduleNext();
-    refreshPhotos();
-  });
-  shuffle.addEventListener("click", () => {
+  shuffle?.addEventListener("click", () => {
     const current = order[index];
     shuffled = !shuffled;
     order = shuffled ? shuffledCopy(photos) : browsingOrder(photos);
@@ -407,14 +408,13 @@ function createSlideshow(player, onPhotoChange = () => {}) {
     showSlide();
     if (!livePhoto) scheduleNext();
   });
-  live.addEventListener("click", () => {
+  live?.addEventListener("click", () => {
     setLive(!liveEnabled);
-    if (liveEnabled) following = false;
     showSlide();
     scheduleNext();
     refreshPhotos();
   });
-  interval.addEventListener("change", () => {
+  interval?.addEventListener("change", () => {
     if (interval.validity.valid) seconds = interval.valueAsNumber;
     else interval.value = seconds;
     if (!livePhoto) scheduleNext();
@@ -424,24 +424,26 @@ function createSlideshow(player, onPhotoChange = () => {}) {
     liveCard.hidden = false;
     stage.classList.add("behind-live");
     showCaptureTime();
-    showFeedbackForVisiblePhoto();
+    notifyVisiblePhoto();
     scheduleNext();
   });
   liveImage.addEventListener("error", () => {
     if (livePhoto) scheduleNext();
   });
-  fullscreen.addEventListener("click", toggleFullscreen);
-  document.addEventListener("fullscreenchange", () => {
-    if (active) updateFullscreen();
-  });
-  for (const event of ["pointermove", "pointerdown", "focusin"]) {
-    player.addEventListener(event, () => {
-      if (isFullscreen()) revealControls();
+  if (fullscreen) {
+    fullscreen.addEventListener("click", toggleFullscreen);
+    document.addEventListener("fullscreenchange", () => {
+      if (active) updateFullscreen();
     });
+    for (const event of ["pointermove", "pointerdown", "focusin"]) {
+      player.addEventListener(event, () => {
+        if (isFullscreen()) revealControls();
+      });
+    }
   }
   document.addEventListener("keydown", (event) => {
     if (!active || event.defaultPrevented) return;
-    if (popup && !player.closest("dialog").contains(event.target)) return;
+    if (dialog && !dialog.contains(event.target)) return;
     if (isFullscreen()) revealControls();
     if (viewportFullscreen && event.key === "Escape") {
       event.preventDefault();
@@ -468,8 +470,10 @@ function createSlideshow(player, onPhotoChange = () => {}) {
       index = order.indexOf(photo);
     }
     unavailable = false;
-    interval.value = interval.defaultValue;
-    seconds = interval.valueAsNumber;
+    if (interval) {
+      interval.value = interval.defaultValue;
+      seconds = interval.valueAsNumber;
+    }
     showSlide(messages.loading);
     refreshPhotos();
   }
@@ -478,9 +482,7 @@ function createSlideshow(player, onPhotoChange = () => {}) {
     run++;
     active = false;
     setPlaying(false);
-    following = false;
     previewPages = undefined;
-    latestPhoto = undefined;
     shuffled = false;
     setLive(false);
     photos = [];
@@ -497,8 +499,8 @@ function createSlideshow(player, onPhotoChange = () => {}) {
     viewportFullscreen = false;
     player.classList.remove("is-fullscreen", "controls-idle");
     if (document.fullscreenElement === player) document.exitFullscreen().catch(() => {});
-    fullscreen.textContent = messages.fullscreen;
-    shuffle.setAttribute("aria-pressed", "false");
+    if (fullscreen) fullscreen.textContent = messages.fullscreen;
+    shuffle?.setAttribute("aria-pressed", "false");
     showSlide(messages.loading);
   }
 

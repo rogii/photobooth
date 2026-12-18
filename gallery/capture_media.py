@@ -547,7 +547,11 @@ def register_capture_media(app, database, authenticated_booth, event_record, is_
         directory = app.config["MEDIA_ROOT"] / str(photo_id)
         name = f"{role}.jpg"
         if request.args.get("size") != "thumb":
-            return send_from_directory(directory, name)
+            download = request.args.get("download") == "1"
+            return send_from_directory(
+                directory, name, as_attachment=download,
+                download_name=f"capture-{photo_id}-{role}.jpg" if download else None,
+            )
         size = (640, 640)
         try:
             with (directory / name).open("rb") as stream:
