@@ -39,6 +39,7 @@ def device_snapshot(payload):
             snapshot[key] = value
     for key, limit in (
         ("uptime_seconds", 2**40), ("disk_total_bytes", 2**63), ("disk_free_bytes", 2**63),
+        ("ram_total_bytes", 2**63), ("ram_used_bytes", 2**63),
         ("package_updates", 100000), ("package_lists_at", 253402300800),
     ):
         value = payload.get(key)
@@ -102,6 +103,14 @@ def admin_displays(connection):
 def admin_status(display):
     report = display["snapshot"] or {}
     total, free = disk_space(report)
+    ram_total = report.get("ram_total_bytes")
+    ram_used = report.get("ram_used_bytes")
+    ram = "—"
+    if type(ram_total) is int and type(ram_used) is int and 0 <= ram_used <= ram_total and 0 < ram_total < 2**63:
+        ram = translate(
+            "{used:.2f} GiB of {total:.2f} GiB ({percent:.0f}%)",
+            used=ram_used / 1024**3, total=ram_total / 1024**3, percent=100 * ram_used / ram_total,
+        )
     package_updates = report.get("package_updates")
     return {
         "state": translate("Revoked" if display["revoked_at"] else "Online" if display["online"] else "Offline"),
@@ -119,6 +128,7 @@ def admin_status(display):
             "addresses": ", ".join(report.get("addresses", [])) or "—",
             "os": report.get("os") or "—",
             "disk": translate("{free:.1f} GiB free of {total:.1f} GiB", free=free / 1024**3, total=total / 1024**3) if total else "—",
+            "ram": ram,
             "package_updates": str(package_updates) if package_updates is not None else "—",
         },
     }

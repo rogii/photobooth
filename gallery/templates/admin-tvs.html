@@ -54,7 +54,7 @@
             {% for key, label in [
               ('hostname', 'Hostname'), ('uptime', 'Uptime'), ('wifi', 'Wi-Fi network'),
               ('addresses', 'IP addresses'), ('os', 'Operating system'), ('disk', 'Disk space'),
-              ('package_updates', 'Pending package updates')
+              ('ram', 'RAM usage'), ('package_updates', 'Pending package updates')
             ] %}
               <div><dt>{{ gallery_t(label) }}</dt><dd data-stat="{{ key }}">{{ status.stats[key] }}</dd></div>
             {% endfor %}
