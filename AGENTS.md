@@ -8,10 +8,13 @@ At the start of every new session, before parsing the user's task or doing any a
 
 If fetching is blocked because the session cannot write Git metadata such as `.git/FETCH_HEAD`, request the required elevated filesystem access for the fetch and retry it if approved. This instruction records the required workflow but cannot itself change the session's sandbox permissions.
 
-## Local deployment
+## Deployment and verification
 
-For deployment tasks, consult `LAB_SETUP.local.md` if present.
-Deploy completed changes to the affected Photobooth or Gallery installation whenever possible. Verify that the deployed service is healthy and report any blocker that prevents deployment.
+Apply the dev-first workflow to every change, even when the user has not explicitly requested deployment. Consult `LAB_SETUP.local.md` if present. Deploy the changed components to their dev or test installations without waiting for approval. Use `https://fotodev.partition.se` for Gallery changes. Verify service health and exercise the changed behavior in the dev environment. For changes with no deployable component, verify the changed files directly.
+
+After dev verification succeeds, report the results and ask for explicit permission before deploying the same verified revision or build to production. Keep each environment's own configuration, data, and credentials. If the candidate changes after verification, deploy and verify the updated candidate in dev and request production approval for that candidate.
+
+If dev deployment or verification is blocked, report the blocker and keep production deployment pending. After an approved production deployment, verify production service health and the changed behavior.
 
 ## Chromium on Raspberry Pi
 
