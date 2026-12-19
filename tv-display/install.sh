@@ -61,7 +61,7 @@ case "$(uname -m)" in
   armv6*) BROWSER=cog ;;
 esac
 apt-get update
-apt-get install -y --no-install-recommends ca-certificates "$BROWSER" curl dbus-user-session dnsmasq-base fonts-dejavu-core labwc libpam-systemd network-manager python3 python3-qrcode sudo openssl
+apt-get install -y --no-install-recommends ca-certificates "$BROWSER" curl dbus-user-session dnsmasq-base fonts-dejavu-core labwc libpam-systemd network-manager python3 python3-qrcode sudo openssl v4l-utils
 
 if ! getent passwd "$KIOSK_USER" >/dev/null; then
   useradd --create-home --home-dir "$KIOSK_HOME" --user-group --shell /bin/sh "$KIOSK_USER"
@@ -69,6 +69,7 @@ fi
 if getent group render >/dev/null; then
   usermod --append --groups render "$KIOSK_USER"
 fi
+usermod --append --groups video "$KIOSK_USER"
 
 install -d -m 0755 "$PROGRAM_DIR" "$CONFIG_DIR/labwc" "$(dirname "$GETTY_DROP_IN")"
 printf '%s\n' "$BROWSER" > "$CONFIG_DIR/browser"
@@ -80,6 +81,12 @@ else
 fi
 install -m 0644 "$SOURCE_DIR/network.py" "$SOURCE_DIR/portal.py" "$SOURCE_DIR/settings.py" "$SOURCE_DIR/telemetry.py" \
   "$SOURCE_DIR/local_player.py" "$SOURCE_DIR/local_rotation.py" "$PROGRAM_DIR/"
+# The signed TV bundle puts the shared schedule module next to local_player.py.
+if [[ -f "$SOURCE_DIR/tv_schedule.py" ]]; then
+  install -m 0644 "$SOURCE_DIR/tv_schedule.py" "$PROGRAM_DIR/"
+elif [[ -f "$SOURCE_DIR/../gallery/tv_schedule.py" ]]; then
+  install -m 0644 "$SOURCE_DIR/../gallery/tv_schedule.py" "$PROGRAM_DIR/"
+fi
 install -d -m 0755 "$PROGRAM_DIR/player-static"
 install -m 0644 "$SOURCE_DIR/../gallery/static/tv-display.css" "$SOURCE_DIR/../gallery/static/tv-display.js" \
   "$SOURCE_DIR/../gallery/static/tv-grid.js" "$PROGRAM_DIR/player-static/"

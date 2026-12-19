@@ -12,6 +12,17 @@ body {
   overflow: hidden;
 }
 
+body.tv-scheduled-off {
+  position: fixed;
+  inset: 0;
+  background: #000;
+}
+
+.tv-scheduled-off #tv-connection,
+.tv-scheduled-off #tv-release {
+  display: none;
+}
+
 #tv-player {
   --screen-width: 100vw;
   --screen-height: 100vh;

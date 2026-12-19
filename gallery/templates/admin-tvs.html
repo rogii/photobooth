@@ -112,6 +112,21 @@
           </select>
           <label for="tv-seconds-{{ display.id }}">{{ gallery_t("Interval (seconds)") }}</label>
           <input id="tv-seconds-{{ display.id }}" name="slide_seconds" type="number" min="1" max="120" value="{{ display.slide_seconds }}" required>
+          {% set schedule = display.slideshow_schedule or {} %}
+          <fieldset aria-describedby="tv-hours-help-{{ display.id }}">
+            <legend>{{ gallery_t("Daily slideshow hours") }}</legend>
+            <small id="tv-hours-help-{{ display.id }}">{{ gallery_t("Leave both times blank for all-day playback. An end time before the start time continues into the next day.") }}</small>
+            <label for="tv-start-{{ display.id }}">{{ gallery_t("Start time") }}</label>
+            <input id="tv-start-{{ display.id }}" name="slideshow_start" type="time" value="{{ schedule.get('start', '') }}">
+            <label for="tv-end-{{ display.id }}">{{ gallery_t("End time") }}</label>
+            <input id="tv-end-{{ display.id }}" name="slideshow_end" type="time" value="{{ schedule.get('end', '') }}">
+            <label for="tv-timezone-{{ display.id }}">{{ gallery_t("Time zone") }}</label>
+            <input id="tv-timezone-{{ display.id }}" name="slideshow_timezone" type="text" maxlength="100"
+                   value="{{ schedule.get('timezone', '') }}" placeholder="Europe/Stockholm" spellcheck="false">
+            <label><input name="slideshow_cec" type="checkbox" value="1"{% if schedule.get('cec') %} checked{% endif %}>
+              {{ gallery_t("Put the TV in HDMI-CEC standby outside slideshow hours") }}</label>
+            <small>{{ gallery_t("Requires a Raspberry Pi kiosk and a TV with HDMI-CEC enabled. The Pi stays on and wakes the TV at the start time.") }}</small>
+          </fieldset>
           <fieldset>
             <legend>{{ gallery_t("TV layout") }}</legend>
             <div class="tv-layout-options">
