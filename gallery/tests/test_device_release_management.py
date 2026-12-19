@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import os
 import tempfile
 import unittest
@@ -52,7 +53,11 @@ class DeviceReleaseManagementTests(unittest.TestCase):
         )
         for version in (1, 2, 3):
             store_release(connection, {"kind": "booth", "version": version, "revision": "a" * 40}, b"zip", b"sig")
-        connection.execute("UPDATE device_releases SET added_at = NULL WHERE version = 1")
+        release_url = "https://github.com/owner/repo/releases/tag/device-dev-booth-3"
+        connection.execute(
+            "UPDATE device_releases SET released_at = %s, release_url = %s WHERE version = 3",
+            (datetime(2026, 12, 19, 13, tzinfo=timezone.utc), release_url),
+        )
         connection.execute(
             """INSERT INTO device_update_jobs (agent_id, kind, version, state)
                VALUES (%s, 'booth', 3, 'failed')""", (agent_id,),
@@ -68,7 +73,8 @@ class DeviceReleaseManagementTests(unittest.TestCase):
             "csrf": csrf, "username": "testadmin", "password": "test-admin-password",
         }).status_code, 302)
         page = admin.get(base).get_data(as_text=True)
-        self.assertIn("Added to Gallery", page)
+        self.assertIn("Released", page)
+        self.assertIn(f'href="{release_url}" aria-label="GitHub release for Booth 3"', page)
         self.assertIn("<time datetime=", page)
         self.assertIn("Not recorded", page)
         self.assertIn("aria-label=\"Delete Booth 3\"", page)

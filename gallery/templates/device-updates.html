@@ -40,17 +40,23 @@
   {% if releases %}
     <table class="device-release-list">
       <thead>
-        <tr><th scope="col">Release</th><th scope="col">Commit</th><th scope="col">Added to Gallery</th><th scope="col">Actions</th></tr>
+        <tr><th scope="col">Release</th><th scope="col">Commit</th><th scope="col">Released</th><th scope="col">Actions</th></tr>
       </thead>
       <tbody>
         {% for release in releases %}
           {% set label = ('TV' if release.kind == 'tv' else 'Booth') ~ ' ' ~ release.version %}
           <tr>
             <th scope="row">{{ label }}</th>
-            <td><code>{{ release.revision[:12] }}</code></td>
             <td>
-              {% if release.added_at %}
-                <time datetime="{{ release.added_at.isoformat() }}">{{ release.added_at.strftime('%Y-%m-%d %H:%M %Z') }}</time>
+              {% if release.release_url %}
+                <a href="{{ release.release_url }}" aria-label="GitHub release for {{ label }}"><code>{{ release.revision[:12] }}</code></a>
+              {% else %}
+                <code>{{ release.revision[:12] }}</code>
+              {% endif %}
+            </td>
+            <td>
+              {% if release.released_at %}
+                <time datetime="{{ release.released_at.isoformat() }}">{{ release.released_at.strftime('%Y-%m-%d %H:%M %Z') }}</time>
               {% else %}
                 Not recorded
               {% endif %}

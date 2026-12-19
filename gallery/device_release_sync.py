@@ -1,5 +1,6 @@
 """Import signed device bundles from the configured public GitHub repository."""
 
+from datetime import datetime
 import http.client
 import json
 from pathlib import Path
@@ -60,12 +61,18 @@ class GitHubReleases:
         url = f"https://github.com/{self.repository}/releases/download/{tag}/{filename}"
         return self.fetch(url, limit, "application/octet-stream")
 
+    def release_url(self, tag):
+        return f"https://github.com/{self.repository}/releases/tag/{tag}"
+
 
 def sync_device_releases(connection, source, channel, key, report):
-    # Keep deleted version records in this set so sync cannot restore their bundles.
+    # Deleted versions are complete too, so sync cannot restore their bundles.
     existing = {
-        (row["kind"], row["version"])
-        for row in connection.execute("SELECT kind, version FROM device_releases")
+        (row["kind"], row["version"]): row["complete"]
+        for row in connection.execute(
+            """SELECT kind, version, (deleted_at IS NOT NULL OR released_at IS NOT NULL) AS complete
+               FROM device_releases""",
+        )
     }
     imported = failed = 0
     for candidate in source.releases():
@@ -76,10 +83,17 @@ def sync_device_releases(connection, source, channel, key, report):
         if candidate.get("prerelease") is not (channel == "dev"):
             continue
         kind, version = match[2], int(match[3])
-        if version >= 2**31 or (kind, version) in existing:
+        identity = kind, version
+        if version >= 2**31 or existing.get(identity):
             continue
         filename = f"{kind}-{version}.zip"
         try:
+            published_at = candidate.get("published_at")
+            if not isinstance(published_at, str):
+                raise ValueError("GitHub release has no publication time.")
+            released_at = datetime.fromisoformat(published_at.replace("Z", "+00:00"))
+            if released_at.tzinfo is None:
+                raise ValueError("GitHub publication time has no timezone.")
             assets = candidate.get("assets", [])
             if not isinstance(assets, list) or not all(isinstance(item, dict) for item in assets):
                 raise ValueError("Invalid GitHub release assets.")
@@ -99,10 +113,29 @@ def sync_device_releases(connection, source, channel, key, report):
             report(f"{tag}: {exc}")
             failed += 1
             continue
-        if store_release(connection, release, bundle, signed):
+        release_url = source.release_url(tag)
+        if identity in existing:
+            # Attach provenance to a manually published or legacy release only if
+            # GitHub serves the exact bundle and signature Gallery already has.
+            linked = connection.execute(
+                """UPDATE device_releases SET released_at = %s, release_url = %s
+                   WHERE kind = %s AND version = %s AND deleted_at IS NULL
+                     AND bundle = %s AND signature = %s RETURNING version""",
+                (released_at, release_url, kind, version, bundle, signed),
+            ).fetchone()
+            if not linked:
+                report(f"{tag}: The verified GitHub assets could not be linked to the stored release.")
+                failed += 1
+                continue
+            report(f"Linked {kind} release {version} to GitHub.")
+        elif store_release(connection, release, bundle, signed, released_at=released_at, release_url=release_url):
             report(f"Imported {kind} release {version} ({release['revision']}).")
             imported += 1
-        existing.add((kind, version))
+        else:
+            # Another publisher inserted the version while the files downloaded.
+            # The next sync can link it after comparing the stored files.
+            continue
+        existing[identity] = True
     return imported, failed
 
 
