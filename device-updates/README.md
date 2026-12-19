@@ -50,18 +50,47 @@ Run **Actions → Device releases → Run workflow** on `main`. Choose `dev` or
 number. Supply the same full commit SHA for dev and production if `main` has
 advanced since the dev run. Production signing waits for environment approval.
 
-Download the run's artifact containing the ZIP bundles, detached signatures
-and signing public key. Publish the bundles to the corresponding Gallery using
-the command below. Use the public key from your trusted enrollment materials
-when publishing. The workflow only creates artifacts.
+The workflow publishes each bundle and detached signature to a GitHub Release
+named `device-<environment>-<device>-<version>`. Dev releases are prereleases.
+The workflow also keeps a copy in its run artifacts. Gallery imports matching
+releases when release sync is enabled. Choose a device in **Gallery Admin →
+Device updates** when it is ready to install.
 
 Repository administrators configure the `device-release-dev` and
 `device-release-production` GitHub environments. Each uses a distinct
 `PHOTOBOOTH_RELEASE_PRIVATE_KEY` environment secret containing a PEM key and a
 `PHOTOBOOTH_RELEASE_PUBLIC_KEY_SHA256` environment variable containing the
 SHA-256 of that key's DER-encoded public key. Restrict signing environments
-to `main` and require review for production signing. Pull requests test
-packaging with a temporary key.
+to trusted branches and require review for production signing. The production
+workflow also requires `main`. Pull requests test packaging with a temporary key.
+
+### Enable automatic import in Gallery
+
+Install the publisher's trusted public key on the Gallery server. Use the same
+public key as the devices in that environment. Configure these values in
+`/etc/photobooth-gallery-release-sync.env` for the standard production layout.
+
+```sh
+GALLERY_DEVICE_RELEASE_REPO=rogii/photobooth
+GALLERY_DEVICE_RELEASE_CHANNEL=production
+GALLERY_DEVICE_RELEASE_PUBLIC_KEY=/etc/photobooth-gallery-release-public.pem
+```
+
+Install and enable the import timer from the repository root.
+
+```sh
+sudo install -m 0644 gallery/deploy/photobooth-gallery-release-sync.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now photobooth-gallery-release-sync.timer
+```
+
+For dev, use the dev Gallery service user, app directory and environment file,
+the `dev` channel, and the trusted dev public key. The timer checks the public
+repository about every five minutes. It imports releases only after validating
+the signature and matching the signed device type and version to the GitHub
+tag. Repeated checks preserve the existing release. You can trigger a check
+with `sudo systemctl start photobooth-gallery-release-sync.service` in the
+standard production layout.
 
 ### Local signing
 

@@ -32,7 +32,7 @@ on:
         type: string
         required: true
       revision:
-        description: Full commit SHA on main, or leave blank for the run's commit
+        description: Full commit SHA from the selected branch, or leave blank for the run's commit
         type: string
         required: false
 
@@ -68,9 +68,12 @@ jobs:
   sign:
     name: Build and sign device bundles
     if: >-
-      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
-      (inputs.environment == 'dev' || inputs.environment == 'production')
+      github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' &&
+      (inputs.environment == 'dev' ||
+      (inputs.environment == 'production' && github.ref == 'refs/heads/main'))
     environment: device-release-${{ inputs.environment }}
+    outputs:
+      revision: ${{ steps.sign.outputs.revision }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -79,6 +82,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Build, sign and verify releases
+        id: sign
         shell: bash
         env:
           REQUESTED_DEVICE: ${{ inputs.device }}
@@ -98,7 +102,7 @@ jobs:
           fi
           revision=${RELEASE_REVISION:-$GITHUB_SHA}
           if [[ ! "$revision" =~ ^[0-9a-f]{40}$ ]] || ! git merge-base --is-ancestor "$revision" "$GITHUB_SHA"; then
-            echo "Choose a full commit SHA from main." >&2
+            echo "Choose a full commit SHA from the selected branch." >&2
             exit 1
           fi
           : "${RELEASE_PRIVATE_KEY:?Configure the environment signing secret.}"
@@ -122,9 +126,78 @@ jobs:
             python3 device-updates/build-release.py "$device" "$RELEASE_VERSION" "$revision" "$key" "$bundle"
             openssl dgst -sha256 -verify "$public_key" -signature "$bundle.sig" "$bundle"
           done
+          printf 'revision=%s\n' "$revision" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: photobooth-${{ inputs.environment }}-${{ inputs.device }}-${{ inputs.version }}
           path: signed-releases/
           if-no-files-found: error
           retention-days: 30
+
+  publish:
+    name: Publish signed bundles to GitHub Releases
+    needs: sign
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: photobooth-${{ inputs.environment }}-${{ inputs.device }}-${{ inputs.version }}
+          path: signed-releases
+      - name: Publish one release per device type
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CHANNEL: ${{ inputs.environment }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_REVISION: ${{ needs.sign.outputs.revision }}
+          REQUESTED_DEVICE: ${{ inputs.device }}
+        run: |
+          case "$REQUESTED_DEVICE" in
+            booth|tv) devices=("$REQUESTED_DEVICE") ;;
+            both) devices=(booth tv) ;;
+            *) exit 1 ;;
+          esac
+          case "$CHANNEL" in
+            dev) prerelease=true ;;
+            production) prerelease=false ;;
+            *) exit 1 ;;
+          esac
+          scratch=$(mktemp -d)
+          trap 'rm -rf -- "$scratch"' EXIT
+          for device in "${devices[@]}"; do
+            tag="device-$CHANNEL-$device-$RELEASE_VERSION"
+            bundle="$device-$RELEASE_VERSION.zip"
+            fields=targetCommitish,isDraft,isPrerelease,assets
+            if ! release=$(gh release view "$tag" --json "$fields"); then
+              gh release create "$tag" --draft --target "$RELEASE_REVISION" \
+                --title "Photobooth $device $RELEASE_VERSION ($CHANNEL)" \
+                --notes "Signed device bundle for commit $RELEASE_REVISION." \
+                --prerelease="$prerelease" --latest=false
+              release=$(gh release view "$tag" --json "$fields")
+            fi
+            if ! jq -e --arg revision "$RELEASE_REVISION" --argjson pre "$prerelease" \
+                '.targetCommitish == $revision and .isPrerelease == $pre' <<< "$release" >/dev/null; then
+              echo "GitHub release $tag belongs to a different commit or channel." >&2
+              exit 1
+            fi
+            draft=$(jq -r '.isDraft' <<< "$release")
+            for asset in "$bundle" "$bundle.sig"; do
+              if jq -e --arg asset "$asset" 'any(.assets[]; .name == $asset)' <<< "$release" >/dev/null; then
+                gh release download "$tag" --pattern "$asset" --dir "$scratch"
+                cmp "$scratch/$asset" "signed-releases/$asset"
+                rm "$scratch/$asset"
+              elif [[ "$draft" == true ]]; then
+                gh release upload "$tag" "signed-releases/$asset"
+              else
+                echo "Published release $tag is missing $asset." >&2
+                exit 1
+              fi
+            done
+            if [[ "$draft" == true ]]; then
+              gh release edit "$tag" --draft=false --latest=false
+            fi
+          done
