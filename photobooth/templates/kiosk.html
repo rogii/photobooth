@@ -1,7 +1,7 @@
 {% macro booth_version(id="") -%}
   <small{% if id %} id="{{ id }}"{% endif %} class="booth-version">
     <span>{{ t("Booth {version}").format(version=installed_release) if installed_release else t("Booth source build") }}</span>
-    <span class="booth-version-update" data-update-available role="status" hidden></span>
+    <span class="booth-version-update" data-update-available role="img" aria-label="{{ t("Update available") }}" hidden>↑</span>
   </small>
 {%- endmacro %}
 <!doctype html>

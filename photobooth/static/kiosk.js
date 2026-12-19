@@ -101,10 +101,8 @@ function render(current) {
   logo.classList.toggle("hidden", !logoUrl);
   $("#event-footer").classList.toggle("hidden", !current.session);
   for (const indicator of document.querySelectorAll("[data-update-available]")) {
-    const message = current.available_update ? t("Update available") : "";
-    if (indicator.textContent !== message) indicator.textContent = message;
-    indicator.hidden = !message;
-    indicator.title = current.available_update || "";
+    indicator.hidden = !current.available_update;
+    indicator.title = current.available_update ? `${t("Update available")} · ${current.available_update}` : "";
   }
   $("#capture-count").textContent = Number(current.capture_count || 0).toLocaleString(boothLanguage);
   const queuedUploads = Number(current.queued_uploads || 0);

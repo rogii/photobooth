@@ -236,11 +236,15 @@
   letter-spacing: normal;
   overflow-wrap: anywhere;
 }
-.booth-version .booth-version-update {
-  padding: .08em .38em;
+.booth-version .booth-version-update:not([hidden]) {
+  display: inline-grid;
+  place-items: center;
+  width: 1.2em;
+  height: 1.2em;
   border-radius: .25em;
   background: #ffdf91;
   color: #302108;
+  font: 800 14px/1 system-ui, sans-serif;
 }
 .picker-card > .booth-version { margin-top: .75rem; }
 @media (max-width: 800px) {
