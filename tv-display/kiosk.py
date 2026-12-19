@@ -169,12 +169,16 @@ def run_kiosk(browser, profile):
             else:
                 player_url = player.player_url if cached else LOCAL_URL if local else reporter.player_url
             process = subprocess.Popen(browser_command(browser, player_url, profile))
+            switched = False
             try:
                 switched = watch_browser(
                     process, urls, local=local, portal_open=portal_open, player=player, cached=cached, updating=updating,
                 )
             finally:
-                update_local_health(False)
+                # Switching to or from progress is expected during an update.
+                # Keep the existing heartbeat while the replacement browser starts.
+                if not switched:
+                    update_local_health(False)
                 close_browser(process)
             if not switched:
                 time.sleep(RESTART_DELAY)

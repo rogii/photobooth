@@ -99,6 +99,27 @@ class KioskTests(unittest.TestCase):
                 with patch("kiosk.update_progress", return_value=progress):
                     self.assertTrue(kiosk.watch_browser(process, None, local=False, cached=True, updating=updating))
 
+    def test_entering_progress_keeps_the_health_heartbeat(self):
+        profile = Path("/tmp/photobooth-tv-test")
+        with (
+            patch("kiosk.read_gallery_urls", return_value=None),
+            patch("kiosk.fetch_json", return_value={"mode": "connected"}),
+            patch("kiosk.update_progress", side_effect=[{}, {"phase": "downloading"}]),
+            patch("kiosk.subprocess.Popen") as launch,
+            patch("kiosk.watch_browser", side_effect=[True, KeyboardInterrupt]),
+            patch("kiosk.close_browser"),
+            patch("kiosk.update_local_health") as health,
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            def open_browser(args):
+                health.assert_not_called()
+                return MagicMock()
+
+            launch.side_effect = open_browser
+            kiosk.run_kiosk("/usr/bin/chromium", profile)
+
+        self.assertEqual(launch.call_args.args[0][-1], kiosk.LOCAL_URL + "software-update")
+
     def test_cold_boot_shows_setup_and_reuses_the_profile_in_gallery(self):
         player = "https://gallery.example/tv"
         profile = Path("/var/lib/photobooth-tv/.local/share/photobooth-tv/chromium")
