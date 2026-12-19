@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import fcntl
 import hashlib
 import hmac
 import io
@@ -44,7 +45,8 @@ from wifi import Wifi
 from localization import DEFAULT_LANGUAGE, LANGUAGES, localization_context, translate
 
 BASE = Path(__file__).resolve().parent
-CONFIG_PATH = BASE / "config.json"
+CONFIG_PATH = Path(os.environ.get("PHOTOBOOTH_CONFIG", BASE / "config.json"))
+UPDATE_LOCK = os.environ.get("PHOTOBOOTH_UPDATE_LOCK")
 DEVICE_DATA = Path(os.environ.get("PHOTOBOOTH_DATA", Path.home() / "Photobooth"))
 GALLERY_DEV_UPLOAD_URL = "https://fotodev.partition.se/api/uploads"
 
@@ -1567,6 +1569,14 @@ class PhotoboothService:
             if blocked:
                 self.status = GALLERY_CAPTURE_CLOSED
                 raise GalleryCaptureClosed()
+            update_lock = None
+            if UPDATE_LOCK:
+                update_lock = open(UPDATE_LOCK, "a")
+                try:
+                    fcntl.flock(update_lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                except OSError as exc:
+                    update_lock.close()
+                    raise RuntimeError("The photobooth is updating. Try again shortly.") from exc
             self.busy = True
             self.gallery_status_wakeup.set()
             self.capture_generation += 1
@@ -1586,12 +1596,22 @@ class PhotoboothService:
                 delay = max(delay, math.ceil(self.capture_lead(self.config)))
             first_delay = delay if count == 1 else max(3, sequence_delay)
             self.countdown = str(first_delay) if first_delay else ""
-        threading.Thread(
-            target=self.capture_flow,
-            args=(count, delay, interval, sequence_delay, generation),
-            daemon=True,
-            name="photo-capture",
-        ).start()
+        def capture():
+            try:
+                self.capture_flow(count, delay, interval, sequence_delay, generation)
+            finally:
+                if update_lock:
+                    update_lock.close()
+
+        thread = threading.Thread(target=capture, daemon=True, name="photo-capture")
+        try:
+            thread.start()
+        except RuntimeError:
+            if update_lock:
+                update_lock.close()
+            with self.state_lock:
+                self.busy = False
+            raise
 
     def capture_flow(self, count, delay, interval, sequence_delay, generation):
         result_ready = False
@@ -2393,6 +2413,18 @@ def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
     web = Flask(__name__, static_folder="static", static_url_path="/static")
     web.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
     web.secret_key = os.urandom(32)
+
+    release_file = BASE / "release.json"
+    release_version = json.loads(release_file.read_text())["version"] if release_file.exists() else 0
+
+    @web.get("/device-update-health")
+    def device_update_health():
+        if request.remote_addr not in {"127.0.0.1", "::1"}:
+            return "", 404
+        upload_url, _ = service.gallery_target()
+        parts = urllib.parse.urlsplit(upload_url)
+        origin = f"{parts.scheme}://{parts.netloc}" if parts.netloc else ""
+        return jsonify(version=release_version, origin=origin, capture_guard=bool(UPDATE_LOCK))
 
     @web.context_processor
     def inject_localization():

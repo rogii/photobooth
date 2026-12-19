@@ -487,3 +487,41 @@ CREATE OR REPLACE TRIGGER photos_preserve_origin
 ALTER TABLE event_assets ADD COLUMN IF NOT EXISTS reapply_existing boolean NOT NULL DEFAULT false;
 ALTER TABLE photos ADD COLUMN IF NOT EXISTS applied_overlay_revision text;
 ALTER TABLE photos ADD COLUMN IF NOT EXISTS overlay_retry_at timestamptz;
+
+CREATE TABLE IF NOT EXISTS device_releases (
+    kind text NOT NULL CHECK (kind IN ('tv', 'booth')),
+    version integer NOT NULL CHECK (version > 0),
+    revision text NOT NULL,
+    bundle bytea NOT NULL,
+    signature bytea NOT NULL,
+    PRIMARY KEY (kind, version)
+);
+
+CREATE TABLE IF NOT EXISTS device_update_agents (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    kind text NOT NULL CHECK (kind IN ('tv', 'booth')),
+    booth_id uuid REFERENCES booths ON DELETE CASCADE,
+    tv_id uuid REFERENCES tv_displays ON DELETE CASCADE,
+    token_hash text NOT NULL UNIQUE,
+    revoked_at timestamptz,
+    last_seen timestamptz,
+    installed_version integer NOT NULL DEFAULT 0,
+    highest_version integer NOT NULL DEFAULT 0,
+    CHECK ((kind = 'booth' AND booth_id IS NOT NULL AND tv_id IS NULL)
+        OR (kind = 'tv' AND tv_id IS NOT NULL AND booth_id IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS device_update_active_booth ON device_update_agents (booth_id) WHERE revoked_at IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS device_update_active_tv ON device_update_agents (tv_id) WHERE revoked_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS device_update_jobs (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    agent_id uuid NOT NULL REFERENCES device_update_agents ON DELETE CASCADE,
+    kind text NOT NULL,
+    version integer NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    state text NOT NULL DEFAULT 'queued' CHECK (state IN ('queued', 'delivered', 'installed', 'rolled_back', 'failed')),
+    detail text,
+    FOREIGN KEY (kind, version) REFERENCES device_releases (kind, version)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS device_update_one_open_job ON device_update_jobs (agent_id)
+    WHERE state IN ('queued', 'delivered');

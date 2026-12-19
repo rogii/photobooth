@@ -14,4 +14,5 @@ if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -S "$XDG_RUNTIME_DIR/bus" ]; then
     export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
 fi
 
-exec labwc --config-dir /etc/photobooth-tv/labwc --session "systemd-cat -t photobooth-tv /usr/local/lib/photobooth-tv/kiosk.py"
+PROGRAM_DIR="$(cd -- "$(dirname -- "$0")" && pwd -P)"
+exec labwc --config-dir /etc/photobooth-tv/labwc --session "systemd-cat -t photobooth-tv $PROGRAM_DIR/kiosk.py"

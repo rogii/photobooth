@@ -1,0 +1,130 @@
+name: Device releases
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/device-releases.yml"
+      - "device-updates/**"
+      - "photobooth/**"
+      - "tv-display/**"
+      - "gallery/static/tv-*.js"
+      - "gallery/static/tv-*.css"
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Signing environment
+        type: choice
+        options:
+          - dev
+          - production
+        default: dev
+        required: true
+      device:
+        description: Device to package
+        type: choice
+        options:
+          - booth
+          - tv
+          - both
+        required: true
+      version:
+        description: Increasing integer release number for the selected device type
+        type: string
+        required: true
+      revision:
+        description: Full commit SHA on main, or leave blank for the run's commit
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify-packaging:
+    name: Verify booth and TV packaging
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test updater
+        run: python3 -m unittest discover -s device-updates
+      - name: Build and verify both bundles with a test key
+        shell: bash
+        run: |
+          umask 077
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$work/key.pem"
+          openssl pkey -in "$work/key.pem" -pubout -out "$work/public.pem"
+          for device in booth tv; do
+            bundle="$work/$device-1.zip"
+            python3 device-updates/build-release.py "$device" 1 "$GITHUB_SHA" "$work/key.pem" "$bundle"
+            openssl dgst -sha256 -verify "$work/public.pem" -signature "$bundle.sig" "$bundle"
+          done
+
+  sign:
+    name: Build and sign device bundles
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      (inputs.environment == 'dev' || inputs.environment == 'production')
+    environment: device-release-${{ inputs.environment }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build, sign and verify releases
+        shell: bash
+        env:
+          REQUESTED_DEVICE: ${{ inputs.device }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_REVISION: ${{ inputs.revision }}
+          RELEASE_PRIVATE_KEY: ${{ secrets.PHOTOBOOTH_RELEASE_PRIVATE_KEY }}
+          EXPECTED_PUBLIC_KEY: ${{ vars.PHOTOBOOTH_RELEASE_PUBLIC_KEY_SHA256 }}
+        run: |
+          case "$REQUESTED_DEVICE" in
+            booth|tv) devices=("$REQUESTED_DEVICE") ;;
+            both) devices=(booth tv) ;;
+            *) echo "Select booth, tv or both." >&2; exit 1 ;;
+          esac
+          if [[ ! "$RELEASE_VERSION" =~ ^[1-9][0-9]{0,9}$ ]] || (( RELEASE_VERSION >= 2147483648 )); then
+            echo "Enter a release number between 1 and 2147483647." >&2
+            exit 1
+          fi
+          revision=${RELEASE_REVISION:-$GITHUB_SHA}
+          if [[ ! "$revision" =~ ^[0-9a-f]{40}$ ]] || ! git merge-base --is-ancestor "$revision" "$GITHUB_SHA"; then
+            echo "Choose a full commit SHA from main." >&2
+            exit 1
+          fi
+          : "${RELEASE_PRIVATE_KEY:?Configure the environment signing secret.}"
+          : "${EXPECTED_PUBLIC_KEY:?Configure the environment public key fingerprint.}"
+
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s\n' "$RELEASE_PRIVATE_KEY" > "$key"
+          unset RELEASE_PRIVATE_KEY
+          mkdir signed-releases
+          public_key=signed-releases/release-public.pem
+          openssl pkey -in "$key" -pubout -out "$public_key"
+          fingerprint=$(openssl pkey -pubin -in "$public_key" -outform DER | sha256sum | cut -d ' ' -f 1)
+          if [[ "$fingerprint" != "$EXPECTED_PUBLIC_KEY" ]]; then
+            echo "The signing key does not match the configured public key fingerprint." >&2
+            exit 1
+          fi
+          for device in "${devices[@]}"; do
+            bundle="signed-releases/$device-$RELEASE_VERSION.zip"
+            python3 device-updates/build-release.py "$device" "$RELEASE_VERSION" "$revision" "$key" "$bundle"
+            openssl dgst -sha256 -verify "$public_key" -signature "$bundle.sig" "$bundle"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: photobooth-${{ inputs.environment }}-${{ inputs.device }}-${{ inputs.version }}
+          path: signed-releases/
+          if-no-files-found: error
+          retention-days: 30

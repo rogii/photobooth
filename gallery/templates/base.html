@@ -32,7 +32,7 @@
       <nav class="capture-views admin-nav" aria-label='{{ gallery_t("Administration") }}'>
         {% set tabs = [('admin', 'Manage events'), ('admin_reports', 'Reported captures')] %}
         {% if is_admin() %}
-          {% set tabs = tabs + [('admin_booths', 'Booths'), ('admin_tvs', 'TV Displays'), ('admin_settings', 'Settings')] %}
+          {% set tabs = tabs + [('admin_booths', 'Booths'), ('admin_tvs', 'TV Displays'), ('device_updates', 'Device updates'), ('admin_settings', 'Settings')] %}
         {% endif %}
         {% if is_owner() %}
           {% set tabs = tabs + [('backup_settings', 'Backups'), ('manage_accounts', 'Users')] %}
