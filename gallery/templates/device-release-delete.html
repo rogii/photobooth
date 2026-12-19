@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Delete device release · Photobooth Gallery{% endblock %}
 {% block content %}
-  {% set label = ('TV' if release.kind == 'tv' else 'Booth') ~ ' ' ~ release.version %}
+  {% set label = ('TV' if release.kind == 'tv' else 'Booth') ~ ' ' ~ (release.semver or release.version) %}
   <h1>Delete {{ label }}</h1>
   <p>Commit <code>{{ release.revision[:12] }}</code></p>
   {% if in_use %}

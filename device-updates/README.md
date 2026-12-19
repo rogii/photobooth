@@ -16,8 +16,8 @@ curl -fLO https://raw.githubusercontent.com/rogii/photobooth/main/install.py
 # Booth, as the desktop user. The default is the latest production release.
 python3 install.py --device booth
 
-# TV, as root. Select a channel and a release number if needed.
-sudo python3 install.py --device tv --channel dev --version 3
+# TV, as root. Select a channel and a semantic version if needed.
+sudo python3 install.py --device tv --channel dev --version 1.0.1-rc.1
 ```
 
 The installer pins the production and dev public keys and verifies the signed
@@ -69,13 +69,18 @@ The updater checks in while the device uses the configured Gallery origin.
 ### GitHub Actions
 
 Run **Actions → Device releases → Run workflow** on `main`. Choose `dev` or
-`production`, select one or both device types, and enter an increasing release
-number. Supply the same full commit SHA for dev and production if `main` has
-advanced since the dev run. Production signing waits for environment approval.
+`production`, select one or both device types, and enter the semantic version
+for each selected device. Use a prerelease such as `1.1.0-rc.1` for dev, and a
+stable version such as `1.1.0` for production. The booth and TV have independent
+semantic versions. The internal sequence must increase for each device type
+in its channel. Select one device per run if the sequence differs. Supply the
+same full commit SHA for dev and production if `main` has advanced since the
+dev run. Production signing waits for environment approval.
 
 The workflow publishes each application bundle, the setup archive and their
 detached signatures to a GitHub Release named
-`device-<environment>-<device>-<version>`. Dev releases are prereleases.
+`device-<environment>-<device>-<sequence>-v<semver>`. The signed manifest
+includes the sequence in `version` and the display label in `semver`.
 GitHub generates the changelog from pull requests merged since the previous
 release for the same device type and environment. The workflow also keeps a
 copy in its run artifacts. Gallery imports matching releases when release sync
@@ -113,7 +118,7 @@ sudo systemctl enable --now photobooth-gallery-release-sync.timer
 For dev, use the dev Gallery service user, app directory and environment file,
 the `dev` channel, and the trusted dev public key. The timer checks the public
 repository about every five minutes. It imports releases only after validating
-the signature and matching the signed device type and version to the GitHub
+the signature and matching the signed device type, sequence and semantic version to the GitHub
 tag. Repeated checks preserve the existing release. You can trigger a check
 with `sudo systemctl start photobooth-gallery-release-sync.service` in the
 standard production layout.
@@ -129,20 +134,21 @@ openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -aes-256-cbc -out r
 openssl pkey -in release-private.pem -pubout -out release-public.pem
 ```
 
-Use a new increasing integer release number for each device type. A device
-remembers the highest activation it attempted, including versions that rolled
-back. To retry a fixed build, publish it under a higher number.
+Use a new increasing sequence for each device type. A device remembers the
+highest sequence it attempted, including updates that rolled back. Publish a
+fixed build with a new semantic version and a higher sequence. Legacy releases
+keep their signed sequence and the installer accepts it in `--version`.
 
 ```sh
-python3 device-updates/build-release.py booth 1 HEAD /path/to/release-private.pem booth-1.zip
-python3 device-updates/build-release.py tv 1 HEAD /path/to/release-private.pem tv-1.zip
+python3 device-updates/build-release.py booth 4 HEAD /path/to/release-private.pem booth-4.zip --semver 1.1.0
+python3 device-updates/build-release.py tv 3 HEAD /path/to/release-private.pem tv-3.zip --semver 1.0.1
 ```
 
 Transfer the bundle, its detached signature and the public key to the Gallery
 server. Use the Gallery deployment's CLI environment to publish the bundle.
 
 ```sh
-galleryctl publish-device-release booth-1.zip booth-1.zip.sig --public-key /path/to/release-public.pem
+galleryctl publish-device-release booth-4.zip booth-4.zip.sig --public-key /path/to/release-public.pem
 ```
 
 In Gallery Admin, open the target booth or TV and queue a release under

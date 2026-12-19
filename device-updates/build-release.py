@@ -6,8 +6,13 @@ import io
 import json
 from pathlib import Path, PurePosixPath
 import subprocess
+import sys
 import tarfile
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "gallery"))
+from release_labels import valid_release_label
 
 TV_FILES = {
     "kiosk.py", "local_player.py", "local_rotation.py", "network.py",
@@ -58,15 +63,19 @@ def build_installer(root, kind, output, key):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("kind", choices=("tv", "booth"))
-    parser.add_argument("version", type=int)
+    parser.add_argument("version", type=int, help="Increasing internal release sequence.")
     parser.add_argument("ref")
     parser.add_argument("private_key", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--installer", type=Path, help="Also build a signed Raspberry Pi setup archive.")
+    parser.add_argument("--semver", help="Semantic version to include in the signed metadata.")
+    parser.add_argument("--channel", choices=("production", "dev"), default="production")
     args = parser.parse_args()
     if not 1 <= args.version < 2**31:
         parser.error("Use a positive release number below 2147483648.")
-    root = Path(__file__).resolve().parents[1]
+    if args.semver is not None and not valid_release_label(args.semver, args.channel):
+        parser.error("Use a SemVer prerelease for dev, or a stable SemVer for production.")
+    root = ROOT
     revision = subprocess.check_output(
         ["git", "-C", root, "rev-parse", "--verify", "--end-of-options", args.ref + "^{commit}"], text=True,
     ).strip()
@@ -77,6 +86,8 @@ def main():
         paths = [f"tv-display/{name}" for name in sorted(TV_FILES)]
         paths += [f"gallery/static/{name}" for name in ("tv-display.css", "tv-display.js", "tv-grid.js")]
     meta = {"kind": args.kind, "version": args.version, "revision": revision}
+    if args.semver is not None:
+        meta["semver"] = args.semver
     with git_archive(root, revision, paths) as archive, ZipFile(args.output, "x", ZIP_DEFLATED) as bundle:
         metadata = ZipInfo("release.json")
         metadata.external_attr = 0o100644 << 16
@@ -95,7 +106,7 @@ def main():
     sign(args.output, args.private_key)
     if args.installer:
         build_installer(root, args.kind, args.installer, args.private_key)
-    print(f"{args.kind} release {args.version} from {revision}")
+    print(f"{args.kind} release {args.semver or args.version} (sequence {args.version}) from {revision}")
 
 
 if __name__ == "__main__":

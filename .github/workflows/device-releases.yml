@@ -9,6 +9,7 @@ on:
       - "tv-display/**"
       - "gallery/static/tv-*.js"
       - "gallery/static/tv-*.css"
+      - "gallery/release_labels.py"
   workflow_dispatch:
     inputs:
       environment:
@@ -28,9 +29,17 @@ on:
           - both
         required: true
       version:
-        description: Increasing integer release number for the selected device type
+        description: Increasing internal sequence for the selected device type(s)
         type: string
         required: true
+      booth_semver:
+        description: Booth semantic version (required when building Booth)
+        type: string
+        required: false
+      tv_semver:
+        description: TV semantic version (required when building TV)
+        type: string
+        required: false
       revision:
         description: Full commit SHA from the selected branch, or leave blank for the run's commit
         type: string
@@ -62,7 +71,8 @@ jobs:
           for device in booth tv; do
             bundle="$work/$device-1.zip"
             installer="$work/$device-installer.zip"
-            python3 device-updates/build-release.py "$device" 1 "$GITHUB_SHA" "$work/key.pem" "$bundle" --installer "$installer"
+            python3 device-updates/build-release.py "$device" 1 "$GITHUB_SHA" "$work/key.pem" "$bundle" \
+              --channel dev --semver 1.0.0-rc.1 --installer "$installer"
             for asset in "$bundle" "$installer"; do
               openssl dgst -sha256 -verify "$work/public.pem" -signature "$asset.sig" "$asset"
             done
@@ -91,6 +101,9 @@ jobs:
           REQUESTED_DEVICE: ${{ inputs.device }}
           RELEASE_VERSION: ${{ inputs.version }}
           RELEASE_REVISION: ${{ inputs.revision }}
+          CHANNEL: ${{ inputs.environment }}
+          BOOTH_SEMVER: ${{ inputs.booth_semver }}
+          TV_SEMVER: ${{ inputs.tv_semver }}
           RELEASE_PRIVATE_KEY: ${{ secrets.PHOTOBOOTH_RELEASE_PRIVATE_KEY }}
           EXPECTED_PUBLIC_KEY: ${{ vars.PHOTOBOOTH_RELEASE_PUBLIC_KEY_SHA256 }}
         run: |
@@ -125,9 +138,14 @@ jobs:
             exit 1
           fi
           for device in "${devices[@]}"; do
+            case "$device" in
+              booth) semver="$BOOTH_SEMVER" ;;
+              tv) semver="$TV_SEMVER" ;;
+            esac
             bundle="signed-releases/$device-$RELEASE_VERSION.zip"
             installer="signed-releases/$device-installer.zip"
-            python3 device-updates/build-release.py "$device" "$RELEASE_VERSION" "$revision" "$key" "$bundle" --installer "$installer"
+            python3 device-updates/build-release.py "$device" "$RELEASE_VERSION" "$revision" "$key" "$bundle" \
+              --channel "$CHANNEL" --semver "$semver" --installer "$installer"
             for asset in "$bundle" "$installer"; do
               openssl dgst -sha256 -verify "$public_key" -signature "$asset.sig" "$asset"
             done
@@ -143,6 +161,9 @@ jobs:
   publish:
     name: Publish signed bundles to GitHub Releases
     needs: sign
+    concurrency:
+      group: device-release-publish-${{ inputs.environment }}
+      cancel-in-progress: false
     permissions:
       contents: write
     runs-on: ubuntu-24.04
@@ -175,26 +196,31 @@ jobs:
           scratch=$(mktemp -d)
           trap 'rm -rf -- "$scratch"' EXIT
           for device in "${devices[@]}"; do
-            tag="device-$CHANNEL-$device-$RELEASE_VERSION"
             bundle="$device-$RELEASE_VERSION.zip"
+            semver=$(unzip -p "signed-releases/$bundle" release.json | jq -er .semver)
+            prefix="device-$CHANNEL-$device-"
+            tag="$prefix$RELEASE_VERSION-v$semver"
             fields=targetCommitish,isDraft,isPrerelease,assets
             if ! release=$(gh release view "$tag" --json "$fields"); then
-              previous=$(gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100" |
-                jq -r --arg prefix "device-$CHANNEL-$device-" --argjson version "$RELEASE_VERSION" \
-                  --argjson pre "$prerelease" '
-                    [.[][] | select(.draft == false and .prerelease == $pre)
-                     | .tag_name as $tag | select($tag | startswith($prefix))
-                     | ($tag | ltrimstr($prefix)) as $number
-                     | select($number | test("^[1-9][0-9]{0,9}$"))
-                     | {tag: $tag, version: ($number | tonumber)}
-                     | select(.version < $version)]
-                    | max_by(.version).tag // empty')
+              history=$(gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100" |
+                jq -c --arg prefix "$prefix" '
+                  [.[][] | select(.tag_name | startswith($prefix))
+                   | (.tag_name | ltrimstr($prefix)
+                      | capture("^(?<sequence>[1-9][0-9]{0,9})(?:-v(?<label>[0-9A-Za-z.+-]+))?$")) as $match
+                   | {tag: .tag_name, sequence: ($match.sequence | tonumber), label: $match.label, draft, prerelease}]')
+              if jq -e --arg label "$semver" --argjson version "$RELEASE_VERSION" '
+                any(.[]; .label == $label or .sequence >= $version)' <<< "$history" >/dev/null; then
+                echo "Choose an unused semantic version and a higher sequence for $device." >&2
+                exit 1
+              fi
+              previous=$(jq -r --argjson pre "$prerelease" '
+                map(select(.draft == false and .prerelease == $pre)) | max_by(.sequence).tag // empty' <<< "$history")
               notes_args=()
               if [[ -n "$previous" ]]; then
                 notes_args=(--generate-notes --notes-start-tag "$previous")
               fi
               gh release create "$tag" --draft --target "$RELEASE_REVISION" \
-                --title "Photobooth $device $RELEASE_VERSION ($CHANNEL)" \
+                --title "Photobooth $device $semver ($CHANNEL)" \
                 --notes "Signed device bundle for commit $RELEASE_REVISION." \
                 --prerelease="$prerelease" --latest=false "${notes_args[@]}"
               release=$(gh release view "$tag" --json "$fields")

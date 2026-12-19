@@ -15,8 +15,9 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from device_updates import MAX_RELEASE, read_release, store_release
+from release_labels import valid_release_label
 
-TAG = re.compile(r"device-(dev|production)-(booth|tv)-([1-9][0-9]{0,9})")
+TAG = re.compile(r"device-(dev|production)-(booth|tv)-([1-9][0-9]{0,9})(?:-v([0-9A-Za-z.+-]{1,128}))?")
 REPO = re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+")
 PAGE_SIZE = 50
 GITHUB_HOSTS = {"api.github.com", "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"}
@@ -82,12 +83,14 @@ def sync_device_releases(connection, source, channel, key, report):
             continue
         if candidate.get("prerelease") is not (channel == "dev"):
             continue
-        kind, version = match[2], int(match[3])
+        kind, version, semver = match[2], int(match[3]), match[4]
         identity = kind, version
         if version >= 2**31 or existing.get(identity):
             continue
         filename = f"{kind}-{version}.zip"
         try:
+            if semver is not None and not valid_release_label(semver, channel):
+                raise ValueError("Invalid semantic version for this release channel.")
             published_at = candidate.get("published_at")
             if not isinstance(published_at, str):
                 raise ValueError("GitHub release has no publication time.")
@@ -103,7 +106,7 @@ def sync_device_releases(connection, source, channel, key, report):
             bundle = source.download(tag, filename, MAX_RELEASE)
             signed = source.download(tag, f"{filename}.sig", 1024)
             release = read_release(bundle, signed, key)
-            if (release["kind"], release["version"]) != (kind, version):
+            if (release["kind"], release["version"], release.get("semver")) != (kind, version, semver):
                 raise ValueError("Signed release metadata does not match the GitHub tag.")
         except InvalidSignature:
             report(f"{tag}: Invalid release signature.")
@@ -129,11 +132,15 @@ def sync_device_releases(connection, source, channel, key, report):
                 continue
             report(f"Linked {kind} release {version} to GitHub.")
         elif store_release(connection, release, bundle, signed, released_at=released_at, release_url=release_url):
-            report(f"Imported {kind} release {version} ({release['revision']}).")
+            report(f"Imported {kind} release {semver or version} ({release['revision']}).")
             imported += 1
         else:
-            # Another publisher inserted the version while the files downloaded.
-            # The next sync can link it after comparing the stored files.
+            # A concurrent publisher may have inserted this exact sequence.
+            if not connection.execute(
+                "SELECT 1 FROM device_releases WHERE kind = %s AND version = %s", identity,
+            ).fetchone():
+                report(f"{tag}: This semantic version is already assigned to another release.")
+                failed += 1
             continue
         existing[identity] = True
     return imported, failed

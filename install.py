@@ -18,6 +18,7 @@ from zipfile import BadZipFile, ZipFile
 REPO = "rogii/photobooth"
 ORIGINS = {"production": "https://foto.partition.se", "dev": "https://fotodev.partition.se"}
 HOSTS = {"api.github.com", "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"}
+TAG_LABEL = r"[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.+-]*"
 KEYS = {
     "production": """-----BEGIN PUBLIC KEY-----
 MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA7CC++PsaIkh+j9b3T+dF
@@ -63,14 +64,15 @@ def fetch(opener, url, limit):
 
 
 def available_releases(opener, kind, channel):
-    pattern = re.compile(rf"device-{channel}-{kind}-([1-9][0-9]{{0,9}})")
+    pattern = re.compile(rf"device-{channel}-{kind}-([1-9][0-9]{{0,9}})(?:-v({TAG_LABEL}))?")
     for page in range(1, 21):
         releases = json.loads(fetch(opener, f"https://api.github.com/repos/{REPO}/releases?per_page=50&page={page}",
                                     4 * 1024 * 1024))
         for release in releases:
             match = pattern.fullmatch(release["tag_name"])
-            if match and not release["draft"] and release["prerelease"] == (channel == "dev"):
-                yield int(match[1]), release["tag_name"], {
+            if (match and int(match[1]) < 2**31 and len(match[2] or "") <= 128
+                    and not release["draft"] and release["prerelease"] == (channel == "dev")):
+                yield int(match[1]), match[2], release["tag_name"], {
                     asset["name"] for asset in release["assets"] if asset["state"] == "uploaded"
                 }
         if len(releases) < 50:
@@ -80,20 +82,20 @@ def available_releases(opener, kind, channel):
 
 def choose_releases(releases, kind, version):
     releases = sorted(releases, key=lambda release: release[0], reverse=True)
-    for number, tag, assets in releases:
+    for number, label, tag, assets in releases:
         bundle = f"{kind}-{number}.zip"
-        if {bundle, f"{bundle}.sig"} <= assets and (version == "latest" or number == version):
+        if {bundle, f"{bundle}.sig"} <= assets and (version == "latest" or version in (number, label)):
             break
     else:
         raise ValueError(f"No {kind} release matching {version} was found.")
     installer = f"{kind}-installer.zip"
     required = {installer, f"{installer}.sig"}
     installer_tag = tag if required <= assets else next(
-        (candidate for _, candidate, names in releases if required <= names), None,
+        (candidate for _, _, candidate, names in releases if required <= names), None,
     )
     if installer_tag is None:
         raise ValueError(f"No signed {kind} installer is available in this channel yet.")
-    return number, tag, bundle, installer_tag, installer
+    return number, label, tag, bundle, installer_tag, installer
 
 
 def download_signed(opener, folder, tag, filename, key):
@@ -127,13 +129,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--device", choices=("booth", "tv"), help="Choose the device type.")
     parser.add_argument("--channel", choices=ORIGINS, default="production")
-    parser.add_argument("--version", default="latest", help="Release number or latest (default).")
+    parser.add_argument("--version", default="latest", help="Semantic version, release sequence, or latest (default).")
     args = parser.parse_args()
     version = args.version
-    if version != "latest":
-        if not re.fullmatch(r"[1-9][0-9]{0,9}", version) or int(version) >= 2**31:
-            parser.error("Use a positive release number below 2147483648, or latest.")
+    if re.fullmatch(r"[1-9][0-9]{0,9}", version) and int(version) < 2**31:
         version = int(version)
+    elif version != "latest" and (len(version) > 128 or not re.fullmatch(TAG_LABEL, version)):
+        parser.error("Use a semantic version, a positive release sequence below 2147483648, or latest.")
     kind = args.device
     if not kind and sys.stdin.isatty():
         kind = input("Install a booth or tv? ").strip().lower()
@@ -149,7 +151,7 @@ def main():
         if b"Raspberry Pi" not in Path("/proc/device-tree/model").read_bytes():
             raise ValueError("Run this installer on the target Raspberry Pi.")
         opener = build_opener(GitHubRedirects())
-        number, tag, filename, setup_tag, setup_name = choose_releases(
+            number, label, tag, filename, setup_tag, setup_name = choose_releases(
             available_releases(opener, kind, args.channel), kind, version,
         )
         with tempfile.TemporaryDirectory(prefix="photobooth-install-") as folder:
@@ -157,13 +159,20 @@ def main():
             key = work / "public.pem"
             key.write_text(KEYS[args.channel] + "\n")
             bundle, signature = download_signed(opener, work, tag, filename, key)
+            with ZipFile(bundle) as archive:
+                if archive.getinfo("release.json").file_size > 1024:
+                    raise ValueError("Release metadata is too large.")
+                release = json.loads(archive.read("release.json"))
+                if (not isinstance(release, dict) or type(release.get("version")) is not int
+                        or (release.get("kind"), release.get("version"), release.get("semver")) != (kind, number, label)):
+                    raise ValueError("Signed release metadata does not match the GitHub release.")
             signed_setup, _ = download_signed(opener, work, setup_tag, setup_name, key)
             source = work / "setup"
             extract_installer(signed_setup, source)
             command = [sys.executable, source / "device-updates/provision.py", kind, args.channel,
                        ORIGINS[args.channel], str(number), bundle, signature, key]
             subprocess.run(command, check=True)
-    except (OSError, ValueError, BadZipFile, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, KeyError, BadZipFile, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Could not install Photobooth: {error}\n")
 
 
