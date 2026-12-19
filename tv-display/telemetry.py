@@ -76,6 +76,22 @@ def network_details():
     return {"wifi": wifi, "addresses": list(dict.fromkeys(addresses))[:12]}
 
 
+def memory_details():
+    try:
+        memory = {}
+        with Path("/proc/meminfo").open() as source:
+            for line in source:
+                key, _, value = line.partition(":")
+                if key in {"MemTotal", "MemAvailable"}:
+                    memory[key] = int(value.split()[0]) * 1024
+        total, available = memory["MemTotal"], memory["MemAvailable"]
+    except (OSError, ValueError, IndexError, KeyError):
+        return {}
+    if not 0 <= available <= total or total == 0:
+        return {}
+    return {"ram_total_bytes": total, "ram_used_bytes": total - available}
+
+
 def system_details():
     disk = shutil.disk_usage("/")
     return {
@@ -84,6 +100,7 @@ def system_details():
         "os": platform_name(),
         "disk_free_bytes": disk.free,
         "disk_total_bytes": disk.total,
+        **memory_details(),
         "display_connected": hdmi_available(),
         **network_details(),
     }

@@ -71,6 +71,7 @@ class TVPowerTests(unittest.TestCase):
         self.assertEqual(status["state"], "Offline")
         self.assertEqual(status["device_state"], "Online")
         self.assertTrue(status["power"]["enabled"])
+        self.assertEqual(status["stats"]["ram"], "—")
         power_path = f"/admin/tvs/{display_id}/power"
         power_form = {
             "csrf": csrf, "action": "restart", "confirmed": "1",
@@ -78,7 +79,11 @@ class TVPowerTests(unittest.TestCase):
         connection.execute("UPDATE tv_device_reports SET snapshot = '{\"power_controls\": true, \"display_connected\": true}'")
         self.assertEqual(admin.post(power_path, data=power_form).status_code, 409)
         connection.execute("UPDATE tv_device_reports SET last_seen = now() - interval '8 seconds'")
+        report.update(ram_total_bytes=2**29, ram_used_bytes=2**28)
         self.assertEqual(tv.post("/tv/report", json=report, headers=headers).status_code, 204)
+        ram = "0.25 GiB of 0.50 GiB (50%)"
+        self.assertEqual(admin.get("/admin/tvs/status").json[str(display_id)]["stats"]["ram"], ram)
+        self.assertIn(f'data-stat="ram">{ram}</dd>', admin.get("/admin/tvs").get_data(as_text=True))
         self.assertEqual(admin.post(power_path, data=power_form).status_code, 303)
 
         def poll(connected):
