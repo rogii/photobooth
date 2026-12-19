@@ -28,6 +28,15 @@ UNAVAILABLE = "Starting Wi-Fi recovery…"
 RELEASE_FILE = Path(__file__).resolve().with_name("release.json")
 RELEASE_VERSION = json.loads(RELEASE_FILE.read_text())["version"] if RELEASE_FILE.exists() else 0
 KIOSK_HEALTH = Path("/run/photobooth-tv-portal/kiosk-health")
+UPDATE_PROGRESS = Path("/var/lib/photobooth-tv-updater/progress.json")
+UPDATE_PHASES = {
+    "downloading": "Downloading software update…",
+    "verifying": "Verifying software update…",
+    "installing": "Installing software update…",
+    "restarting": "Restarting the TV display…",
+    "rolling_back": "Restoring the previous release…",
+    "retrying": "Download interrupted. Waiting to retry…",
+}
 WIFI_QR_ESCAPES = str.maketrans({character: "\\" + character for character in ("\\", ";", ",", '"', ":")})
 
 
@@ -139,6 +148,39 @@ def kiosk_ready():
         return False
 
 
+def update_progress():
+    try:
+        age = time.time() - UPDATE_PROGRESS.stat().st_mtime
+        data = json.loads(UPDATE_PROGRESS.read_text())
+        if age < 390 and data["phase"] in UPDATE_PHASES:
+            return data
+    except (OSError, KeyError, TypeError, ValueError):
+        pass
+    return {}
+
+
+def render_update():
+    status = update_progress()
+    message = UPDATE_PHASES.get(status.get("phase"), "Returning to the display…")
+    percent = status.get("percent")
+    determined = status.get("phase") == "downloading" and type(percent) is int and 0 <= percent <= 100
+    value = f' value="{percent}"' if determined else ""
+    percent_label = f"<p>{percent}%</p>" if determined else ""
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="1"><title>Software update</title>
+<style>
+body {{ margin: 0; min-height: 100vh; display: grid; place-items: center; background: #10191a;
+        color: #fff; font: 1.3rem system-ui, sans-serif; text-align: center; }}
+main {{ width: min(85vw, 36rem); }}
+h1 {{ font-size: clamp(2rem, 5vw, 4rem); }}
+progress {{ width: 100%; height: 1.2rem; accent-color: #83d6ce; }}
+</style></head>
+<body><main><h1>Software update</h1><p role="status">{message}</p>
+<progress max="100"{value} aria-label="Software update progress"></progress>{percent_label}
+</main></body></html>""".encode()
+
+
 class Handler(BaseHTTPRequestHandler):
     def setup(self):
         self.request.settimeout(1)
@@ -179,6 +221,8 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/status" and self.on_tv:
             status = control("status")
             self.reply(json.dumps({"mode": status.get("mode")}).encode(), "application/json")
+        elif self.path == "/software-update" and self.on_tv:
+            self.reply(render_update())
         elif self.path == "/device-update-health" and self.on_tv:
             status = control("status")
             urls = read_gallery_urls()

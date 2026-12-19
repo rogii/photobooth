@@ -9,6 +9,7 @@ import subprocess
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from setup import write_unit
 from updater import Updater, extract_release, load_json, release_version, write_json
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -68,22 +69,32 @@ def upgrade(home, kind, origin, version, bundle, signature, key):
         previous = updater.link.resolve(strict=True)
         installed = release_version(previous)
         if version == installed:
+            write_unit(home / "updater.py", Path(__file__).with_name("updater.py").read_text())
             print(f"Release {version} is already installed.")
             return
         if version <= max(installed, updater.state["highest"]):
             raise ValueError("An existing device can install a release newer than its highest attempted version.")
         target = updater.releases / f"{version}-{uuid4()}"
-        candidate = updater.prepare_release(bundle, signature, target, version)
-        with updater.booth_lock() as capture_lock:
-            if capture_lock:
-                try:
-                    fcntl.flock(capture_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError as exc:
-                    raise ValueError("Wait for the booth to finish its capture.") from exc
-            if not updater.matching_environment(updater.local_health()):
-                raise ValueError("Wait for the device to start with its configured Gallery.")
-            if not updater.activate(candidate, previous, version):
-                raise ValueError("The device restored the previous release after the health check failed.")
+        try:
+            candidate = updater.prepare_release(bundle, signature, target, version)
+            with updater.booth_lock() as capture_lock:
+                if capture_lock:
+                    try:
+                        fcntl.flock(capture_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError as exc:
+                        raise ValueError("Wait for the booth to finish its capture.") from exc
+                if not updater.matching_environment(updater.local_health()):
+                    raise ValueError("Wait for the device to start with its configured Gallery.")
+                installed_ok = updater.activate(candidate, previous, version)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            if "pending" not in updater.state:
+                updater.progress("failed", version)
+            raise
+        # The setup archive is verified separately before this script is run.
+        # Refresh the stable updater so future Gallery updates can report progress.
+        if not installed_ok:
+            raise ValueError("The device restored the previous release after the health check failed.")
+        write_unit(home / "updater.py", Path(__file__).with_name("updater.py").read_text())
 
 
 def main():

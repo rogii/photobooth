@@ -1,0 +1,22 @@
+.device-update-toast {
+  position: fixed;
+  z-index: 999;
+  inset: auto 1rem 1rem auto;
+  max-width: calc(100vw - 2rem);
+  box-sizing: border-box;
+  padding: .8rem 1rem;
+  border: 1px solid #6a9296;
+  border-radius: .65rem;
+  background: #10191a;
+  color: #fff;
+  box-shadow: 0 .25rem 1rem #0008;
+  font: 600 1rem/1.4 system-ui, sans-serif;
+  pointer-events: none;
+}
+
+.device-update-toast progress:not([hidden]) {
+  display: block;
+  width: 100%;
+  margin-top: .45rem;
+  accent-color: #83d6ce;
+}

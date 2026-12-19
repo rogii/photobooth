@@ -239,9 +239,14 @@ def register_device_updates(app, database, authenticated_booth, authenticated_tv
         version, highest = data.get("installed"), data.get("highest")
         if type(version) is not int or type(highest) is not int or not 0 <= version <= highest < 2**31:
             abort(400)
+        request_latest = data.get("request_latest", False)
+        if type(request_latest) is not bool:
+            abort(400)
         connection = database()
         with connection.transaction():
             agent = authenticate(connection, register=True)
+            if request_latest and agent["kind"] != "booth":
+                abort(403)
             connection.execute(
                 """UPDATE device_update_agents SET last_seen = now(), installed_version = %s,
                    highest_version = GREATEST(highest_version, %s) WHERE id = %s""",
@@ -252,17 +257,32 @@ def register_device_updates(app, database, authenticated_booth, authenticated_tv
                    WHERE agent_id = %s AND state IN ('queued', 'delivered')""",
                 (agent["id"],),
             ).fetchone()
-            if not job:
-                return jsonify(job=None)
             outcome = data.get("result")
-            if isinstance(outcome, dict) and outcome.get("id") == str(job["id"]):
+            if job and isinstance(outcome, dict) and outcome.get("id") == str(job["id"]):
                 state, detail = outcome.get("state"), outcome.get("detail")
                 if isinstance(state, str) and state in STATES and isinstance(detail, str) and len(detail) <= 200:
                     connection.execute(
                         "UPDATE device_update_jobs SET state = %s, detail = %s WHERE id = %s",
                         (state, detail, job["id"]),
                     )
-                    return jsonify(job=None)
+                    job = None
+            if not job and request_latest:
+                # The authenticated booth can request its own latest eligible release.
+                # Share-lock the release against deletion and keep an existing job ahead of this request.
+                job = connection.execute(
+                    """WITH latest AS (
+                           SELECT version FROM device_releases
+                           WHERE kind = 'booth' AND deleted_at IS NULL AND version > %s
+                           ORDER BY version DESC LIMIT 1 FOR SHARE
+                       )
+                       INSERT INTO device_update_jobs (agent_id, kind, version)
+                       SELECT %s, 'booth', version FROM latest RETURNING id, version""",
+                    (max(highest, agent["highest_version"]), agent["id"]),
+                ).fetchone()
+                if not job:
+                    return jsonify(job=None, up_to_date=True)
+            if not job:
+                return jsonify(job=None)
             connection.execute("UPDATE device_update_jobs SET state = 'delivered' WHERE id = %s", (job["id"],))
             return jsonify(job={"id": str(job["id"]), "version": job["version"]})
 

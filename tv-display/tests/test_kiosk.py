@@ -90,6 +90,15 @@ class KioskTests(unittest.TestCase):
             kiosk.watch_browser(process, kiosk.gallery_urls("https://gallery.example"), local=False)
         ready.assert_not_called()
 
+    def test_watch_switches_between_playback_and_update_page(self):
+        for updating in (False, True):
+            with self.subTest(updating=updating):
+                process = MagicMock()
+                process.wait.side_effect = subprocess.TimeoutExpired("chromium", kiosk.PROBE_INTERVAL)
+                progress = {} if updating else {"phase": "downloading"}
+                with patch("kiosk.update_progress", return_value=progress):
+                    self.assertTrue(kiosk.watch_browser(process, None, local=False, cached=True, updating=updating))
+
     def test_cold_boot_shows_setup_and_reuses_the_profile_in_gallery(self):
         player = "https://gallery.example/tv"
         profile = Path("/var/lib/photobooth-tv/.local/share/photobooth-tv/chromium")

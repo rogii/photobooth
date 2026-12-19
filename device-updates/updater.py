@@ -34,15 +34,20 @@ def sync_directory(path):
         os.close(directory)
 
 
-def write_json(path, data):
+def write_json(path, data, *, public=False):
     with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
         tmp = Path(stream.name)
         try:
             json.dump(data, stream)
             stream.flush()
-            os.fsync(stream.fileno())
+            if public:
+                # This transient file contains only a phase, version and percentage.
+                os.fchmod(stream.fileno(), 0o644)
+            else:
+                os.fsync(stream.fileno())
             tmp.replace(path)
-            sync_directory(path.parent)
+            if not public:
+                sync_directory(path.parent)
         finally:
             tmp.unlink(missing_ok=True)
 
@@ -105,7 +110,7 @@ class Gallery:
         if device_kind:
             self.headers["X-Photobooth-Device"] = device_kind
 
-    def request(self, method, path, *, payload=None, bundle=None):
+    def request(self, method, path, *, payload=None, bundle=None, progress=None):
         connection = http.client.HTTPSConnection(self.origin.hostname, self.origin.port, timeout=15)
         try:
             headers = dict(self.headers)
@@ -126,11 +131,16 @@ class Gallery:
                 if not 1 <= len(signature) <= 1024:
                     raise ValueError("Missing or invalid release signature.")
                 total = 0
+                size = response.length
+                if progress:
+                    progress(0, size)
                 while chunk := response.read(64 * 1024):
                     total += len(chunk)
                     if total > MAX_BUNDLE:
                         raise ValueError("Release exceeds download size limit.")
                     bundle.write(chunk)
+                    if progress:
+                        progress(total, size)
                 return signature
         finally:
             connection.close()
@@ -148,6 +158,14 @@ class Updater:
         self.units = ("photobooth.service",) if self.kind == "booth" else TV_UNITS
         self.systemctl = ["/usr/bin/systemctl"] + (["--user"] if self.kind == "booth" else [])
 
+    def progress(self, phase, version=None, percent=None):
+        try:
+            write_json(self.home / "progress.json", {
+                "phase": phase, "version": version, "percent": percent,
+            }, public=True)
+        except OSError as exc:
+            print(f"Could not report update progress: {exc}", flush=True)
+
     def save(self):
         write_json(self.state_file, self.state)
 
@@ -156,6 +174,7 @@ class Updater:
         if job_id is not None:
             self.state["result"] = {"id": job_id, "state": status, "detail": detail}
         self.save()
+        self.progress(status, self.state["highest"])
         print(detail, flush=True)
 
     def restart(self):
@@ -240,6 +259,7 @@ class Updater:
     def rollback(self):
         pending = self.state["pending"]
         previous = Path(pending["previous"])
+        self.progress("rolling_back", self.state["highest"])
         set_current(self.link, previous)
         self.restart()
         if not self.healthy(release_version(previous), require_origin=False):
@@ -256,20 +276,33 @@ class Updater:
         target = self.releases / f"{version}-{job_id}"
         if target.is_dir():
             return target
+        last_report = 0
+
+        def download_progress(received, size):
+            nonlocal last_report
+            now = time.monotonic()
+            if not received or now - last_report >= 0.5 or received == size:
+                percent = min(100, received * 100 // size) if size and size > 0 else None
+                self.progress("downloading", version, percent)
+                last_report = now
+
         with tempfile.TemporaryDirectory(dir=self.releases) as work:
             folder = Path(work)
             bundle = folder / "release.zip"
             with bundle.open("wb") as stream:
-                signature = gallery.request("GET", f"/{job_id}/bundle", bundle=stream)
+                self.progress("downloading", version)
+                signature = gallery.request("GET", f"/{job_id}/bundle", bundle=stream, progress=download_progress)
             signed = folder / "release.sig"
             signed.write_bytes(signature)
             return self.prepare_release(bundle, signed, target, version)
 
     def prepare_release(self, bundle, signed, target, version):
         self.releases.mkdir(exist_ok=True)
+        self.progress("verifying", version)
         if subprocess.run(["openssl", "dgst", "-sha256", "-verify", self.home / "release-key.pem",
                            "-signature", signed, bundle], check=False, timeout=15).returncode:
             raise ValueError("Release signature verification failed.")
+        self.progress("installing", version)
         with tempfile.TemporaryDirectory(dir=self.releases) as work:
             payload = Path(work) / "payload"
             payload.mkdir()
@@ -290,6 +323,9 @@ class Updater:
         self.save()
         try:
             set_current(self.link, candidate)
+            self.progress("restarting", version)
+            # Give an open display time to pick up the restart phase before its service stops.
+            time.sleep(3 if self.kind == "tv" else 1)
             self.restart()
             if not self.healthy(version):
                 raise OSError("Candidate did not pass its service health checks.")
@@ -311,6 +347,16 @@ class Updater:
                 shutil.rmtree(path)
 
     def run(self):
+        local_request = self.home / "local-update-request"
+        requested = False
+        if self.kind == "booth":
+            (self.home / "local-update-supported").touch(exist_ok=True)
+            try:
+                requested = time.time() - local_request.stat().st_mtime < 120
+                if not requested:
+                    local_request.unlink(missing_ok=True)
+            except FileNotFoundError:
+                pass
         if "pending" in self.state:
             with self.booth_lock() as capture_lock:
                 if capture_lock:
@@ -321,15 +367,35 @@ class Updater:
                 self.rollback()
         health = self.local_health()
         if not self.matching_environment(health):
+            if requested:
+                local_request.unlink(missing_ok=True)
+                self.progress("unavailable")
             return
         gallery = self.gallery()
         if gallery is None:
+            if requested:
+                local_request.unlink(missing_ok=True)
+                self.progress("unavailable")
             return
         previous = self.link.resolve(strict=True)
         installed = release_version(previous)
-        job = gallery.request("POST", "", payload={
+        payload = {
             "installed": installed, "highest": max(installed, self.state["highest"]), "result": self.state.get("result"),
-        }).get("job")
+        }
+        if requested:
+            payload["request_latest"] = True
+        try:
+            response = gallery.request("POST", "", payload=payload)
+        except (OSError, http.client.HTTPException):
+            if requested:
+                local_request.unlink(missing_ok=True)
+                self.progress("unavailable")
+            raise
+        job = response.get("job")
+        if requested:
+            local_request.unlink(missing_ok=True)
+            if not job:
+                self.progress("up_to_date" if response.get("up_to_date") is True else "unavailable")
         if not job:
             self.clean_releases()
             return
@@ -344,13 +410,18 @@ class Updater:
             print(f"Release rejected: {exc}", flush=True)
             self.complete(job_id, "failed", "Release signature or bundle validation failed.")
             return
+        except (OSError, http.client.HTTPException):
+            self.progress("retrying", version)
+            raise
         with self.booth_lock() as capture_lock:
             if capture_lock:
                 try:
                     fcntl.flock(capture_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
+                    self.progress("waiting", version)
                     return
             if not self.matching_environment(self.local_health()):
+                self.progress("unavailable")
                 return
             self.activate(candidate, previous, version, job_id)
 
