@@ -1,0 +1,22 @@
+<h3>Software updates</h3>
+{% if updater %}
+  <p>Installed release {{ updater.installed_version or '—' }} · Last check-in {{ updater.last_seen or 'pending' }}</p>
+  {% if updater.job_state %}
+    <p>Release {{ updater.requested_version }} · {{ {'rolled_back': 'Rolled back', 'delivered': 'Preparing or installing'}.get(updater.job_state, updater.job_state|capitalize) }}{% if updater.detail %} · {{ updater.detail }}{% endif %}</p>
+  {% endif %}
+  {% if updater.available and updater.job_state not in ['queued', 'delivered'] %}
+    <form method="post" action="{{ url_for('manage_device_update', agent_id=updater.id) }}">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <label>Release
+        <select name="version" required>
+          {% for release in updater.available %}
+            <option value="{{ release.version }}">{{ release.version }} · {{ release.revision[:12] }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <button type="submit">Queue update</button>
+    </form>
+  {% endif %}
+{% else %}
+  <p>Waiting for the device updater to connect.</p>
+{% endif %}

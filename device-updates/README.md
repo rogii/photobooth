@@ -1,45 +1,47 @@
 # Remote device updates
 
-Gallery Admin queues an app release for one enrolled booth or TV. The device polls
-over outbound HTTPS. Gallery serves the bundle only to the credential linked to
-that device's active job. An update credential can download its own queued
-bundle and report its own results. Original booth uploads and TV pairing keep
-their existing credentials.
+Gallery admins queue a release in each booth or TV's settings. The device polls
+over outbound HTTPS. Gallery serves the signed bundle to the device assigned
+to the update. **Device updates** lists published releases and how many enrolled
+devices last reported running each version.
 
-## Provision a device once
+## Install a device with update support
 
-Install the current booth or TV app using the existing local procedure first.
-Use a release-signing public key obtained directly from the release operator.
-Use separate signing keys, device registrations and credentials for different
-environments. Keep the signing private key off the Gallery and the Pis.
+Obtain the release-signing public key directly from the release operator. Use
+the key for the device's Gallery environment. Keep the signing private key off
+the Gallery and the Pis.
 
-1. In Gallery Admin → Device updates, sign in as owner and issue a credential
-   for the TV or booth's existing registration.
-2. On the device, run the applicable command from a checkout containing this
-   updater. The setup prompts for the device credential without echoing it.
+Use the normal installation command with the trusted public key.
 
-   Booth, as the user who runs `photobooth.service`:
+```sh
+# Booth, as the user who runs photobooth.service.
+./photobooth/install.sh --updates https://gallery.example.com /path/to/release-public.pem
 
-   ```sh
-   python3 device-updates/setup.py booth https://fotodev.partition.se /path/to/dev-public.pem \
-       --booth-app "$HOME/photobooth/photobooth"
-   ```
+# TV, on the kiosk Pi.
+sudo ./tv-display/install.sh https://gallery.example.com/tv --release-key /path/to/release-public.pem
+```
 
-   TV, as root on the kiosk Pi:
+Register the booth and enter its Gallery credential as usual, or pair the TV in
+**Gallery Admin → TV Displays**. Once the device updater checks in with that
+registration, its settings page shows the installed version and lets an admin
+queue a release. TV updates require a paired Raspberry Pi reporter.
 
-   ```sh
-   sudo python3 device-updates/setup.py tv https://fotodev.partition.se /path/to/dev-public.pem
-   ```
+For an existing installation, use the same local setup without reinstalling its
+dependencies. Keep its configuration and pairing in place.
 
-3. Confirm a check-in in Gallery Admin. The device must be configured to use
-   the same Gallery origin as the updater. Gallery environment switches pause
-   check-ins with the updater's configured Gallery until they match again.
+```sh
+python3 device-updates/setup.py booth https://gallery.example.com /path/to/release-public.pem \
+    --booth-app "$HOME/photobooth/photobooth"
 
-Setup restarts the local app and adds a systemd timer. Use the existing
-`openssl` package and the standard installer layouts. The booth updater runs
-as the booth service user. The TV updater runs as root to replace the application
-used by its system services. The TV only activates bundles signed with its
-locally installed public key.
+sudo python3 device-updates/setup.py tv https://gallery.example.com /path/to/release-public.pem
+```
+
+Setup restarts the local app and adds a systemd timer. The updater uses
+`openssl` and the standard installer layouts. The booth updater runs as the
+booth service user. The TV updater runs as root to replace the application
+used by its system services and reads the existing reporter credential as the
+kiosk user. Both activate bundles signed with the installed public key.
+The updater checks in while the device uses the configured Gallery origin.
 
 ## Build and publish
 
@@ -54,9 +56,9 @@ The workflow publishes each bundle and detached signature to a GitHub Release
 named `device-<environment>-<device>-<version>`. Dev releases are prereleases.
 GitHub generates the changelog from pull requests merged since the previous
 release for the same device type and environment. The workflow also keeps a
-copy in its run artifacts. Gallery imports matching
-releases when release sync is enabled. Choose a device in **Gallery Admin →
-Device updates** when it is ready to install.
+copy in its run artifacts. Gallery imports matching releases when release sync
+is enabled. Queue a release from the target booth or TV's settings when it is
+ready to install.
 
 Repository administrators configure the `device-release-dev` and
 `device-release-production` GitHub environments. Each uses a distinct
@@ -121,10 +123,9 @@ server. Use the Gallery deployment's CLI environment to publish the bundle.
 galleryctl publish-device-release booth-1.zip booth-1.zip.sig --public-key /path/to/release-public.pem
 ```
 
-In **Gallery Admin → Device updates**, select a release and queue the update for
-one test device. Check the installed version and outcome before advancing the
-rollout. An owner can revoke or replace a credential in the same page. Re-run
-local setup to install a replacement credential using the original pinned key.
+In Gallery Admin, open the target booth or TV and queue a release under
+**Software updates**. Check the installed version and outcome before
+advancing the rollout.
 
 ## Remove old releases
 

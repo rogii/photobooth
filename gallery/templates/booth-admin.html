@@ -38,6 +38,11 @@
         {% if command.result and command.result.message %} · {{ gallery_t(command.result.message) }}{% endif %}
       </p>
     {% endif %}
+    {% if not booth.revoked_at %}
+      <section id="software-updates">
+        {% include "_device-update-controls.html" %}
+      </section>
+    {% endif %}
     {% if snapshot %}
       <section>
         <h2>{{ gallery_t("Persistent settings") }}</h2>

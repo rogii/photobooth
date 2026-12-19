@@ -31,6 +31,14 @@ def authorized_report(connection, digest, *, lock_report=False):
     ).fetchone()
 
 
+def authenticated_reporter(connection):
+    digest = report_digest()
+    report = authorized_report(connection, digest, lock_report=True) if digest else None
+    if not report:
+        abort(401)
+    return report["id"]
+
+
 def offer_power(connection, display_id, digest):
     if not digest:
         return None

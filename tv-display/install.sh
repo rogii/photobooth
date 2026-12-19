@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  echo "Usage: sudo $0 [https://gallery.example.com/tv]"
+  echo "Usage: sudo $0 [https://gallery.example.com/tv [--release-key /path/to/release-public.pem]]"
   echo "Install the TV kiosk on a dedicated Raspberry Pi OS Lite device. Set the Gallery address at first boot."
 }
 
@@ -10,7 +10,10 @@ if [[ "${1:-}" == "--help" ]]; then
   usage
   exit 0
 fi
-if [[ $# -gt 1 || ( $# == 1 && -z "$1" ) ]]; then
+RELEASE_KEY=""
+if [[ $# -eq 3 && -n "$1" && "$2" == "--release-key" && -r "$3" ]]; then
+  RELEASE_KEY="$3"
+elif [[ $# -gt 1 || ( $# == 1 && -z "$1" ) ]]; then
   usage >&2
   exit 2
 fi
@@ -56,7 +59,7 @@ case "$(uname -m)" in
   armv6*) BROWSER=cog ;;
 esac
 apt-get update
-apt-get install -y --no-install-recommends ca-certificates "$BROWSER" curl dbus-user-session dnsmasq-base fonts-dejavu-core labwc libpam-systemd network-manager python3 python3-qrcode sudo
+apt-get install -y --no-install-recommends ca-certificates "$BROWSER" curl dbus-user-session dnsmasq-base fonts-dejavu-core labwc libpam-systemd network-manager python3 python3-qrcode sudo openssl
 
 if ! getent passwd "$KIOSK_USER" >/dev/null; then
   useradd --create-home --home-dir "$KIOSK_HOME" --user-group --shell /bin/sh "$KIOSK_USER"
@@ -123,4 +126,8 @@ fi
 
 systemctl daemon-reload
 systemctl enable getty@tty1.service photobooth-tv-network.service photobooth-tv-portal.service
+if [[ -n "$RELEASE_KEY" ]]; then
+  origin="$(cd "$SOURCE_DIR" && python3 -B -c 'import sys; from settings import gallery_urls; print(gallery_urls(sys.argv[1])[0].removesuffix("/tv"))' "$GALLERY_URL")"
+  python3 "$SOURCE_DIR/../device-updates/setup.py" tv "$origin" "$RELEASE_KEY" --defer-start
+fi
 echo "TV kiosk installed. Reboot the Pi and follow the on-screen setup instructions."

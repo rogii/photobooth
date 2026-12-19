@@ -2,6 +2,14 @@
 set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "$0")" && pwd)"
+UPDATE_ARGS=()
+if [[ $# -ne 0 ]]; then
+  if [[ $# -ne 3 || "$1" != "--updates" || ! -r "$3" ]]; then
+    echo "Usage: $0 [--updates https://gallery.example.com /path/to/release-public.pem]" >&2
+    exit 2
+  fi
+  UPDATE_ARGS=("$2" "$3")
+fi
 if [[ "$EUID" -eq 0 ]]; then
   echo "Run install.sh as the desktop user, without sudo." >&2
   exit 1
@@ -10,7 +18,7 @@ USER_NAME="$(id -un)"
 USER_HOME="$HOME"
 
 sudo apt update
-sudo apt install -y python3 python3-venv python3-lgpio python3-gpiozero gphoto2 chromium bluez python3-evdev rfkill network-manager dnsmasq-base polkitd python3-dbus avahi-daemon
+sudo apt install -y python3 python3-venv python3-lgpio python3-gpiozero gphoto2 chromium bluez python3-evdev rfkill network-manager dnsmasq-base polkitd python3-dbus avahi-daemon openssl
 event_font_packages=(fonts-cantarell fonts-comfortaa fonts-ebgaramond fonts-lato fonts-roboto-slab)
 sudo apt install -y --no-install-recommends "${event_font_packages[@]}"
 
@@ -245,6 +253,9 @@ python3 -m venv --system-site-packages "$APP_DIR/.venv"
 "$APP_DIR/.venv/bin/pip" install -r "$APP_DIR/requirements.txt"
 
 "$APP_DIR/install-service.sh"
+if [[ ${#UPDATE_ARGS[@]} -gt 0 ]]; then
+  python3 "$APP_DIR/../device-updates/setup.py" booth "${UPDATE_ARGS[@]}" --booth-app "$APP_DIR"
+fi
 "$APP_DIR/boot-splash/install.sh"
 
 echo "Installation complete. Service: systemctl --user restart photobooth"

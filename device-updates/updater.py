@@ -5,9 +5,11 @@ import argparse
 import base64
 from contextlib import nullcontext
 import fcntl
+import hashlib
 import http.client
 import json
 import os
+import re
 from pathlib import Path, PurePosixPath
 import shutil
 import stat
@@ -20,6 +22,7 @@ from zipfile import BadZipFile, ZipFile
 
 MAX_BUNDLE = 16 * 1024 * 1024
 MAX_EXPANDED = 64 * 1024 * 1024
+GALLERY_DEV_ORIGIN = "https://fotodev.partition.se"
 TV_UNITS = ("photobooth-tv-network.service", "photobooth-tv-portal.service", "getty@tty1.service")
 
 
@@ -93,12 +96,14 @@ def extract_release(bundle, destination, kind, version):
 
 
 class Gallery:
-    def __init__(self, origin, token):
+    def __init__(self, origin, token, *, device_kind=None):
         self.origin = urlsplit(origin)
         if (self.origin.scheme != "https" or not self.origin.hostname or self.origin.username
                 or self.origin.password or self.origin.path not in ("", "/") or self.origin.query or self.origin.fragment):
             raise ValueError("Use the Gallery's HTTPS origin.")
         self.headers = {"Authorization": f"Bearer {token}"}
+        if device_kind:
+            self.headers["X-Photobooth-Device"] = device_kind
 
     def request(self, method, path, *, payload=None, bundle=None):
         connection = http.client.HTTPSConnection(self.origin.hostname, self.origin.port, timeout=15)
@@ -110,6 +115,9 @@ class Gallery:
                 body = json.dumps(payload)
             connection.request(method, "/api/device-updates" + path, body=body, headers=headers)
             with connection.getresponse() as response:
+                if response.status == 401 and payload is not None and "X-Photobooth-Device" in self.headers:
+                    # An unregistered booth or an unpaired TV can try again after setup.
+                    return {"job": None}
                 if response.status != 200:
                     raise OSError(f"Gallery returned HTTP {response.status}.")
                 if bundle is None:
@@ -168,6 +176,44 @@ class Updater:
     def matching_environment(self, health):
         origin = self.config["origin"].rstrip("/")
         return health.get("origin") == origin and (self.kind != "booth" or health.get("capture_guard") is True)
+
+    def gallery(self):
+        origin = self.config["origin"].rstrip("/")
+        # An installed updater from before normal enrollment can still use its
+        # existing update-only credential.
+        if token := self.config.get("token"):
+            return Gallery(origin, token)
+        if self.kind == "booth":
+            settings = load_json(Path(self.config["baseline"]) / "config.json", {})
+            if settings.get("gallery_environment") == "dev":
+                if origin != GALLERY_DEV_ORIGIN:
+                    return None
+                token = settings.get("gallery_dev_token", "")
+            else:
+                target = urlsplit(settings.get("upload_url", "").strip())
+                if origin != target._replace(path="", query="", fragment="").geturl():
+                    return None
+                token = settings.get("upload_token", "")
+            if not isinstance(token, str):
+                return None
+            token = token.strip()
+            if not re.fullmatch(r"[!-~]{1,256}", token):
+                return None
+        else:
+            reporter = hashlib.sha256(f"{origin}/tv".encode()).hexdigest()
+            path = Path("/var/lib/photobooth-tv/.local/share/photobooth-tv") / f"reporter-{reporter}"
+            try:
+                # The TV user owns this path. Read it with that user's access.
+                result = subprocess.run(
+                    ["/usr/sbin/runuser", "-u", "photobooth-tv", "--", "/usr/bin/head", "-c", "64", "--", path],
+                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5,
+                )
+                token = result.stdout.decode("ascii") if result.returncode == 0 else ""
+            except (OSError, UnicodeError, subprocess.TimeoutExpired):
+                return None
+            if not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
+                return None
+        return Gallery(origin, token, device_kind=self.kind)
 
     def healthy(self, expected, *, require_origin=True):
         deadline = time.monotonic() + 40
@@ -250,9 +296,12 @@ class Updater:
                     except BlockingIOError:
                         return
                 self.rollback()
-        if not self.matching_environment(self.local_health()):
+        health = self.local_health()
+        if not self.matching_environment(health):
             return
-        gallery = Gallery(self.config["origin"], self.config["token"])
+        gallery = self.gallery()
+        if gallery is None:
+            return
         previous = self.link.resolve(strict=True)
         installed = release_version(previous)
         job = gallery.request("POST", "", payload={
