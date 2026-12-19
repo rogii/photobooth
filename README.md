@@ -8,6 +8,61 @@ Photobooth Gallery collects and shares photos from one or more camera-connected 
 
 The booth offers single-photo and four-shot collage modes. Tap a Bluetooth selfie shutter for one photo or hold and release it for a sequence. The battery-powered nRF52840 Photobooth Remote has a dedicated button for each mode. [Capture modes and controls](photobooth/README.md#capture-modes) · [Remote wiring and firmware](remote/README.md)
 
+## Quick Start
+
+On the target Raspberry Pi, connect to the internet and download the shared
+installer. The commands below default to the latest production release. If
+needed, install the prerequisites with
+`sudo apt update && sudo apt install -y curl python3 openssl`.
+
+```sh
+curl -fLO https://raw.githubusercontent.com/rogii/photobooth/main/install.py
+```
+
+### Provision a booth
+
+Use Raspberry Pi OS Desktop and run the installer as the desktop user.
+
+```sh
+python3 install.py --device booth
+```
+
+Register the booth under **Gallery Admin → Booths** in the selected environment.
+Enter the booth credential in **Persistent settings** in the booth admin
+interface on port 8081. For dev, enter the dev credential under **Gallery
+environment**. [Booth setup](photobooth/README.md#connect-to-the-gallery)
+
+### Provision a TV
+
+Use Raspberry Pi OS Lite (32-bit) with the display connected. Reboot after the
+installer succeeds.
+
+```sh
+sudo python3 install.py --device tv && sudo reboot
+```
+
+Approve the pairing code shown on the TV under **Gallery Admin → TV Displays**
+in the selected environment. [TV setup](tv-display/README.md#install-the-raspberry-pi-kiosk)
+
+### Choose dev or a specific release
+
+Use `--channel dev` for the latest dev release. Add `--version` with a release
+number to install that version in the selected channel.
+
+```sh
+# Latest dev booth
+python3 install.py --device booth --channel dev
+
+# Production booth release 2
+python3 install.py --device booth --channel production --version 2
+
+# Dev TV release 1
+sudo python3 install.py --device tv --channel dev --version 1 && sudo reboot
+```
+
+Register and pair devices in the Gallery for their channel.
+[Production Gallery](https://foto.partition.se) · [Dev Gallery](https://fotodev.partition.se) · [Installer guide](device-updates/README.md#install-from-a-github-release)
+
 ## Information flow
 
 ```mermaid
