@@ -151,7 +151,7 @@ def main():
         if b"Raspberry Pi" not in Path("/proc/device-tree/model").read_bytes():
             raise ValueError("Run this installer on the target Raspberry Pi.")
         opener = build_opener(GitHubRedirects())
-            number, label, tag, filename, setup_tag, setup_name = choose_releases(
+        number, label, tag, filename, setup_tag, setup_name = choose_releases(
             available_releases(opener, kind, args.channel), kind, version,
         )
         with tempfile.TemporaryDirectory(prefix="photobooth-install-") as folder:
