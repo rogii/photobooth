@@ -125,6 +125,9 @@ curl --fail http://127.0.0.1:8000/healthz
 
 Gunicorn listens on loopback. The systemd service initializes the schema before launching Gunicorn and restarts it if it fails. Check startup errors with `sudo journalctl -u photobooth-gallery -n 50 --no-pager`.
 
+To import signed booth and TV releases from GitHub automatically, configure the
+[device release sync timer](../device-updates/README.md#enable-automatic-import-in-gallery).
+
 The capture-origin upgrade backfills existing photos and purge records from their booth session bindings. If startup reports a missing binding, inspect the existing event and booth mapping before retrying. The migration runs in a transaction, and a failed migration leaves the previous schema intact.
 
 ### Connect the edge reverse proxy

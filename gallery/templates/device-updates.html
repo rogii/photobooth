@@ -35,6 +35,16 @@
 {% else %}
   <p>No devices are enrolled for updates.</p>
 {% endfor %}
+{% if releases %}
+  <section class="admin-section">
+    <h2>Published releases</h2>
+    <ul>
+      {% for release in releases %}
+        <li>{{ 'TV' if release.kind == 'tv' else 'Booth' }} {{ release.version }} · {{ release.revision[:12] }}</li>
+      {% endfor %}
+    </ul>
+  </section>
+{% endif %}
 {% for kind, choices in targets.items() if choices %}
   <section class="admin-section">
     <h2>Enroll {{ 'a TV' if kind == 'tv' else 'a booth' }}</h2>

@@ -40,6 +40,14 @@ def read_release(bundle, signature, key):
     return release
 
 
+def store_release(connection, release, bundle, signature):
+    return connection.execute(
+        """INSERT INTO device_releases (kind, version, revision, bundle, signature)
+           VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING version""",
+        (release["kind"], release["version"], release["revision"], bundle, signature),
+    ).fetchone() is not None
+
+
 def register_device_updates(app, database, is_admin, is_owner, check_csrf, audit_action):
     @app.cli.command("publish-device-release")
     @click.argument("bundle", type=click.Path(exists=True, dir_okay=False, path_type=Path))
@@ -53,13 +61,7 @@ def register_device_updates(app, database, is_admin, is_owner, check_csrf, audit
             release = read_release(content, signed, serialization.load_pem_public_key(public_key.read_bytes()))
         except (InvalidSignature, BadZipFile, KeyError, TypeError, ValueError) as exc:
             raise click.ClickException("Invalid device release or signature.") from exc
-        connection = database()
-        inserted = connection.execute(
-            """INSERT INTO device_releases (kind, version, revision, bundle, signature)
-               VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING version""",
-            (release["kind"], release["version"], release["revision"], content, signed),
-        ).fetchone()
-        if not inserted:
+        if not store_release(database(), release, content, signed):
             raise click.ClickException("That release version has already been published.")
         click.echo(f"Published {release['kind']} release {release['version']} ({release['revision']}).")
 
