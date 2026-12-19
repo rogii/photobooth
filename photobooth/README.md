@@ -24,12 +24,12 @@ To add a language, register its language tag in `localization.py` and add a matc
 
 ## Install on Raspberry Pi
 
-Use Raspberry Pi OS Desktop. Enable automatic desktop login if the kiosk should start after reboot. Run these commands from the project directory:
+Use Raspberry Pi OS Desktop. Enable automatic desktop login if the kiosk should
+start after reboot. Download and run the [shared release installer](../device-updates/README.md#install-from-a-github-release):
 
 ```sh
-cd photobooth
-chmod +x install.sh launch-kiosk.sh
-./install.sh
+curl -fLO https://raw.githubusercontent.com/rogii/photobooth/main/install.py
+python3 install.py --device booth
 ```
 
 Run the installer as the desktop user, not as root. The script installs dependencies, creates the Python virtual environment, installs a `systemd --user` service, and adds Chromium to the desktop autostart. Chromium is launched with its basic password store so kiosk startup does not ask to create a desktop keyring. It uses `sudo` for system packages and restricted permission to run the shutdown command. The installation user is added to the `gpio` group, and GPIO devices are given read and write access for that group. If the user was recently added to the group, restart the Pi so the service receives the new group access. Also add any other accounts that need to use the flash to the `gpio` group.
@@ -61,7 +61,7 @@ gphoto2 --capture-preview --filename /tmp/preview.jpg
 
 ## Boot splash and kiosk startup
 
-On Raspberry Pi OS, `./install.sh` installs the Photo Booth Plymouth theme and enables the boot splash. Reboot to see the change. On Raspberry Pi OS Desktop with labwc and automatic desktop login, the same image stays behind Chromium as it starts. The wallpaper and panel start when you choose **Exit to desktop** or if the kiosk fails to start.
+On Raspberry Pi OS, the release installer installs the Photo Booth Plymouth theme and enables the boot splash. Reboot to see the change. On Raspberry Pi OS Desktop with labwc and automatic desktop login, the same image stays behind Chromium as it starts. The wallpaper and panel start when you choose **Exit to desktop** or if the kiosk fails to start.
 
 If the system labwc autostart uses different commands to start the wallpaper and panel, the installer keeps that configuration and uses the regular desktop autostart.
 
@@ -182,7 +182,7 @@ Change the selfie shutter threshold under **Bluetooth remote → Long press time
 
 ## Bluetooth capture remote
 
-1. Run `./install.sh` on the Pi to install BlueZ and Linux input support. Reboot after the installer adds the user to the Bluetooth input group.
+1. Run the release installer on the Pi to install BlueZ and Linux input support. Reboot after the installer adds the user to the Bluetooth input group.
 2. On the booth screen, unlock local admin with the admin PIN. Put the remote in pairing mode, then use **Bluetooth remote → Scan for remotes**. The same controls are available on port 8081 and in Gallery Admin when the booth is online.
 3. Choose the remote by name or Bluetooth address and select **Pair or reconnect**. Wait for **Bluetooth remote connected**, then test it with a photo session active.
 

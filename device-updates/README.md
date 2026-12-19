@@ -5,26 +5,47 @@ over outbound HTTPS. Gallery serves the signed bundle to the device assigned
 to the update. **Device updates** lists published releases and how many enrolled
 devices last reported running each version.
 
-## Install a device with update support
+## Install from a GitHub Release
 
-Obtain the release-signing public key directly from the release operator. Use
-the key for the device's Gallery environment. Keep the signing private key off
-the Gallery and the Pis.
-
-Use the normal installation command with the trusted public key.
+Download the shared installer on the target Raspberry Pi. The booth uses
+Raspberry Pi OS Desktop and the TV uses Raspberry Pi OS Lite.
 
 ```sh
-# Booth, as the user who runs photobooth.service.
-./photobooth/install.sh --updates https://gallery.example.com /path/to/release-public.pem
+curl -fLO https://raw.githubusercontent.com/rogii/photobooth/main/install.py
 
-# TV, on the kiosk Pi.
-sudo ./tv-display/install.sh https://gallery.example.com/tv --release-key /path/to/release-public.pem
+# Booth, as the desktop user. The default is the latest production release.
+python3 install.py --device booth
+
+# TV, as root. Select a channel and a release number if needed.
+sudo python3 install.py --device tv --channel dev --version 3
 ```
+
+The installer pins the production and dev public keys and verifies the signed
+application and setup archives before running the device setup. For an older
+application release, it can use setup files from another signed release for
+the same device type and channel. At least one release in that channel must
+include a signed setup archive.
 
 Register the booth and enter its Gallery credential as usual, or pair the TV in
 **Gallery Admin → TV Displays**. Once the device updater checks in with that
 registration, its settings page shows the installed version and lets an admin
 queue a release. TV updates require a paired Raspberry Pi reporter.
+
+Running the installer on an already managed device uses its existing Gallery,
+public key and settings. It can activate a newer release through the same
+local health check and rollback used by the Gallery updater.
+
+## Install from a source checkout
+
+Use the source installers when developing locally or provisioning a different
+Gallery installation. Obtain the release-signing public key directly from the
+release operator. Use the key for the device's Gallery environment. Keep the
+signing private key off the Gallery and the Pis.
+
+```sh
+./photobooth/install.sh --updates https://gallery.example.com /path/to/release-public.pem
+sudo ./tv-display/install.sh https://gallery.example.com/tv --release-key /path/to/release-public.pem
+```
 
 For an existing installation, use the same local setup without reinstalling its
 dependencies. Keep its configuration and pairing in place.
@@ -52,8 +73,9 @@ Run **Actions → Device releases → Run workflow** on `main`. Choose `dev` or
 number. Supply the same full commit SHA for dev and production if `main` has
 advanced since the dev run. Production signing waits for environment approval.
 
-The workflow publishes each bundle and detached signature to a GitHub Release
-named `device-<environment>-<device>-<version>`. Dev releases are prereleases.
+The workflow publishes each application bundle, the setup archive and their
+detached signatures to a GitHub Release named
+`device-<environment>-<device>-<version>`. Dev releases are prereleases.
 GitHub generates the changelog from pull requests merged since the previous
 release for the same device type and environment. The workflow also keeps a
 copy in its run artifacts. Gallery imports matching releases when release sync

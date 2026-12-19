@@ -15,10 +15,11 @@ If the TV shows a new code, approve it again. The TV waits if it has no assigned
 ## Install the Raspberry Pi kiosk
 
 1. In Raspberry Pi Imager, choose **Raspberry Pi OS Lite (32-bit)** based on Debian Trixie. Set up an administration account and SSH. Give the Pi internet access for the initial package installation, for example by preconfiguring Wi-Fi in Imager. Boot the Pi with its HDMI display connected.
-2. Log in over SSH or on the local console. From the repository checkout on the Pi, run the installer, then reboot.
+2. Log in over SSH or on the local console. Download and run the [shared release installer](../device-updates/README.md#install-from-a-github-release), then reboot.
 
    ```sh
-   sudo ./tv-display/install.sh
+   curl -fLO https://raw.githubusercontent.com/rogii/photobooth/main/install.py
+   sudo python3 install.py --device tv
    sudo reboot
    ```
 
