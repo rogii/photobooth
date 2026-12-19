@@ -205,6 +205,14 @@ class DeviceReleaseManagementTests(unittest.TestCase):
         replacement = re.search(rb"<code>([A-Za-z0-9_-]{43})</code>", rotated.data)[1].decode()
         self.assertEqual(poll("booth", 1).status_code, 401)
         self.assertEqual(poll("booth", 1, token=replacement).status_code, 200)
+        store_release(connection, {"kind": "tv", "version": 2, "revision": "c" * 40,
+                                   "semver": "1.1.0"}, b"zip", b"sig")
+        status = player.post("/tv/state", base_url="https://localhost", json={"release_status": True})
+        expected = {"installed": "1", "available": {"sequence": 2, "label": "1.1.0"}}
+        self.assertEqual(status.json["release"], expected)
+        local = updater.post("/tv/local-status", headers=headers("tv"), json={"release_status": True})
+        self.assertEqual(local.json["release"], expected)
+        self.assertIsNone(poll("tv", 1).json["job"])
         connection.execute("UPDATE tv_displays SET revoked_at = now() WHERE id = %s", (tv_id,))
         self.assertEqual(poll("tv", 1).status_code, 401)
         self.assertEqual(release_usage(connection), {("booth", 1): 1})

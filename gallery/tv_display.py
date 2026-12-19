@@ -12,7 +12,7 @@ from psycopg.types.json import Jsonb
 
 from booth_admin import disk_space, format_duration
 from localization import translate
-from device_updates import device_update_controls
+from device_updates import device_release_status, device_update_controls
 from owner_auth import session_digest
 from tv_power import admin_power_status, authorized_report, claim_digest, offer_power, register_tv_power, report_digest
 from tv_rotation import advance_playback, candidates, eligible_photo, estimated_shares, visible_grid_ids
@@ -363,13 +363,14 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
                 "SELECT event_id FROM tv_assignments WHERE display_id = %s ORDER BY event_id LIMIT 1", (display["id"],),
             ).fetchone()
             update_player_status(connection, display["id"], current["id"] if current else None)
+            release = device_release_status(connection, "tv", display["id"]) if payload.get("release_status") is True else None
         photo_id = playback["photo_id"]
         buffer_photo_id = playback["buffer_photo_id"]
         return jsonify(
             **playback, revision=display["config_revision"], has_assignments=bool(assignment),
             rotation_degrees=display["rotation_degrees"],
             layout=layout, board=board, visible_tiles=visible_tiles, event_qr=event_qr,
-            power=power,
+            power=power, release=release,
             event_id=assignment["event_id"] if assignment else None, slide_seconds=display["slide_seconds"],
             current_allowed=current is not None, backdrop_allowed=backdrop_allowed,
             photo_url=(preview_url(root, photo_id, "display.jpg", "tv_photo")

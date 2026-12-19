@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 import qrcode
 
 from network import HOTSPOT_IP, PORT, SOCKET
-from settings import MAX_URL_LENGTH, read_gallery_urls, save_gallery_url
+from settings import MAX_URL_LENGTH, RELEASE_VERSION, read_gallery_urls, save_gallery_url
 
 LOOPBACK = "127.0.0.1"
 LOCAL_URL = f"http://{LOOPBACK}:{PORT}/"
@@ -25,8 +25,6 @@ SETUP_URL = f"http://{HOTSPOT_IP}:{PORT}/"
 SETUP_NETWORK = ip_network(f"{HOTSPOT_IP}/24", strict=False)
 FORM_TOKEN = secrets.token_urlsafe(24)
 UNAVAILABLE = "Starting Wi-Fi recovery…"
-RELEASE_FILE = Path(__file__).resolve().with_name("release.json")
-RELEASE_VERSION = json.loads(RELEASE_FILE.read_text())["version"] if RELEASE_FILE.exists() else 0
 KIOSK_HEALTH = Path("/run/photobooth-tv-portal/kiosk-health")
 UPDATE_PROGRESS = Path("/var/lib/photobooth-tv-updater/progress.json")
 UPDATE_PHASES = {

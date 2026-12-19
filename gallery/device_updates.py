@@ -97,14 +97,24 @@ def device_update_controls(connection, kind):
     return {agent["device_id"]: agent for agent in agents}
 
 
-def booth_available_release(connection, booth_id):
-    return connection.execute(
-        """SELECT r.version AS sequence, COALESCE(r.semver, r.version::text) AS label
-           FROM device_update_agents a
-           JOIN device_releases r ON r.kind = a.kind AND r.version > GREATEST(a.installed_version, a.highest_version)
-           WHERE a.booth_id = %s AND a.revoked_at IS NULL AND r.deleted_at IS NULL
-           ORDER BY r.version DESC LIMIT 1""", (booth_id,),
+def device_release_status(connection, kind, device_id):
+    column = "booth_id" if kind == "booth" else "tv_id"
+    row = connection.execute(
+        f"""SELECT COALESCE(installed.semver, NULLIF(a.installed_version, 0)::text) AS installed,
+                   newer.version AS sequence, COALESCE(newer.semver, newer.version::text) AS label
+            FROM device_update_agents a
+            LEFT JOIN device_releases installed ON (installed.kind, installed.version) = (a.kind, a.installed_version)
+            LEFT JOIN LATERAL (
+                SELECT version, semver FROM device_releases
+                WHERE kind = a.kind AND deleted_at IS NULL AND version > GREATEST(a.installed_version, a.highest_version)
+                ORDER BY version DESC LIMIT 1
+            ) newer ON TRUE
+            WHERE a.{column} = %s AND a.kind = %s AND a.revoked_at IS NULL""", (device_id, kind),
     ).fetchone()
+    return {
+        "installed": row["installed"] if row else None,
+        "available": {"sequence": row["sequence"], "label": row["label"]} if row and row["sequence"] else None,
+    }
 
 
 def register_device_updates(app, database, authenticated_booth, authenticated_tv, is_admin, check_csrf, audit_action):

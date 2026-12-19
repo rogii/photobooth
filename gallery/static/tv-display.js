@@ -14,6 +14,9 @@
     const powerSeconds = document.getElementById("tv-power-seconds");
     const qrFrame = document.getElementById("tv-event-qr");
     const qrImage = document.getElementById("tv-event-qr-image");
+    const releaseFooter = document.getElementById("tv-release");
+    const releaseVersion = document.getElementById("tv-version");
+    const releaseArrow = document.getElementById("tv-update-available");
     const refreshMs = 2500;
     const authorizationMs = 30000;
     const connectionWarningMs = 10 * 60 * 1000;
@@ -39,6 +42,17 @@
     let powerTimer;
     let activeQr = null;
     const boardObserver = typeof ResizeObserver === "function" ? new ResizeObserver(() => fitBoard(regular)) : null;
+
+    function showRelease(release) {
+        if (!releaseFooter) return;
+        const installed = release?.installed;
+        const available = release?.available?.label;
+        const label = installed ? releaseFooter.dataset.versionLabel.replace("{version}", installed) : "";
+        if (releaseVersion.textContent !== label) releaseVersion.textContent = label;
+        releaseFooter.hidden = !installed;
+        releaseArrow.hidden = !available;
+        releaseArrow.title = available ? `${releaseArrow.getAttribute("aria-label")} · ${available}` : "";
+    }
 
     function showEventQr(qr) {
         if (!qr) {
@@ -135,6 +149,7 @@
     }
 
     function expireAuthorization() {
+        showRelease(null);
         clearPower();
         authorizedUntil = 0;
         reconnect = true;
@@ -431,6 +446,7 @@
             grids: true,
             visible_tiles: reported?.map(tile => tile.id),
             current: shown?.photo_id, offer: shown?.offer, live: shown?.live, advance, reconnect, buffer: true,
+            release_status: true,
         });
         if (result === 401 || result === 403) {
             deviceLinked = false;
@@ -448,6 +464,7 @@
             player.dataset.rotation = rotation;
         }
         deviceLinked = true;
+        showRelease(data.release);
         showPower(data.power);
         acknowledgeSoon = false;
         if (Date.now() >= authorizedUntil || (shown && !shown.live && !data.current_allowed)) {
@@ -525,6 +542,10 @@
             delay = pairing ? await refreshPairing() : await refreshPlayback();
             updateConnectionWarning(syncRetryAt !== null);
         } catch {
+            if (releaseArrow) {
+                releaseArrow.hidden = true;
+                releaseArrow.title = "";
+            }
             reconnect = true;
             syncRetryAt = null;
             clearBuffer();
