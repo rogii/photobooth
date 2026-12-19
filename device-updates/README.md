@@ -52,7 +52,9 @@ advanced since the dev run. Production signing waits for environment approval.
 
 The workflow publishes each bundle and detached signature to a GitHub Release
 named `device-<environment>-<device>-<version>`. Dev releases are prereleases.
-The workflow also keeps a copy in its run artifacts. Gallery imports matching
+GitHub generates the changelog from pull requests merged since the previous
+release for the same device type and environment. The workflow also keeps a
+copy in its run artifacts. Gallery imports matching
 releases when release sync is enabled. Choose a device in **Gallery Admin →
 Device updates** when it is ready to install.
 
@@ -126,9 +128,10 @@ local setup to install a replacement credential using the original pinned key.
 
 ## Remove old releases
 
-**Gallery Admin → Device updates** shows when each release was added to Gallery.
-Earlier releases may have no recorded timestamp. Use **Delete** next to a
-release to remove its stored bundle and signature from Gallery. Releases
+**Gallery Admin → Device updates** shows the GitHub publication time and links
+the commit to its GitHub Release when the signed assets match. Gallery-only
+bundles may have no recorded release time. Use **Delete** next to a release
+to remove its stored bundle and signature from Gallery. Releases
 installed on enrolled devices or queued for install remain available. Gallery
 retains update history and remembers deleted versions so later GitHub syncs
 skip them.

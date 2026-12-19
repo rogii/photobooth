@@ -40,11 +40,11 @@ def read_release(bundle, signature, key):
     return release
 
 
-def store_release(connection, release, bundle, signature):
+def store_release(connection, release, bundle, signature, *, released_at=None, release_url=None):
     return connection.execute(
-        """INSERT INTO device_releases (kind, version, revision, bundle, signature)
-           VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING version""",
-        (release["kind"], release["version"], release["revision"], bundle, signature),
+        """INSERT INTO device_releases (kind, version, revision, bundle, signature, released_at, release_url)
+           VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING version""",
+        (release["kind"], release["version"], release["revision"], bundle, signature, released_at, release_url),
     ).fetchone() is not None
 
 
@@ -101,7 +101,7 @@ def register_device_updates(app, database, is_admin, is_owner, check_csrf, audit
                ORDER BY d.kind, name""",
         ).fetchall()
         releases = connection.execute(
-            """SELECT kind, version, revision, added_at FROM device_releases
+            """SELECT kind, version, revision, released_at, release_url FROM device_releases
                WHERE deleted_at IS NULL ORDER BY version DESC, kind""",
         ).fetchall()
         targets = {
@@ -128,7 +128,7 @@ def register_device_updates(app, database, is_admin, is_owner, check_csrf, audit
         with connection.transaction():
             # The queue takes a shared lock on this same row before creating a job.
             release = connection.execute(
-                """SELECT kind, version, revision, added_at FROM device_releases
+                """SELECT kind, version, revision FROM device_releases
                    WHERE kind = %s AND version = %s AND deleted_at IS NULL"""
                 + (" FOR UPDATE" if deleting else ""),
                 (kind, version),

@@ -500,6 +500,8 @@ CREATE TABLE IF NOT EXISTS device_releases (
 -- Set the default separately so earlier releases retain an unknown addition time.
 ALTER TABLE device_releases ADD COLUMN IF NOT EXISTS added_at timestamptz;
 ALTER TABLE device_releases ALTER COLUMN added_at SET DEFAULT now();
+ALTER TABLE device_releases ADD COLUMN IF NOT EXISTS released_at timestamptz;
+ALTER TABLE device_releases ADD COLUMN IF NOT EXISTS release_url text;
 ALTER TABLE device_releases ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
 ALTER TABLE device_releases ALTER COLUMN bundle DROP NOT NULL;
 ALTER TABLE device_releases ALTER COLUMN signature DROP NOT NULL;
