@@ -210,7 +210,16 @@ class DeviceReleaseManagementTests(unittest.TestCase):
         self.assertEqual(release_usage(connection), {("booth", 1): 1})
         self.assertEqual(request_latest("booth", 1, replacement).json, {"job": None, "up_to_date": True})
         for version in (2, 3):
-            store_release(connection, {"kind": "booth", "version": version, "revision": "c" * 40}, b"zip", b"sig")
+            store_release(connection, {"kind": "booth", "version": version, "revision": "c" * 40,
+                                       "semver": f"1.{version}.0"}, b"zip", b"sig")
+        self.assertFalse(store_release(connection, {"kind": "booth", "version": 4, "revision": "c" * 40,
+                                                    "semver": "1.3.0"}, b"zip", b"sig"))
+        self.assertIn(b"Booth 1.3.0", admin.get("/admin/device-updates").data)
+        booth_settings = admin.get(f"/admin/booths/{booth_id}").data
+        self.assertIn(b'value="3">1.3.0', booth_settings)
         requested = request_latest("booth", 1, replacement).json["job"]
         self.assertEqual(requested["version"], 3)
         self.assertEqual(request_latest("booth", 1, replacement).json["job"], requested)
+        outcome = {"id": requested["id"], "state": "installed", "detail": "Healthy"}
+        self.assertEqual(poll("booth", 3, outcome, token=replacement).status_code, 200)
+        self.assertIn(b"Installed release 1.3.0", admin.get(f"/admin/booths/{booth_id}").data)

@@ -14,6 +14,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from flask import abort, jsonify, redirect, render_template, request, send_file, url_for
 
+from release_labels import valid_release_label
+
 MAX_RELEASE = 16 * 1024 * 1024
 KINDS = {"booth", "tv"}
 STATES = {"installed", "rolled_back", "failed"}
@@ -33,6 +35,7 @@ def read_release(bundle, signature, key):
         release = json.loads(archive.read("release.json"))
     if (not isinstance(release, dict) or release.get("kind") not in KINDS
             or type(release.get("version")) is not int or not 1 <= release["version"] < 2**31
+            or ("semver" in release and not valid_release_label(release["semver"]))
             or not isinstance(release.get("revision"), str) or len(release["revision"]) != 40
             or any(character not in "0123456789abcdef" for character in release["revision"])):
         raise ValueError("Invalid release metadata.")
@@ -41,9 +44,10 @@ def read_release(bundle, signature, key):
 
 def store_release(connection, release, bundle, signature, *, released_at=None, release_url=None):
     return connection.execute(
-        """INSERT INTO device_releases (kind, version, revision, bundle, signature, released_at, release_url)
-           VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING version""",
-        (release["kind"], release["version"], release["revision"], bundle, signature, released_at, release_url),
+        """INSERT INTO device_releases (kind, version, semver, revision, bundle, signature, released_at, release_url)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING version""",
+        (release["kind"], release["version"], release.get("semver"), release["revision"], bundle, signature,
+         released_at, release_url),
     ).fetchone() is not None
 
 
@@ -70,19 +74,22 @@ def release_usage(connection):
 def device_update_controls(connection, kind):
     agents = connection.execute(
         """SELECT a.id, COALESCE(a.booth_id, a.tv_id) AS device_id, a.installed_version,
-                  a.highest_version, a.last_seen, j.version AS requested_version,
+                  installed.semver AS installed_semver, a.highest_version, a.last_seen,
+                  j.version AS requested_version, requested.semver AS requested_semver,
                   j.state AS job_state, j.detail
            FROM device_update_agents a
+           LEFT JOIN device_releases installed ON (installed.kind, installed.version) = (a.kind, a.installed_version)
            LEFT JOIN LATERAL (
                SELECT version, state, detail FROM device_update_jobs WHERE agent_id = a.id
                ORDER BY created_at DESC LIMIT 1
            ) j ON TRUE
+           LEFT JOIN device_releases requested ON (requested.kind, requested.version) = (a.kind, j.version)
            WHERE a.kind = %s AND a.revoked_at IS NULL""", (kind,),
     ).fetchall()
     if not agents:
         return {}
     releases = connection.execute(
-        """SELECT version, revision FROM device_releases
+        """SELECT version, semver, revision FROM device_releases
            WHERE kind = %s AND deleted_at IS NULL ORDER BY version DESC""", (kind,),
     ).fetchall()
     for agent in agents:
@@ -105,7 +112,8 @@ def register_device_updates(app, database, authenticated_booth, authenticated_tv
             raise click.ClickException("Invalid device release or signature.") from exc
         if not store_release(database(), release, content, signed):
             raise click.ClickException("That release version has already been published.")
-        click.echo(f"Published {release['kind']} release {release['version']} ({release['revision']}).")
+        label = release.get("semver") or release["version"]
+        click.echo(f"Published {release['kind']} release {label} ({release['revision']}).")
 
     @app.get("/admin/device-updates")
     def device_updates():
@@ -113,7 +121,7 @@ def register_device_updates(app, database, authenticated_booth, authenticated_tv
             abort(403)
         connection = database()
         releases = connection.execute(
-            """SELECT kind, version, revision, released_at, release_url FROM device_releases
+            """SELECT kind, version, semver, revision, released_at, release_url FROM device_releases
                WHERE deleted_at IS NULL ORDER BY version DESC, kind""",
         ).fetchall()
         return render_template("device-updates.html", releases=releases, usage=release_usage(connection))
@@ -133,7 +141,7 @@ def register_device_updates(app, database, authenticated_booth, authenticated_tv
         with connection.transaction():
             # The queue takes a shared lock on this same row before creating a job.
             release = connection.execute(
-                """SELECT kind, version, revision FROM device_releases
+                """SELECT kind, version, semver, revision FROM device_releases
                    WHERE kind = %s AND version = %s AND deleted_at IS NULL"""
                 + (" FOR UPDATE" if deleting else ""),
                 (kind, version),

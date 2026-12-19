@@ -11,7 +11,7 @@
       </thead>
       <tbody>
         {% for release in releases %}
-          {% set label = ('TV' if release.kind == 'tv' else 'Booth') ~ ' ' ~ release.version %}
+          {% set label = ('TV' if release.kind == 'tv' else 'Booth') ~ ' ' ~ (release.semver or release.version) %}
           <tr>
             <th scope="row">{{ label }}</th>
             <td>

@@ -46,8 +46,8 @@ in the selected environment. [TV setup](tv-display/README.md#install-the-raspber
 
 ### Choose dev or a specific release
 
-Use `--channel dev` for the latest dev release. Add `--version` with a release
-number to install that version in the selected channel.
+Use `--channel dev` for the latest dev release. Add `--version` with a
+semantic version or a legacy release number to select a specific release.
 
 ```sh
 # Latest dev booth
@@ -56,8 +56,8 @@ python3 install.py --device booth --channel dev
 # Production booth release 2
 python3 install.py --device booth --channel production --version 2
 
-# Dev TV release 1
-sudo python3 install.py --device tv --channel dev --version 1 && sudo reboot
+# Dev TV prerelease
+sudo python3 install.py --device tv --channel dev --version 1.0.1-rc.1 && sudo reboot
 ```
 
 Register and pair devices in the Gallery for their channel.

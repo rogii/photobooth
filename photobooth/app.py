@@ -2415,7 +2415,8 @@ def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
     web.secret_key = os.urandom(32)
 
     release_file = BASE / "release.json"
-    release_version = json.loads(release_file.read_text())["version"] if release_file.exists() else 0
+    release = json.loads(release_file.read_text()) if release_file.exists() else {}
+    release_version = release.get("version", 0)
     update_home = Path(UPDATE_LOCK).parent if UPDATE_LOCK else None
     active_update_phases = {"waiting", "downloading", "verifying", "installing", "restarting", "rolling_back", "retrying"}
 
@@ -2542,7 +2543,7 @@ def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
             "admin-photos.html", local=True, capture_aspect_ratios=CAPTURE_ASPECT_RATIOS,
             capture_aspect_ratio=service.config["capture_aspect_ratio"],
             software_updates=update_home is not None and (update_home / "local-update-supported").is_file(),
-            installed_release=release_version,
+            installed_release=release.get("semver") or release_version,
         )
 
     @web.route("/admin/recovery", methods=["GET", "POST"], endpoint="admin_recovery_page")

@@ -502,6 +502,8 @@ ALTER TABLE device_releases ADD COLUMN IF NOT EXISTS added_at timestamptz;
 ALTER TABLE device_releases ALTER COLUMN added_at SET DEFAULT now();
 ALTER TABLE device_releases ADD COLUMN IF NOT EXISTS released_at timestamptz;
 ALTER TABLE device_releases ADD COLUMN IF NOT EXISTS release_url text;
+ALTER TABLE device_releases ADD COLUMN IF NOT EXISTS semver text;
+CREATE UNIQUE INDEX IF NOT EXISTS device_release_semver ON device_releases (kind, semver) WHERE semver IS NOT NULL;
 ALTER TABLE device_releases ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
 ALTER TABLE device_releases ALTER COLUMN bundle DROP NOT NULL;
 ALTER TABLE device_releases ALTER COLUMN signature DROP NOT NULL;
