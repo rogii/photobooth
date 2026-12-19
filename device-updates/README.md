@@ -1,0 +1,95 @@
+# Remote device updates
+
+Gallery Admin queues an app release for one enrolled booth or TV. The device polls
+over outbound HTTPS. Gallery serves the bundle only to the credential linked to
+that device's active job. An update credential can download its own queued
+bundle and report its own results. Original booth uploads and TV pairing keep
+their existing credentials.
+
+## Provision a device once
+
+Install the current booth or TV app using the existing local procedure first.
+Use a release-signing public key obtained directly from the release operator.
+Use separate signing keys, device registrations and credentials for different
+environments. Keep the signing private key off the Gallery and the Pis.
+
+1. In Gallery Admin → Device updates, sign in as owner and issue a credential
+   for the TV or booth's existing registration.
+2. On the device, run the applicable command from a checkout containing this
+   updater. The setup prompts for the device credential without echoing it.
+
+   Booth, as the user who runs `photobooth.service`:
+
+   ```sh
+   python3 device-updates/setup.py booth https://fotodev.partition.se /path/to/dev-public.pem \
+       --booth-app "$HOME/photobooth/photobooth"
+   ```
+
+   TV, as root on the kiosk Pi:
+
+   ```sh
+   sudo python3 device-updates/setup.py tv https://fotodev.partition.se /path/to/dev-public.pem
+   ```
+
+3. Confirm a check-in in Gallery Admin. The device must be configured to use
+   the same Gallery origin as the updater. Gallery environment switches pause
+   check-ins with the updater's configured Gallery until they match again.
+
+Setup restarts the local app and adds a systemd timer. Use the existing
+`openssl` package and the standard installer layouts. The booth updater runs
+as the booth service user. The TV updater runs as root to replace the application
+used by its system services. The TV only activates bundles signed with its
+locally installed public key.
+
+## Build and publish
+
+Generate an RSA release key on the release-signing workstation and protect the
+private key. Use a distinct key for dev.
+
+```sh
+umask 077
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -aes-256-cbc -out release-private.pem
+openssl pkey -in release-private.pem -pubout -out release-public.pem
+```
+
+Use a new increasing integer release number for each device type. A device
+remembers the highest activation it attempted, including versions that rolled
+back. To retry a fixed build, publish it under a higher number.
+
+```sh
+python3 device-updates/build-release.py booth 1 HEAD /path/to/release-private.pem booth-1.zip
+python3 device-updates/build-release.py tv 1 HEAD /path/to/release-private.pem tv-1.zip
+```
+
+Transfer the bundle, its detached signature and the public key to the Gallery
+server. Use the Gallery deployment's CLI environment to publish the bundle.
+
+```sh
+galleryctl publish-device-release booth-1.zip booth-1.zip.sig --public-key /path/to/release-public.pem
+```
+
+In **Gallery Admin → Device updates**, select a release and queue the update for
+one test device. Check the installed version and outcome before advancing the
+rollout. An owner can revoke or replace a credential in the same page. Re-run
+local setup to install a replacement credential using the original pinned key.
+
+## Activation and recovery
+
+The updater verifies the whole bundle before unpacking it. Booth activation
+waits until its capture lock is free. The updater records the previous
+application before it switches the running path and restarts the services.
+It checks the selected version and service health locally. The TV additionally
+checks its local portal, Wi-Fi control service and kiosk supervisor, including
+the supported wait for HDMI on a headless ARMv6 unit. A failed check restores the
+previous application and restarts it. If the updater is interrupted during
+activation, its next run restores the recorded previous application first.
+
+The packages cover application files. OS, browser and virtualenv dependency
+changes, the updater itself and base system configuration are maintained via the
+local installers. Existing local settings, media, upload queues and TV pairing
+live outside releases. Automatic rollback restores the application files
+and services. Ensure releases can share persistent data with the previous
+version before publishing them.
+
+Use `journalctl --user -u photobooth-device-update` on a booth or
+`sudo journalctl -u photobooth-device-update` on a TV for the update log.

@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""Build a signed device bundle from a committed revision."""
+
+import argparse
+import io
+import json
+from pathlib import Path, PurePosixPath
+import subprocess
+import tarfile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+TV_FILES = {
+    "kiosk.py", "local_player.py", "local_rotation.py", "network.py",
+    "portal.py", "session.sh", "settings.py", "telemetry.py",
+}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("kind", choices=("tv", "booth"))
+    parser.add_argument("version", type=int)
+    parser.add_argument("ref")
+    parser.add_argument("private_key", type=Path)
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    if not 1 <= args.version < 2**31:
+        parser.error("Use a positive release number below 2147483648.")
+    root = Path(__file__).resolve().parents[1]
+    revision = subprocess.check_output(
+        ["git", "-C", root, "rev-parse", "--verify", "--end-of-options", args.ref + "^{commit}"], text=True,
+    ).strip()
+    if args.kind == "booth":
+        # Dependencies and generated event fonts come from the initial local installation.
+        paths = ["photobooth"]
+    else:
+        paths = [f"tv-display/{name}" for name in sorted(TV_FILES)]
+        paths += [f"gallery/static/{name}" for name in ("tv-display.css", "tv-display.js", "tv-grid.js")]
+    tree = subprocess.check_output(["git", "-C", root, "archive", revision, "--", *paths])
+    meta = {"kind": args.kind, "version": args.version, "revision": revision}
+    with tarfile.open(fileobj=io.BytesIO(tree)) as archive, ZipFile(args.output, "x", ZIP_DEFLATED) as bundle:
+        metadata = ZipInfo("release.json")
+        metadata.external_attr = 0o100644 << 16
+        bundle.writestr(metadata, json.dumps(meta))
+        for member in archive:
+            if not member.isfile():
+                continue
+            path = PurePosixPath(member.name)
+            if args.kind == "booth":
+                relative = path.relative_to("photobooth")
+                if relative.parts[0] in {"tests", "boot-splash"} or relative.name in {"config.json", "install.sh", "install-service.sh"}:
+                    continue
+            else:
+                relative = PurePosixPath("player-static", path.name) if path.parts[0] == "gallery" else PurePosixPath(path.name)
+            entry = ZipInfo(relative.as_posix())
+            entry.external_attr = (0o100755 if member.mode & 0o111 else 0o100644) << 16
+            bundle.writestr(entry, archive.extractfile(member).read(), compress_type=ZIP_DEFLATED)
+    signature = args.output.with_suffix(args.output.suffix + ".sig")
+    with signature.open("xb") as stream:
+        subprocess.run(["openssl", "dgst", "-sha256", "-sign", args.private_key, args.output],
+                       check=True, stdout=stream)
+    print(f"{args.kind} release {args.version} from {revision}")
+
+
+if __name__ == "__main__":
+    main()

@@ -5,6 +5,8 @@ Requires=photobooth-tv-network.service
 
 [Service]
 User=photobooth-tv
+RuntimeDirectory=photobooth-tv-portal
+RuntimeDirectoryMode=0700
 StateDirectory=photobooth-tv-portal
 StateDirectoryMode=0700
 ExecStart=/usr/bin/python3 /usr/local/lib/photobooth-tv/portal.py

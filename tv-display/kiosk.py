@@ -11,7 +11,7 @@ import time
 from urllib.request import Request, urlopen
 
 from local_player import LocalPlayer
-from portal import LOCAL_URL
+from portal import KIOSK_HEALTH, LOCAL_URL, RELEASE_VERSION
 from settings import GALLERY_CHECK_INTERVAL, gallery_urls, read_gallery_urls
 from telemetry import Reporter, hdmi_available
 
@@ -61,6 +61,17 @@ def browser_command(browser, player_url, profile):
     ]
 
 
+def update_local_health(ready):
+    try:
+        if ready:
+            KIOSK_HEALTH.write_text(str(RELEASE_VERSION))
+        else:
+            KIOSK_HEALTH.unlink(missing_ok=True)
+    except OSError:
+        # Without a login runtime directory the updater cannot verify this session.
+        pass
+
+
 def watch_browser(process, urls, *, local, portal_open=True, player=None, cached=False):
     missed_checks = 0
     next_check = 0
@@ -68,6 +79,7 @@ def watch_browser(process, urls, *, local, portal_open=True, player=None, cached
         try:
             status = process.wait(timeout=PROBE_INTERVAL)
         except subprocess.TimeoutExpired:
+            update_local_health(True)
             if read_gallery_urls() != urls:
                 return
             if player and player.ready != cached:
@@ -137,6 +149,7 @@ def run_kiosk(browser, profile):
                 if not waiting_for_hdmi:
                     print("Waiting for an HDMI display before launching Cog.", flush=True)
                     waiting_for_hdmi = True
+                update_local_health(True)
                 time.sleep(PROBE_INTERVAL)
                 continue
             waiting_for_hdmi = False
@@ -151,9 +164,11 @@ def run_kiosk(browser, profile):
             try:
                 watch_browser(process, urls, local=local, portal_open=portal_open, player=player, cached=cached)
             finally:
+                update_local_health(False)
                 close_browser(process)
             time.sleep(RESTART_DELAY)
     finally:
+        update_local_health(False)
         if player:
             player.close()
         if reporter:

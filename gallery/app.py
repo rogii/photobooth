@@ -27,6 +27,7 @@ from werkzeug.utils import secure_filename
 
 from account_admin import account_event_ids, register_account_admin
 from backup import register_backup
+from device_updates import register_device_updates
 from booth_admin import booth_status_rows, register_booth_admin
 from capture_media import (
     CAPTURE_VIEWS, capture_files, capture_page, capture_tags, composite_overlay, decode_jpeg,
@@ -1517,6 +1518,7 @@ def create_app():
     register_capture_media(app, database, authenticated_booth, event_record, is_admin, check_csrf, audit_action,
                            render_capture)
     register_backup(app, database, is_owner, check_csrf)
+    register_device_updates(app, database, is_admin, is_owner, check_csrf, audit_action)
     register_booth_admin(app, database, authenticated_booth, is_admin, check_csrf)
     register_owner_commands(app, database)
     register_account_admin(app, database, current_account, is_owner, check_csrf, login_allowed)

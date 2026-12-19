@@ -8,10 +8,11 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from io import BytesIO
 from ipaddress import ip_address, ip_network
 import json
+from pathlib import Path
 import secrets
 import socket
 import time
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlsplit
 
 import qrcode
 
@@ -24,6 +25,9 @@ SETUP_URL = f"http://{HOTSPOT_IP}:{PORT}/"
 SETUP_NETWORK = ip_network(f"{HOTSPOT_IP}/24", strict=False)
 FORM_TOKEN = secrets.token_urlsafe(24)
 UNAVAILABLE = "Starting Wi-Fi recovery…"
+RELEASE_FILE = Path(__file__).resolve().with_name("release.json")
+RELEASE_VERSION = json.loads(RELEASE_FILE.read_text())["version"] if RELEASE_FILE.exists() else 0
+KIOSK_HEALTH = Path("/run/photobooth-tv-portal/kiosk-health")
 WIFI_QR_ESCAPES = str.maketrans({character: "\\" + character for character in ("\\", ";", ",", '"', ":")})
 
 
@@ -127,6 +131,14 @@ def render(status, *, on_tv, admin=False, submitted=False, message=""):
         </style><main>{content}<p role="status">{error or html.escape(message)}</p></main></html>""".encode()
 
 
+def kiosk_ready():
+    try:
+        version = int(KIOSK_HEALTH.read_text())
+        return version == RELEASE_VERSION and time.time() - KIOSK_HEALTH.stat().st_mtime < 18
+    except (OSError, ValueError):
+        return False
+
+
 class Handler(BaseHTTPRequestHandler):
     def setup(self):
         self.request.settimeout(1)
@@ -167,6 +179,13 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/status" and self.on_tv:
             status = control("status")
             self.reply(json.dumps({"mode": status.get("mode")}).encode(), "application/json")
+        elif self.path == "/device-update-health" and self.on_tv:
+            status = control("status")
+            urls = read_gallery_urls()
+            parts = urlsplit(urls[0]) if urls else None
+            origin = f"{parts.scheme}://{parts.netloc}" if parts else ""
+            self.reply(json.dumps({"version": RELEASE_VERSION, "origin": origin}).encode(),
+                       "application/json", 200 if status.get("mode") != "starting" and kiosk_ready() else 503)
         else:
             self.send_error(404)
 

@@ -1,0 +1,310 @@
+#!/usr/bin/env python3
+"""Pull and install a signed Photobooth application release."""
+
+import argparse
+import base64
+from contextlib import nullcontext
+import fcntl
+import http.client
+import json
+import os
+from pathlib import Path, PurePosixPath
+import shutil
+import stat
+import subprocess
+import tempfile
+import time
+from urllib.parse import urlsplit
+from uuid import UUID
+from zipfile import BadZipFile, ZipFile
+
+MAX_BUNDLE = 16 * 1024 * 1024
+MAX_EXPANDED = 64 * 1024 * 1024
+TV_UNITS = ("photobooth-tv-network.service", "photobooth-tv-portal.service", "getty@tty1.service")
+
+
+def sync_directory(path):
+    directory = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def write_json(path, data):
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
+        tmp = Path(stream.name)
+        try:
+            json.dump(data, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+            tmp.replace(path)
+            sync_directory(path.parent)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+def set_current(link, target):
+    temporary = link.with_name(".current-next")
+    temporary.unlink(missing_ok=True)
+    temporary.symlink_to(target, target_is_directory=True)
+    temporary.replace(link)
+    sync_directory(link.parent)
+
+
+def load_json(path, default=None):
+    try:
+        return json.loads(path.read_text())
+    except FileNotFoundError:
+        if default is not None:
+            return default
+        raise
+
+
+def release_version(path):
+    data = load_json(path / "release.json", {})
+    return data.get("version", 0)
+
+
+def extract_release(bundle, destination, kind, version):
+    with ZipFile(bundle) as archive:
+        members = archive.infolist()
+        if len(members) > 2048 or sum(member.file_size for member in members) > MAX_EXPANDED:
+            raise ValueError("Release exceeds unpacked size limits.")
+        if archive.getinfo("release.json").file_size > 1024:
+            raise ValueError("Release metadata is too large.")
+        metadata = json.loads(archive.read("release.json"))
+        if metadata["kind"] != kind or metadata["version"] != version:
+            raise ValueError("Release does not match the requested device and version.")
+        for member in members:
+            relative = PurePosixPath(member.filename)
+            if (not relative.parts or relative.is_absolute() or ".." in relative.parts or "\\" in member.filename
+                    or not stat.S_ISREG(member.external_attr >> 16)):
+                raise ValueError("Release contains an unsafe archive entry.")
+            target = destination.joinpath(*relative.parts)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(member) as source, target.open("xb") as output:
+                shutil.copyfileobj(source, output)
+                output.flush()
+                os.fsync(output.fileno())
+            target.chmod(0o755 if (member.external_attr >> 16) & 0o111 else 0o644)
+        for directory, _, _ in os.walk(destination, topdown=False):
+            sync_directory(directory)
+
+
+class Gallery:
+    def __init__(self, origin, token):
+        self.origin = urlsplit(origin)
+        if (self.origin.scheme != "https" or not self.origin.hostname or self.origin.username
+                or self.origin.password or self.origin.path not in ("", "/") or self.origin.query or self.origin.fragment):
+            raise ValueError("Use the Gallery's HTTPS origin.")
+        self.headers = {"Authorization": f"Bearer {token}"}
+
+    def request(self, method, path, *, payload=None, bundle=None):
+        connection = http.client.HTTPSConnection(self.origin.hostname, self.origin.port, timeout=15)
+        try:
+            headers = dict(self.headers)
+            body = None
+            if payload is not None:
+                headers["Content-Type"] = "application/json"
+                body = json.dumps(payload)
+            connection.request(method, "/api/device-updates" + path, body=body, headers=headers)
+            with connection.getresponse() as response:
+                if response.status != 200:
+                    raise OSError(f"Gallery returned HTTP {response.status}.")
+                if bundle is None:
+                    return json.loads(response.read(4096))
+                signature = base64.b64decode(response.getheader("X-Release-Signature", ""), validate=True)
+                if not 1 <= len(signature) <= 1024:
+                    raise ValueError("Missing or invalid release signature.")
+                total = 0
+                while chunk := response.read(64 * 1024):
+                    total += len(chunk)
+                    if total > MAX_BUNDLE:
+                        raise ValueError("Release exceeds download size limit.")
+                    bundle.write(chunk)
+                return signature
+        finally:
+            connection.close()
+
+
+class Updater:
+    def __init__(self, home):
+        self.home = home
+        self.config = load_json(home / "config.json")
+        self.kind = self.config["kind"]
+        self.link = home / "current"
+        self.state_file = home / "state.json"
+        self.state = load_json(self.state_file, {"highest": 0})
+        self.releases = home / "releases"
+        self.units = ("photobooth.service",) if self.kind == "booth" else TV_UNITS
+        self.systemctl = ["/usr/bin/systemctl"] + (["--user"] if self.kind == "booth" else [])
+
+    def save(self):
+        write_json(self.state_file, self.state)
+
+    def complete(self, job_id, status, detail):
+        self.state.pop("pending", None)
+        self.state["result"] = {"id": job_id, "state": status, "detail": detail}
+        self.save()
+        print(detail, flush=True)
+
+    def restart(self):
+        subprocess.run([*self.systemctl, "restart", *self.units], check=True, timeout=75)
+
+    def local_health(self):
+        connection = http.client.HTTPConnection("127.0.0.1", self.config["port"], timeout=2)
+        try:
+            connection.request("GET", "/device-update-health")
+            with connection.getresponse() as response:
+                if response.status == 200:
+                    return json.loads(response.read(2048))
+        except (OSError, ValueError, http.client.HTTPException):
+            pass
+        finally:
+            connection.close()
+        return {}
+
+    def matching_environment(self, health):
+        origin = self.config["origin"].rstrip("/")
+        return health.get("origin") == origin and (self.kind != "booth" or health.get("capture_guard") is True)
+
+    def healthy(self, expected, *, require_origin=True):
+        deadline = time.monotonic() + 40
+        consecutive = 0
+        while time.monotonic() < deadline:
+            health = self.local_health()
+            capture_safe = self.kind != "booth" or health.get("capture_guard") is True
+            same_origin = not require_origin or self.matching_environment(health)
+            if health.get("version") == expected and capture_safe and same_origin:
+                try:
+                    active = subprocess.run([*self.systemctl, "is-active", *self.units],
+                                            capture_output=True, text=True, timeout=5).stdout.splitlines()
+                except subprocess.TimeoutExpired:
+                    active = []
+                consecutive = consecutive + 1 if active == ["active"] * len(self.units) else 0
+                if consecutive >= 3:
+                    return True
+            else:
+                consecutive = 0
+            time.sleep(2)
+        return False
+
+    def rollback(self):
+        pending = self.state["pending"]
+        previous = Path(pending["previous"])
+        set_current(self.link, previous)
+        self.restart()
+        if not self.healthy(release_version(previous), require_origin=False):
+            raise OSError("Previous release restored on disk. Its service health check is still failing.")
+        self.complete(pending["id"], "rolled_back", "Previous release restored and verified.")
+
+    def booth_lock(self):
+        if self.kind == "booth":
+            return (self.home / "capture.lock").open("a")
+        return nullcontext()
+
+    def stage(self, gallery, job_id, version):
+        self.releases.mkdir(exist_ok=True)
+        target = self.releases / f"{version}-{job_id}"
+        if target.is_dir():
+            return target
+        with tempfile.TemporaryDirectory(dir=self.releases) as work:
+            folder = Path(work)
+            bundle = folder / "release.zip"
+            with bundle.open("wb") as stream:
+                signature = gallery.request("GET", f"/{job_id}/bundle", bundle=stream)
+            signed = folder / "release.sig"
+            signed.write_bytes(signature)
+            if subprocess.run(["openssl", "dgst", "-sha256", "-verify", self.home / "release-key.pem",
+                               "-signature", signed, bundle], check=False, timeout=15).returncode:
+                raise ValueError("Release signature verification failed.")
+            payload = folder / "payload"
+            payload.mkdir()
+            extract_release(bundle, payload, self.kind, version)
+            if self.kind == "booth":
+                fonts = Path(self.config["baseline"]) / "static" / "event-fonts"
+                if fonts.is_dir():
+                    (payload / "static" / "event-fonts").symlink_to(fonts, target_is_directory=True)
+                    sync_directory(payload / "static")
+            payload.chmod(0o755)
+            payload.rename(target)
+            sync_directory(self.releases)
+        return target
+
+    def clean_releases(self):
+        if not self.releases.exists():
+            return
+        current = self.link.resolve()
+        previous = self.state.get("previous")
+        for path in self.releases.iterdir():
+            if path != current and str(path) != previous:
+                shutil.rmtree(path)
+
+    def run(self):
+        if "pending" in self.state:
+            with self.booth_lock() as capture_lock:
+                if capture_lock:
+                    try:
+                        fcntl.flock(capture_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        return
+                self.rollback()
+        if not self.matching_environment(self.local_health()):
+            return
+        gallery = Gallery(self.config["origin"], self.config["token"])
+        previous = self.link.resolve(strict=True)
+        installed = release_version(previous)
+        job = gallery.request("POST", "", payload={
+            "installed": installed, "highest": max(installed, self.state["highest"]), "result": self.state.get("result"),
+        }).get("job")
+        if not job:
+            self.clean_releases()
+            return
+        job_id = str(UUID(job["id"]))
+        version = job["version"]
+        if type(version) is not int or not max(installed, self.state["highest"]) < version < 2**31:
+            self.complete(job_id, "failed", "Release number is invalid or has already been attempted.")
+            return
+        try:
+            candidate = self.stage(gallery, job_id, version)
+        except (BadZipFile, KeyError, TypeError, ValueError) as exc:
+            print(f"Release rejected: {exc}", flush=True)
+            self.complete(job_id, "failed", "Release signature or bundle validation failed.")
+            return
+        with self.booth_lock() as capture_lock:
+            if capture_lock:
+                try:
+                    fcntl.flock(capture_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return
+            if not self.matching_environment(self.local_health()):
+                return
+            self.state["highest"] = version
+            self.state["pending"] = {"id": job_id, "previous": str(previous)}
+            self.save()
+            try:
+                set_current(self.link, candidate)
+                self.restart()
+                if not self.healthy(version):
+                    raise OSError("Candidate did not pass its service health checks.")
+            except (OSError, subprocess.SubprocessError) as exc:
+                print(f"Rolling back: {exc}", flush=True)
+                self.rollback()
+            else:
+                self.state["previous"] = str(previous)
+                self.complete(job_id, "installed", "Installed and verified locally.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    args = parser.parse_args()
+    # Prevent manual runs or reordered timer events from switching the application concurrently.
+    with (args.directory / "update.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        Updater(args.directory).run()
+
+
+if __name__ == "__main__":
+    main()
