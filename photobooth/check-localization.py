@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Jonas Brehmer
+
 """Check that the Photobooth catalogs cover translation calls and preserve placeholders."""
 
 import json

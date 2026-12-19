@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Jonas Brehmer
+
 [Unit]
 Description=Photobooth Gallery capture overlay worker
 After=photobooth-gallery.service

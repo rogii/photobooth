@@ -1,3 +1,5 @@
+// Copyright (C) 2026 Jonas Brehmer
+
 function createSlideshow(player, onPhotoChange = () => {}) {
   const stage = player.querySelector(".slideshow-stage");
   const liveCard = player.querySelector("#slide-live-card");

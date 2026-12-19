@@ -1,3 +1,5 @@
+<!-- Copyright (C) 2026 Jonas Brehmer -->
+
 # Photobooth repository instructions
 
 Write source text, documentation, and comments in English. Keep translated text in the language catalogs.

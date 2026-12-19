@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Jonas Brehmer
+
 """Upload capture bundles and reconcile removals with the Gallery."""
 
 import hashlib

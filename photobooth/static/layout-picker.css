@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Jonas Brehmer */
+
 .layout-options {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));

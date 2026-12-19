@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Jonas Brehmer
+
 """Publish the assigned playback library to a paired Raspberry Pi."""
 
 from flask import abort, jsonify, render_template, request, url_for

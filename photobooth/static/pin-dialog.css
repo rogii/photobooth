@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Jonas Brehmer */
+
 .admin-pin-overlay{position:fixed;inset:0;z-index:40;display:grid;place-items:center;padding:20px}
 .admin-pin-card{width:min(420px,100%);padding:28px;border:1px solid var(--line);border-radius:14px;background:var(--panel);box-shadow:0 25px 90px #000b;color:var(--text);max-height:calc(100dvh - 40px);overflow:auto}
 .admin-pin-card h1{margin:8px 0;font-size:clamp(26px,5vw,36px)}

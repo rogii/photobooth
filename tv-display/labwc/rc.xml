@@ -1,4 +1,6 @@
 <?xml version="1.0"?>
+<!-- Copyright (C) 2026 Jonas Brehmer -->
+
 <labwc_config>
   <core>
     <xwaylandPersistence>no</xwaylandPersistence>

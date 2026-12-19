@@ -1,3 +1,5 @@
+// Copyright (C) 2026 Jonas Brehmer
+
 function setupPinKeypad(form, onComplete) {
   const input = form.querySelector("input");
   const progress = form.querySelector(".admin-pin-progress");

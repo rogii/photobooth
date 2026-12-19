@@ -1,3 +1,5 @@
+-- Copyright (C) 2026 Jonas Brehmer
+
 CREATE TABLE IF NOT EXISTS booths (
     id uuid PRIMARY KEY,
     name text NOT NULL UNIQUE,

@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Jonas Brehmer
+
 from concurrent.futures import Future
 import os
 from pathlib import Path

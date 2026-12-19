@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Jonas Brehmer
+
 from datetime import date, datetime, timedelta, timezone
 import unittest
 from unittest.mock import Mock, patch

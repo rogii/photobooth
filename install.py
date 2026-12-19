@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Jonas Brehmer
+
 """Install a signed Photobooth booth or TV release on Raspberry Pi OS."""
 
 import argparse

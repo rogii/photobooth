@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Jonas Brehmer
+
 """Validate historical ZIP sources and prepare Gallery capture images."""
 
 import hashlib

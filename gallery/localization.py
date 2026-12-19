@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Jonas Brehmer
+
 """Gallery message catalogs shared by templates and browser scripts."""
 
 import json

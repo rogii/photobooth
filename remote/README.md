@@ -1,3 +1,5 @@
+<!-- Copyright (C) 2026 Jonas Brehmer -->
+
 # Photobooth Remote
 
 The remote pairs with the photobooth's Raspberry Pi as a Bluetooth Low Energy (BLE) HID keyboard. One button triggers a single photo and the other triggers a four-shot sequence. The Arduino sketch is in [photobooth_remote](photobooth_remote/photobooth_remote.ino).

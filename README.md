@@ -1,3 +1,5 @@
+<!-- Copyright (C) 2026 Jonas Brehmer -->
+
 # Photobooth Gallery
 
 Photobooth Gallery collects and shares photos from one or more camera-connected booths. Booths keep capturing and queue photos while offline. The Gallery keeps existing event photos available while booths are disconnected.

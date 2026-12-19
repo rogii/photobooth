@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Jonas Brehmer
+
 [Unit]
 Description=Photobooth Gallery backup
 After=network-online.target postgresql.service photobooth-gallery.service

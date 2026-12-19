@@ -1,3 +1,5 @@
+// Copyright (C) 2026 Jonas Brehmer
+
 (() => {
   const panel = document.querySelector("[data-update-progress]");
   if (!panel) return;

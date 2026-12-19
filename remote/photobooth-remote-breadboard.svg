@@ -1,4 +1,6 @@
 <?xml version='1.0' encoding='utf-8'?>
+<!-- Copyright (C) 2026 Jonas Brehmer -->
+
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1110 929" width="1110" height="929" role="img" aria-labelledby="title desc">
   <title id="title">Photobooth remote breadboard wiring</title>
   <desc id="desc">A 30-column solderless breadboard with a XIAO nRF52840, two IRLZ44NPBF lamp switches, a red status LED and off-board power modules and arcade buttons.</desc>

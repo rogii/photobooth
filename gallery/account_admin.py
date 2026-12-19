@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Jonas Brehmer
+
 """Account management, invitations and personal password changes."""
 
 import secrets

@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Jonas Brehmer
+
 # Start the TV display from the local boot console.
 if [ "$(tty 2>/dev/null)" = /dev/tty1 ] && [ -z "${SSH_CONNECTION:-}" ]; then
     if [ -x /var/lib/photobooth-tv-updater/current/session.sh ]; then

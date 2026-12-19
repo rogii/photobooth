@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Jonas Brehmer
+
 import re
 import subprocess
 import tempfile

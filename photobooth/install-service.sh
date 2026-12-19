@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (C) 2026 Jonas Brehmer
+
 set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "$0")" && pwd)"

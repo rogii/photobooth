@@ -1,3 +1,5 @@
+{# Copyright (C) 2026 Jonas Brehmer -#}
+
 {% macro booth_version(id="") -%}
   <small{% if id %} id="{{ id }}"{% endif %} class="booth-version">
     <span>{{ t("Booth {version}").format(version=installed_release) if installed_release else t("Booth source build") }}</span>

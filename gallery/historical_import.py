@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Jonas Brehmer
+
 """Stage, preview and atomically publish durable historical import batches."""
 
 import hashlib

@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Jonas Brehmer */
+
 .wifi-wrap { max-width: 860px; }
 .wifi-fields, .wifi-field, .wifi-editor-form { display: grid; gap: 8px; }
 .wifi-fields { border: 0; margin: 16px 0; padding: 0; min-width: 0; }

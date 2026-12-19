@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Jonas Brehmer
+
 """Local photobooth web server for Raspberry Pi and browser based UI testing."""
 
 from __future__ import annotations

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Jonas Brehmer
+
 """Install the updater on a Raspberry Pi booth or TV."""
 
 import argparse

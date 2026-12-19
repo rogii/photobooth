@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Jonas Brehmer
+
 """Semantic version labels for signed device releases."""
 
 import re

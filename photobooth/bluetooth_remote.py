@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Jonas Brehmer
+
 """Pair Bluetooth capture remotes and monitor Bluetooth HID input events."""
 
 import logging

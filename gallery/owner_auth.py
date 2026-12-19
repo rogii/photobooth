@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Jonas Brehmer
+
 """Local Owner provisioning and revocable browser sessions."""
 
 import hashlib

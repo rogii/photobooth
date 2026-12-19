@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Jonas Brehmer
+
 """NetworkManager-backed Wi-Fi setup for the Raspberry Pi."""
 
 import http.client

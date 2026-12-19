@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Jonas Brehmer */
+
 .capture-trigger { display: none; }
 .capture-trigger-busy { visibility: hidden; }
 .history-photo { grid-row: var(--position); }

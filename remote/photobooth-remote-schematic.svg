@@ -1,4 +1,6 @@
 <?xml version='1.0' encoding='utf-8'?>
+<!-- Copyright (C) 2026 Jonas Brehmer -->
+
 <svg xmlns="http://www.w3.org/2000/svg" width="756" height="387" viewBox="0 0 756 387" version="1.1">
   <title>Photobooth remote schematic</title>
   <desc>A switched single-cell battery powers the XIAO nRF52840, which drives two button LEDs through 580 Ω resistors.</desc>

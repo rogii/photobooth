@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Jonas Brehmer
+
 import threading
 import unittest
 from unittest.mock import Mock, call, patch

@@ -1,3 +1,5 @@
+// Copyright (C) 2026 Jonas Brehmer
+
 (() => {
   const selector = document.querySelector("#accent-color");
   let savedColor;

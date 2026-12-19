@@ -1,3 +1,5 @@
+// Copyright (C) 2026 Jonas Brehmer
+
 "use strict";
 
 const shareForm = document.getElementById("event-share");

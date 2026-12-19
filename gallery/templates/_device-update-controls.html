@@ -1,3 +1,5 @@
+{# Copyright (C) 2026 Jonas Brehmer -#}
+
 <h3>{{ gallery_t("Software updates") }}</h3>
 {% if updater %}
   <p>{{ gallery_t("Installed release {version}", version=updater.installed_semver or updater.installed_version or '—') }} · {{ gallery_t("Last check-in {time}", time=updater.last_seen.strftime('%Y-%m-%d %H:%M %Z') if updater.last_seen else gallery_t("Awaiting check-in")) }}</p>

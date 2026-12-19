@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Jonas Brehmer
+
 """Start and supervise the Gallery player in a single kiosk window."""
 
 import argparse

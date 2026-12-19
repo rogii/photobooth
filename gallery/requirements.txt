@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Jonas Brehmer
+
 Flask>=3.1,<4
 gunicorn>=23,<27
 Pillow>=11.3,<13

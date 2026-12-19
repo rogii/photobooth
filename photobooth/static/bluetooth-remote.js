@@ -1,3 +1,5 @@
+// Copyright (C) 2026 Jonas Brehmer
+
 function setupBluetoothRemote(api) {
   const dialog = document.querySelector("[data-bluetooth-api]");
   const path = dialog.dataset.bluetoothApi;

@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Jonas Brehmer
+
 """Close upload destinations and route explicit booth capture snapshots."""
 
 import uuid

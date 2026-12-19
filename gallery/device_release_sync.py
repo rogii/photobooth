@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Jonas Brehmer
+
 """Import signed device bundles from the configured public GitHub repository."""
 
 from datetime import datetime

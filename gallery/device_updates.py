@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Jonas Brehmer
+
 """Publish signed releases and queue device-specific installations."""
 
 import base64

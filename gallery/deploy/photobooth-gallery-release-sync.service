@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Jonas Brehmer
+
 [Unit]
 Description=Import signed Photobooth device releases from GitHub
 After=network-online.target postgresql.service photobooth-gallery.service

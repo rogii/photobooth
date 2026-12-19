@@ -1,3 +1,5 @@
+// Copyright (C) 2026 Jonas Brehmer
+
 const form = document.querySelector("#layout-form");
 const sample = document.querySelector("#sample");
 
