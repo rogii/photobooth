@@ -92,7 +92,7 @@ sudo useradd --system --user-group --home-dir /var/lib/photobooth-gallery \
 sudo install -d -m 0755 /opt/photobooth-gallery
 sudo install -d -o photobooth_gallery -g photobooth_gallery -m 0700 /var/lib/photobooth-gallery/media
 sudo install -d -o photobooth_gallery -g photobooth_gallery -m 0750 /var/lib/photobooth-gallery/import-inbox
-sudo install -m 0644 gallery/account_admin.py gallery/app.py gallery/backup.py gallery/booth_admin.py gallery/capture_media.py gallery/historical_import.py gallery/historical_media.py gallery/localization.py gallery/owner_auth.py gallery/recovery.py gallery/tv_display.py gallery/tv_power.py gallery/tv_rotation.py gallery/tv_sync.py gallery/schema.sql gallery/requirements.txt /opt/photobooth-gallery/
+sudo install -m 0644 gallery/account_admin.py gallery/app.py gallery/backup.py gallery/booth_admin.py gallery/capture_media.py gallery/historical_import.py gallery/historical_media.py gallery/localization.py gallery/owner_auth.py gallery/recovery.py gallery/tv_display.py gallery/tv_power.py gallery/tv_rotation.py gallery/tv_schedule.py gallery/tv_sync.py gallery/schema.sql gallery/requirements.txt /opt/photobooth-gallery/
 sudo cp -R gallery/templates gallery/static gallery/locales /opt/photobooth-gallery/
 sudo install -m 0755 gallery/deploy/galleryctl /usr/local/bin/galleryctl
 
@@ -352,6 +352,8 @@ Each TV API and media request checks the device's current assignment independent
 ### Manage TV displays
 
 Under **Gallery Admin → TV Displays**, select an event by name, date, and guest visibility. Each TV can play multiple events. Several TVs can play the same event, including private events. Set a slide interval of 1–120 seconds. Weighted playback draws from eligible captures across all assigned events. Hidden, deleted, and purged photos are excluded. Displays with no event or eligible photos wait.
+
+Set **Daily slideshow hours** on each TV to blank its player outside a daily window. Enter two different times and an IANA time zone such as `Europe/Stockholm`. The start time is inclusive and the end time is exclusive. A window such as 20:00–02:00 crosses midnight. Leave both times blank for all-day playback. Times follow the configured zone's local clock, including daylight saving changes. The schedule works in the browser and on updated Raspberry Pi kiosks. For optional TV power control, see [HDMI-CEC standby](../tv-display/README.md#hdmi-cec-standby).
 
 **TV layout** offers **Single photo**, **Photo grid**, and **Contact sheet**. Grids arrange distinct eligible captures from one assigned event at their original proportions. Set **Max photos per frame** to 1–16, or leave it blank to use four for Photo grid and nine for Contact sheet. A single event whose captures fit on one page stays on screen. Larger collections cycle through pages at the slide interval. Grids show the event name and configured logo. The Live popup still uses a single capture.
 

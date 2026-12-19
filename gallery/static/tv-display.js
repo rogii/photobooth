@@ -43,6 +43,7 @@
     let power = null;
     let powerTimer;
     let activeQr = null;
+    let scheduledOff = false;
     const boardObserver = typeof ResizeObserver === "function" ? new ResizeObserver(() => fitBoard(regular)) : null;
 
     function showRelease(release) {
@@ -157,7 +158,7 @@
         reconnect = true;
         clearTimeout(authorizationTimer);
         clearSlides();
-        if (connection.hidden) {
+        if (connection.hidden && !scheduledOff) {
             showMessage(player.dataset.reconnecting);
         } else {
             message.hidden = true;
@@ -453,6 +454,10 @@
         if (result === 401 || result === 403) {
             deviceLinked = false;
             syncRetryAt = null;
+            if (scheduledOff) {
+                scheduledOff = false;
+                document.body.classList.remove("tv-scheduled-off");
+            }
             expireAuthorization();
             pairing = true;
             return 0;
@@ -468,6 +473,19 @@
         deviceLinked = true;
         showRelease(data.release);
         showPower(data.power);
+        const wasScheduledOff = scheduledOff;
+        scheduledOff = data.scheduled_off === true;
+        if (scheduledOff !== wasScheduledOff) {
+            document.body.classList.toggle("tv-scheduled-off", scheduledOff);
+        }
+        if (scheduledOff) {
+            if (!wasScheduledOff) clearSlides();
+            message.hidden = true;
+            reconnect = true;
+            authorizedUntil = 0;
+            clearTimeout(authorizationTimer);
+            return refreshMs;
+        }
         acknowledgeSoon = false;
         if (Date.now() >= authorizedUntil || (shown && !shown.live && !data.current_allowed)) {
             clearSlides();

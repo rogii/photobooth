@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from copy import deepcopy
+from datetime import datetime, timezone
 from email.message import Message
 from io import BytesIO
 import json
@@ -11,7 +12,8 @@ import unittest
 from unittest.mock import Mock, patch
 from urllib.request import Request, urlopen
 
-from local_player import LocalPlayer, asset_location
+from local_player import LocalPlayer, asset_location, send_cec
+from tv_schedule import slideshow_active
 
 
 EVENT = {"id": "event", "date": "2026-12-01", "name": "Event", "live": False,
@@ -120,6 +122,41 @@ class LocalPlayerTests(unittest.TestCase):
             player.online = True
             with patch("local_player.time.monotonic", return_value=121):
                 self.assertIsNone(player.state({})["release"]["available"])
+
+    def test_cached_schedule_pauses_rotation_and_resumes_offline(self):
+        manifest = library(photo(1), photo(2))
+        manifest["settings"]["slideshow_schedule"] = {
+            "start": "22:00", "end": "06:00", "timezone": "Europe/Stockholm", "cec": False,
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            player = self.player(Path(directory))
+            self.load(player, manifest)
+            with patch("local_player.slideshow_active", side_effect=[True, False, True]):
+                current = player.state({})["photo_id"]
+                history = player.history.copy()
+                state = player.state({"current": current, "advance": True})
+                self.assertTrue(state["scheduled_off"])
+                self.assertNotIn("photo_id", state)
+                self.assertIsNone(player.current)
+                self.assertEqual(player.history, history)
+                self.assertEqual(player.state({"reconnect": True})["photo_id"], current)
+
+    def test_daily_boundaries_use_the_configured_zone(self):
+        schedule = {"start": "22:00", "end": "06:00", "timezone": "Europe/Stockholm"}
+        for month, start, end in [(1, 21, 5), (7, 20, 4)]:
+            self.assertTrue(slideshow_active(schedule, datetime(2026, month, 2, start, tzinfo=timezone.utc)))
+            self.assertTrue(slideshow_active(schedule, datetime(2026, month, 3, end - 1, 59, tzinfo=timezone.utc)))
+            self.assertFalse(slideshow_active(schedule, datetime(2026, month, 3, end, tzinfo=timezone.utc)))
+        self.assertTrue(slideshow_active(None))
+
+    def test_cec_requires_transmission_acknowledgement(self):
+        with patch("local_player.subprocess.run") as run:
+            run.return_value.returncode = 0
+            run.return_value.stdout = "\tTx, Not Acknowledged\n"
+            self.assertFalse(send_cec("--standby"))
+            run.return_value.stdout = "\tTx, OK\n"
+            self.assertTrue(send_cec("--image-view-on"))
+            self.assertEqual(run.call_args.args[0][-3:], ["--to", "0", "--image-view-on"])
 
     def test_loopback_server_serves_the_cached_page_and_state(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(LocalPlayer, "sync"), patch.object(LocalPlayer, "report"):

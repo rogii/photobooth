@@ -643,6 +643,15 @@
     "Opening event…": "Opening event…",
     "Revoke share QR code": "Revoke share QR code",
     "Share QR code active": "Share QR code active",
-    "Switch to a revocable QR code": "Switch to a revocable QR code"
+    "Switch to a revocable QR code": "Switch to a revocable QR code",
+    "Daily slideshow hours": "Daily slideshow hours",
+    "Leave both times blank for all-day playback. An end time before the start time continues into the next day.": "Leave both times blank for all-day playback. An end time before the start time continues into the next day.",
+    "Start time": "Start time",
+    "End time": "End time",
+    "Time zone": "Time zone",
+    "Put the TV in HDMI-CEC standby outside slideshow hours": "Put the TV in HDMI-CEC standby outside slideshow hours",
+    "Requires a Raspberry Pi kiosk and a TV with HDMI-CEC enabled. The Pi stays on and wakes the TV at the start time.": "Requires a Raspberry Pi kiosk and a TV with HDMI-CEC enabled. The Pi stays on and wakes the TV at the start time.",
+    "Enter two different slideshow times, or leave both blank for all-day playback.": "Enter two different slideshow times, or leave both blank for all-day playback.",
+    "Enter a valid time zone, such as Europe/Stockholm.": "Enter a valid time zone, such as Europe/Stockholm."
   }
 }

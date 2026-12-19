@@ -15,6 +15,7 @@ function startPlayer(defaultResponse) {
     const requests = [];
     const powerRequests = [];
     const elements = {};
+    const bodyClasses = new Set();
     let now = 0;
     let timerId = 0;
     const makeElement = () => ({
@@ -58,7 +59,13 @@ function startPlayer(defaultResponse) {
 
     vm.runInNewContext(source, {
         window: {location: {hash: "#device=" + "a".repeat(64)}},
-        document: {getElementById: element, createElement: makeElement, addEventListener() {}},
+        document: {
+            getElementById: element, createElement: makeElement, addEventListener() {},
+            body: {classList: {
+                remove: name => bodyClasses.delete(name),
+                toggle: (name, force) => force ? bodyClasses.add(name) : bodyClasses.delete(name),
+            }},
+        },
         Date: {now: () => now},
         performance: {now: () => now},
         Image: TestImage,
@@ -93,8 +100,28 @@ function startPlayer(defaultResponse) {
         return now;
     }
 
-    return {element, images, refresh, requests, powerRequests, step};
+    return {element, images, refresh, requests, powerRequests, step, bodyClasses};
 }
+
+test("the TV clears its photos outside slideshow hours and reconnects when playback resumes", async () => {
+    const {element, images, refresh, requests, bodyClasses} = startPlayer();
+    const slide = {revision: 1, seconds: 10, live: false, photo_id: "first", photo_url: "/first"};
+    await refresh(slide);
+    images[0].finish();
+    assert.equal(element("tv-slide").image, images[0]);
+
+    await refresh({scheduled_off: true});
+    assert.equal(element("tv-slide").image, undefined);
+    assert.equal(element("tv-message").hidden, true);
+    await refresh(null, 503);
+    assert.equal(bodyClasses.has("tv-scheduled-off"), true);
+
+    await refresh(slide);
+    assert.equal(requests.at(-1).reconnect, true);
+    assert.equal(bodyClasses.has("tv-scheduled-off"), false);
+    images[1].finish();
+    assert.equal(element("tv-slide").image, images[1]);
+});
 
 test("the TV hides the warning and keeps the slide during a brief outage", async () => {
     const {element, images, refresh} = startPlayer();

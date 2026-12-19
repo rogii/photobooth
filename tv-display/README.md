@@ -46,6 +46,12 @@ Gallery Admin updates the player status and the Pi's last report automatically. 
 
 Run `journalctl -b -t photobooth-tv` for player messages and `journalctl -b -u getty@tty1.service` for console startup. Use **Open Local Admin** from the connection status screen to correct the Gallery address. You can also pass a Gallery URL to the installer and reboot. To disable kiosk startup, remove `/etc/systemd/system/getty@tty1.service.d/zz-photobooth-tv.conf` and reboot.
 
+### HDMI-CEC standby
+
+Set **Daily slideshow hours** in Gallery Admin, then enable **Put the TV in HDMI-CEC standby outside slideshow hours**. Enable HDMI-CEC on the TV and connect it to the Pi's primary HDMI output, which uses `/dev/cec0`. The Pi keeps the last synchronized schedule during outages and stays on to resume playback and send a wake command at the start time. A TV that ignores HDMI-CEC commands still gets a blank slideshow outside its hours.
+
+The kiosk installer installs `cec-ctl` and grants the kiosk account access to the adapter. If an existing installation was updated through the application updater, install the OS dependency with `sudo apt-get install v4l-utils`, add the account to the adapter's group with `sudo usermod -aG video photobooth-tv`, and reboot before enabling standby.
+
 ## Connect the TV to venue Wi-Fi
 
 If no saved network connects after about 40 seconds, the TV starts a password-protected setup hotspot. Scan the **Connect to Wi-Fi** code with your phone camera, or join manually using the displayed network name and password. Open the setup address shown on the TV, enter the Gallery's HTTPS address and select **Save Gallery**. Then enter the exact network name and a WPA/WPA2-Personal password, or select **Retry saved Wi-Fi**. Use a 2.4 GHz network.

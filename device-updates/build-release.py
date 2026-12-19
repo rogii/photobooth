@@ -87,6 +87,9 @@ def main():
     else:
         paths = [f"tv-display/{name}" for name in sorted(TV_FILES)]
         paths += [f"gallery/static/{name}" for name in ("tv-display.css", "tv-display.js", "tv-grid.js")]
+        shared_schedule = "gallery/tv_schedule.py"
+        if subprocess.check_output(["git", "-C", root, "ls-tree", revision, "--", shared_schedule]):
+            paths.append(shared_schedule)
     meta = {"kind": args.kind, "version": args.version, "revision": revision}
     if args.semver is not None:
         meta["semver"] = args.semver
@@ -102,8 +105,10 @@ def main():
                 relative = path.relative_to("photobooth")
                 if relative.parts[0] in {"tests", "boot-splash"} or relative.name in {"config.json", "install.sh", "install-service.sh"}:
                     continue
+            elif path.parent == PurePosixPath("gallery/static"):
+                relative = PurePosixPath("player-static", path.name)
             else:
-                relative = PurePosixPath("player-static", path.name) if path.parts[0] == "gallery" else PurePosixPath(path.name)
+                relative = PurePosixPath(path.name)
             add_member(bundle, archive, member, relative.as_posix())
     sign(args.output, args.private_key)
     if args.installer:

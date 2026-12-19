@@ -262,6 +262,7 @@ ALTER TABLE tv_displays ADD COLUMN IF NOT EXISTS max_grid_photos integer
     CHECK (max_grid_photos BETWEEN 1 AND 16);
 ALTER TABLE tv_displays ADD COLUMN IF NOT EXISTS event_qr_corner text NOT NULL DEFAULT 'off'
     CHECK (event_qr_corner IN ('off', 'top-left', 'top-right', 'bottom-left', 'bottom-right'));
+ALTER TABLE tv_displays ADD COLUMN IF NOT EXISTS slideshow_schedule jsonb;
 
 CREATE TABLE IF NOT EXISTS tv_assignments (
     display_id uuid NOT NULL REFERENCES tv_displays (id) ON DELETE CASCADE,

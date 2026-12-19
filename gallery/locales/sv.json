@@ -643,6 +643,15 @@
     "Opening event…": "Opening event…",
     "Revoke share QR code": "Revoke share QR code",
     "Share QR code active": "Share QR code active",
-    "Switch to a revocable QR code": "Switch to a revocable QR code"
+    "Switch to a revocable QR code": "Switch to a revocable QR code",
+    "Daily slideshow hours": "Dagliga tider för bildspelet",
+    "Leave both times blank for all-day playback. An end time before the start time continues into the next day.": "Lämna båda tiderna tomma för att spela hela dygnet. Om sluttiden är före starttiden fortsätter bildspelet till nästa dag.",
+    "Start time": "Starttid",
+    "End time": "Sluttid",
+    "Time zone": "Tidszon",
+    "Put the TV in HDMI-CEC standby outside slideshow hours": "Sätt TV:n i viloläge via HDMI-CEC utanför bildspelets tider",
+    "Requires a Raspberry Pi kiosk and a TV with HDMI-CEC enabled. The Pi stays on and wakes the TV at the start time.": "Kräver en Raspberry Pi-kiosk och en TV med HDMI-CEC aktiverat. Pi:n är på hela tiden och väcker TV:n vid starttiden.",
+    "Enter two different slideshow times, or leave both blank for all-day playback.": "Ange två olika tider för bildspelet eller lämna båda tomma för att spela hela dygnet.",
+    "Enter a valid time zone, such as Europe/Stockholm.": "Ange en giltig tidszon, till exempel Europe/Stockholm."
   }
 }

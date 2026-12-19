@@ -18,6 +18,7 @@ from device_updates import device_release_status, device_update_controls
 from owner_auth import session_digest
 from tv_power import admin_power_status, authorized_report, claim_digest, offer_power, register_tv_power, report_digest
 from tv_rotation import advance_playback, candidates, eligible_photo, estimated_shares, visible_grid_ids
+from tv_schedule import HH_MM, schedule_timezone, slideshow_active
 from tv_sync import preview_url, register_tv_sync, update_player_status
 
 PAIR_COOKIE = "photobooth_tv_pair"
@@ -83,7 +84,7 @@ def admin_displays(connection):
     return connection.execute(
         """
         SELECT tv.id, tv.name, tv.slide_seconds, tv.rotation_degrees, tv.layout,
-            tv.max_grid_photos, tv.event_qr_corner, tv.cycle_hours,
+            tv.max_grid_photos, tv.event_qr_corner, tv.cycle_hours, tv.slideshow_schedule,
             tv.favor_recent, tv.revoked_at, status.last_seen,
             status.last_seen > now() - interval '30 seconds' AS online,
             report.last_seen AS device_seen, report.last_seen > now() - interval '75 seconds' AS device_online,
@@ -164,7 +165,7 @@ def optional_uuid(value):
 def authorized_display(connection, *, lock=False):
     query = """
         SELECT id, slide_seconds, rotation_degrees, layout, max_grid_photos, event_qr_corner,
-            config_revision, cycle_hours, favor_recent FROM tv_displays
+            config_revision, cycle_hours, favor_recent, slideshow_schedule FROM tv_displays
         WHERE credential_hash = %s AND revoked_at IS NULL
     """
     return connection.execute(query + (" FOR SHARE" if lock else ""), (device_hash(),)).fetchone()
@@ -175,6 +176,21 @@ def media_display(connection):
     if digest:
         return authorized_report(connection, digest)
     return authorized_display(connection) if device_hash() else None
+
+
+def edit_slideshow_schedule(form):
+    start = form.get("slideshow_start", "")
+    end = form.get("slideshow_end", "")
+    if not start and not end:
+        return None
+    if not HH_MM.fullmatch(start) or not HH_MM.fullmatch(end) or start == end:
+        abort(400, description="Enter two different slideshow times, or leave both blank for all-day playback.")
+    timezone = form.get("slideshow_timezone", "").strip()
+    try:
+        schedule_timezone(timezone)
+    except ValueError:
+        abort(400, description="Enter a valid time zone, such as Europe/Stockholm.")
+    return Jsonb({"start": start, "end": end, "timezone": timezone, "cec": form.get("slideshow_cec") == "1"})
 
 
 def tv_event_for_photo(connection, photo_id):
@@ -339,9 +355,13 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
                 abort(401)
             layout = display["layout"] if payload.get("grids") is True else "single"
             grid_size = (display["max_grid_photos"] or TV_LAYOUT_SIZES[layout]) if layout != "single" else None
-            visible_tiles = visible_grid_ids(connection, display["id"], reported_tiles)
             link_device(connection, display["id"], payload.get("device"))
             power = offer_power(connection, display["id"], claim_digest(payload.get("power_device")))
+            release = device_release_status(connection, "tv", display["id"]) if payload.get("release_status") is True else None
+            if not slideshow_active(display["slideshow_schedule"]):
+                update_player_status(connection, display["id"], None)
+                return jsonify(scheduled_off=True, power=power, release=release)
+            visible_tiles = visible_grid_ids(connection, display["id"], reported_tiles)
             playback = advance_playback(
                 connection, display, current_id, optional_uuid(payload.get("offer")),
                 payload.get("live") is True, payload.get("advance") is True, payload.get("reconnect") is True,
@@ -365,7 +385,6 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
                 "SELECT event_id FROM tv_assignments WHERE display_id = %s ORDER BY event_id LIMIT 1", (display["id"],),
             ).fetchone()
             update_player_status(connection, display["id"], current["id"] if current else None)
-            release = device_release_status(connection, "tv", display["id"]) if payload.get("release_status") is True else None
         photo_id = playback["photo_id"]
         buffer_photo_id = playback["buffer_photo_id"]
         return jsonify(
@@ -559,6 +578,8 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
                 qr_corner = request.form.get("event_qr_corner")
                 if qr_corner is not None and qr_corner not in QR_CORNERS:
                     abort(400, description="Choose an available event QR position.")
+                schedule_supplied = "slideshow_start" in request.form or "slideshow_end" in request.form
+                schedule = edit_slideshow_schedule(request.form) if schedule_supplied else None
                 result = connection.execute(
                     """
                     UPDATE tv_displays SET name = %s, slide_seconds = %s, cycle_hours = %s, favor_recent = %s,
@@ -566,10 +587,11 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
                         layout = COALESCE(%s, layout),
                         max_grid_photos = CASE WHEN %s THEN %s ELSE max_grid_photos END,
                         event_qr_corner = COALESCE(%s, event_qr_corner),
+                        slideshow_schedule = CASE WHEN %s THEN %s::jsonb ELSE slideshow_schedule END,
                         config_revision = config_revision + 1 WHERE id = %s AND revoked_at IS NULL
                     """, (name, seconds, cycle, request.form.get("recency") != "equal",
                           int(rotation) if rotation is not None else None, layout, raw_max is not None,
-                          max_grid_photos, qr_corner, display_id),
+                          max_grid_photos, qr_corner, schedule_supplied, schedule, display_id),
                 )
                 audit_label = "TV settings updated"
             elif action == "revoke":

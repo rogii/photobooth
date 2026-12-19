@@ -9,6 +9,7 @@ on:
       - "device-updates/**"
       - "photobooth/**"
       - "tv-display/**"
+      - "gallery/tv_schedule.py"
       - "gallery/static/tv-*.js"
       - "gallery/static/tv-*.css"
       - "gallery/release_labels.py"

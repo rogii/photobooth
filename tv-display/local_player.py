@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 import threading
 import time
@@ -17,11 +18,13 @@ from urllib.parse import parse_qs, urlsplit
 
 from local_rotation import Rotation
 from settings import GALLERY_CHECK_INTERVAL, RELEASE_LABEL, RELEASE_VERSION
+from tv_schedule import slideshow_active
 
 MAX_ASSET = 8 * 1024**2
 MAX_MANIFEST = 32 * 1024**2
 CACHE_LIMIT = 2 * 1024**3
 DISK_RESERVE = 256 * 1024**2
+CEC_RETRY_SECONDS = 60
 STATIC_FILES = {
     "/static/tv-display.css": "text/css",
     "/static/tv-display.js": "text/javascript",
@@ -73,6 +76,18 @@ def local_manifest(manifest):
 
     return {**manifest, "events": [local(event, ("logo", "qr")) for event in manifest["events"]],
             "photos": [local(photo, ("image", "tile")) for photo in manifest["photos"]]}
+
+
+def send_cec(command):
+    try:
+        result = subprocess.run(
+            ["cec-ctl", "--skip-info", "--verbose", "--playback", "--no-rc-passthrough", "--to", "0", command],
+            timeout=5, capture_output=True, text=True,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    # cec-ctl may exit successfully even if the TV did not acknowledge the message.
+    return result.returncode == 0 and any(line.strip().startswith("Tx, OK") for line in result.stdout.splitlines())
 
 
 class PlayerHandler(BaseHTTPRequestHandler):
@@ -173,6 +188,8 @@ class LocalPlayer:
         self.player_url = self.url + "#device=" + reporter.digest
         for target in (self.server.serve_forever, self.sync, self.report):
             threading.Thread(target=target, daemon=True).start()
+        self.cec_thread = threading.Thread(target=self.control_hdmi, daemon=True)
+        self.cec_thread.start()
 
     @property
     def ready(self):
@@ -182,6 +199,7 @@ class LocalPlayer:
         self.stopped.set()
         self.server.shutdown()
         self.server.server_close()
+        self.cec_thread.join()
 
     def file(self, location):
         return self.directory / location.rsplit("/", 1)[-1]
@@ -320,18 +338,53 @@ class LocalPlayer:
         with self.lock:
             if not self.ready:
                 return None
-            state = self.rotation.play(self.manifest, self.available.__contains__, payload)
-            history = self.rotation.history()
-            if history != self.history:
-                atomic_write(self.directory / "rotation.json", json.dumps(history).encode())
-                self.history = history
-            self.current = payload.get("current")
+            scheduled_off = not slideshow_active(self.manifest["settings"].get("slideshow_schedule"))
+            if scheduled_off:
+                state = {"scheduled_off": True}
+            else:
+                state = self.rotation.play(self.manifest, self.available.__contains__, payload)
+                history = self.rotation.history()
+                if history != self.history:
+                    atomic_write(self.directory / "rotation.json", json.dumps(history).encode())
+                    self.history = history
+            self.current = None if scheduled_off else payload.get("current")
             self.status_at = time.monotonic()
             offer, checked_at = self.update_offer
             available = offer if self.online and time.monotonic() - checked_at < 20 else None
             return {**state, "power": self.power, "release": {"installed": RELEASE_LABEL, "available": available},
                     "sync_delay_ms": None if self.online else
                     max(0, round((self.retry_at - time.monotonic()) * 1000))}
+
+    def control_hdmi(self):
+        requested = None
+        applied = None
+        retry_at = 0
+        standby_requested = False
+        while not self.stopped.is_set():
+            with self.lock:
+                schedule = self.manifest.get("settings", {}).get("slideshow_schedule")
+            if isinstance(schedule, dict) and schedule.get("cec") is True:
+                command = "--image-view-on" if slideshow_active(schedule) else "--standby"
+            else:
+                command = "--image-view-on" if standby_requested else None
+            if command != requested:
+                requested = command
+                retry_at = 0
+            if command is None:
+                applied = None
+            elif command != applied and time.monotonic() >= retry_at:
+                if command == "--standby":
+                    standby_requested = True
+                if send_cec(command):
+                    applied = command
+                    standby_requested = command == "--standby"
+                else:
+                    # The prior state is uncertain if a transmission was not acknowledged.
+                    applied = None
+                    if not retry_at:
+                        print(f"HDMI-CEC {command[2:]} was not acknowledged. Retrying in {CEC_RETRY_SECONDS} seconds.", flush=True)
+                    retry_at = time.monotonic() + CEC_RETRY_SECONDS
+            self.stopped.wait(2)
 
     def report(self):
         while not self.stopped.is_set():

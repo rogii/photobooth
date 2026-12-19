@@ -40,7 +40,7 @@ def register_tv_sync(app, database, json_request, optional_uuid, event_qr_revisi
             settings = connection.execute(
                 """
                 SELECT slide_seconds, rotation_degrees, layout, max_grid_photos, event_qr_corner,
-                    config_revision, cycle_hours::float, favor_recent FROM tv_displays WHERE id = %s
+                    config_revision, cycle_hours::float, favor_recent, slideshow_schedule FROM tv_displays WHERE id = %s
                 """, (display["id"],),
             ).fetchone()
             events = connection.execute(
