@@ -43,6 +43,28 @@ locally installed public key.
 
 ## Build and publish
 
+### GitHub Actions
+
+Run **Actions → Device releases → Run workflow** on `main`. Choose `dev` or
+`production`, select one or both device types, and enter an increasing release
+number. Supply the same full commit SHA for dev and production if `main` has
+advanced since the dev run. Production signing waits for environment approval.
+
+Download the run's artifact containing the ZIP bundles, detached signatures
+and signing public key. Publish the bundles to the corresponding Gallery using
+the command below. Use the public key from your trusted enrollment materials
+when publishing. The workflow only creates artifacts.
+
+Repository administrators configure the `device-release-dev` and
+`device-release-production` GitHub environments. Each uses a distinct
+`PHOTOBOOTH_RELEASE_PRIVATE_KEY` environment secret containing a PEM key and a
+`PHOTOBOOTH_RELEASE_PUBLIC_KEY_SHA256` environment variable containing the
+SHA-256 of that key's DER-encoded public key. Restrict signing environments
+to `main` and require review for production signing. Pull requests test
+packaging with a temporary key.
+
+### Local signing
+
 Generate an RSA release key on the release-signing workstation and protect the
 private key. Use a distinct key for dev.
 
