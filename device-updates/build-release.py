@@ -14,6 +14,46 @@ TV_FILES = {
     "portal.py", "session.sh", "settings.py", "telemetry.py",
 }
 
+INSTALL_FILES = {
+    "booth": (
+        "photobooth/install.sh", "photobooth/install-service.sh", "photobooth/config.json",
+        "photobooth/boot-splash",
+    ),
+    "tv": (
+        "tv-display/install.sh", "tv-display/profile", "tv-display/apt-periodic.conf",
+        "tv-display/labwc", "tv-display/systemd", "tv-display/photobooth-tv-power.sudoers",
+    ),
+}
+PROVISIONING_FILES = ("device-updates/provision.py", "device-updates/setup.py", "device-updates/updater.py")
+
+
+def git_archive(root, revision, paths):
+    tree = subprocess.check_output(["git", "-C", root, "archive", revision, "--", *paths])
+    return tarfile.open(fileobj=io.BytesIO(tree))
+
+
+def add_member(bundle, archive, member, name):
+    entry = ZipInfo(name)
+    entry.external_attr = (0o100755 if member.mode & 0o111 else 0o100644) << 16
+    bundle.writestr(entry, archive.extractfile(member).read(), compress_type=ZIP_DEFLATED)
+
+
+def sign(bundle, key):
+    signature = bundle.with_suffix(bundle.suffix + ".sig")
+    with signature.open("xb") as stream:
+        subprocess.run(["openssl", "dgst", "-sha256", "-sign", key, bundle], check=True, stdout=stream)
+
+
+def build_installer(root, kind, output, key):
+    # The provisioning tools come from the trusted workflow checkout even
+    # when the requested application comes from an older commit.
+    paths = (*INSTALL_FILES[kind], *PROVISIONING_FILES)
+    with git_archive(root, "HEAD", paths) as archive, ZipFile(output, "x", ZIP_DEFLATED) as bundle:
+        for member in archive:
+            if member.isfile():
+                add_member(bundle, archive, member, member.name)
+    sign(output, key)
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -22,6 +62,7 @@ def main():
     parser.add_argument("ref")
     parser.add_argument("private_key", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--installer", type=Path, help="Also build a signed Raspberry Pi setup archive.")
     args = parser.parse_args()
     if not 1 <= args.version < 2**31:
         parser.error("Use a positive release number below 2147483648.")
@@ -35,9 +76,8 @@ def main():
     else:
         paths = [f"tv-display/{name}" for name in sorted(TV_FILES)]
         paths += [f"gallery/static/{name}" for name in ("tv-display.css", "tv-display.js", "tv-grid.js")]
-    tree = subprocess.check_output(["git", "-C", root, "archive", revision, "--", *paths])
     meta = {"kind": args.kind, "version": args.version, "revision": revision}
-    with tarfile.open(fileobj=io.BytesIO(tree)) as archive, ZipFile(args.output, "x", ZIP_DEFLATED) as bundle:
+    with git_archive(root, revision, paths) as archive, ZipFile(args.output, "x", ZIP_DEFLATED) as bundle:
         metadata = ZipInfo("release.json")
         metadata.external_attr = 0o100644 << 16
         bundle.writestr(metadata, json.dumps(meta))
@@ -51,13 +91,10 @@ def main():
                     continue
             else:
                 relative = PurePosixPath("player-static", path.name) if path.parts[0] == "gallery" else PurePosixPath(path.name)
-            entry = ZipInfo(relative.as_posix())
-            entry.external_attr = (0o100755 if member.mode & 0o111 else 0o100644) << 16
-            bundle.writestr(entry, archive.extractfile(member).read(), compress_type=ZIP_DEFLATED)
-    signature = args.output.with_suffix(args.output.suffix + ".sig")
-    with signature.open("xb") as stream:
-        subprocess.run(["openssl", "dgst", "-sha256", "-sign", args.private_key, args.output],
-                       check=True, stdout=stream)
+            add_member(bundle, archive, member, relative.as_posix())
+    sign(args.output, args.private_key)
+    if args.installer:
+        build_installer(root, args.kind, args.installer, args.private_key)
     print(f"{args.kind} release {args.version} from {revision}")
 
 

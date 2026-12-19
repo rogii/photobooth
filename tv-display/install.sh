@@ -71,6 +71,11 @@ fi
 install -d -m 0755 "$PROGRAM_DIR" "$CONFIG_DIR/labwc" "$(dirname "$GETTY_DROP_IN")"
 printf '%s\n' "$BROWSER" > "$CONFIG_DIR/browser"
 install -m 0755 "$SOURCE_DIR/session.sh" "$SOURCE_DIR/kiosk.py" "$PROGRAM_DIR/"
+if [[ -f "$SOURCE_DIR/release.json" ]]; then
+  install -m 0644 "$SOURCE_DIR/release.json" "$PROGRAM_DIR/"
+else
+  rm -f -- "$PROGRAM_DIR/release.json"
+fi
 install -m 0644 "$SOURCE_DIR/network.py" "$SOURCE_DIR/portal.py" "$SOURCE_DIR/settings.py" "$SOURCE_DIR/telemetry.py" \
   "$SOURCE_DIR/local_player.py" "$SOURCE_DIR/local_rotation.py" "$PROGRAM_DIR/"
 install -d -m 0755 "$PROGRAM_DIR/player-static"

@@ -61,8 +61,11 @@ jobs:
           openssl pkey -in "$work/key.pem" -pubout -out "$work/public.pem"
           for device in booth tv; do
             bundle="$work/$device-1.zip"
-            python3 device-updates/build-release.py "$device" 1 "$GITHUB_SHA" "$work/key.pem" "$bundle"
-            openssl dgst -sha256 -verify "$work/public.pem" -signature "$bundle.sig" "$bundle"
+            installer="$work/$device-installer.zip"
+            python3 device-updates/build-release.py "$device" 1 "$GITHUB_SHA" "$work/key.pem" "$bundle" --installer "$installer"
+            for asset in "$bundle" "$installer"; do
+              openssl dgst -sha256 -verify "$work/public.pem" -signature "$asset.sig" "$asset"
+            done
           done
 
   sign:
@@ -123,8 +126,11 @@ jobs:
           fi
           for device in "${devices[@]}"; do
             bundle="signed-releases/$device-$RELEASE_VERSION.zip"
-            python3 device-updates/build-release.py "$device" "$RELEASE_VERSION" "$revision" "$key" "$bundle"
-            openssl dgst -sha256 -verify "$public_key" -signature "$bundle.sig" "$bundle"
+            installer="signed-releases/$device-installer.zip"
+            python3 device-updates/build-release.py "$device" "$RELEASE_VERSION" "$revision" "$key" "$bundle" --installer "$installer"
+            for asset in "$bundle" "$installer"; do
+              openssl dgst -sha256 -verify "$public_key" -signature "$asset.sig" "$asset"
+            done
           done
           printf 'revision=%s\n' "$revision" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -199,12 +205,13 @@ jobs:
               exit 1
             fi
             draft=$(jq -r '.isDraft' <<< "$release")
-            for asset in "$bundle" "$bundle.sig"; do
+            installer="$device-installer.zip"
+            for asset in "$bundle" "$bundle.sig" "$installer" "$installer.sig"; do
               if jq -e --arg asset "$asset" 'any(.assets[]; .name == $asset)' <<< "$release" >/dev/null; then
                 gh release download "$tag" --pattern "$asset" --dir "$scratch"
                 cmp "$scratch/$asset" "signed-releases/$asset"
                 rm "$scratch/$asset"
-              elif [[ "$draft" == true ]]; then
+              elif [[ "$draft" == true || "$asset" == "$installer" || "$asset" == "$installer.sig" ]]; then
                 gh release upload "$tag" "signed-releases/$asset"
               else
                 echo "Published release $tag is missing $asset." >&2

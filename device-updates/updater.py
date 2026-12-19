@@ -153,7 +153,8 @@ class Updater:
 
     def complete(self, job_id, status, detail):
         self.state.pop("pending", None)
-        self.state["result"] = {"id": job_id, "state": status, "detail": detail}
+        if job_id is not None:
+            self.state["result"] = {"id": job_id, "state": status, "detail": detail}
         self.save()
         print(detail, flush=True)
 
@@ -262,10 +263,15 @@ class Updater:
                 signature = gallery.request("GET", f"/{job_id}/bundle", bundle=stream)
             signed = folder / "release.sig"
             signed.write_bytes(signature)
-            if subprocess.run(["openssl", "dgst", "-sha256", "-verify", self.home / "release-key.pem",
-                               "-signature", signed, bundle], check=False, timeout=15).returncode:
-                raise ValueError("Release signature verification failed.")
-            payload = folder / "payload"
+            return self.prepare_release(bundle, signed, target, version)
+
+    def prepare_release(self, bundle, signed, target, version):
+        self.releases.mkdir(exist_ok=True)
+        if subprocess.run(["openssl", "dgst", "-sha256", "-verify", self.home / "release-key.pem",
+                           "-signature", signed, bundle], check=False, timeout=15).returncode:
+            raise ValueError("Release signature verification failed.")
+        with tempfile.TemporaryDirectory(dir=self.releases) as work:
+            payload = Path(work) / "payload"
             payload.mkdir()
             extract_release(bundle, payload, self.kind, version)
             if self.kind == "booth":
@@ -277,6 +283,23 @@ class Updater:
             payload.rename(target)
             sync_directory(self.releases)
         return target
+
+    def activate(self, candidate, previous, version, job_id=None):
+        self.state["highest"] = version
+        self.state["pending"] = {"id": job_id, "previous": str(previous)}
+        self.save()
+        try:
+            set_current(self.link, candidate)
+            self.restart()
+            if not self.healthy(version):
+                raise OSError("Candidate did not pass its service health checks.")
+        except (OSError, subprocess.SubprocessError) as exc:
+            print(f"Rolling back: {exc}", flush=True)
+            self.rollback()
+            return False
+        self.state["previous"] = str(previous)
+        self.complete(job_id, "installed", "Installed and verified locally.")
+        return True
 
     def clean_releases(self):
         if not self.releases.exists():
@@ -329,20 +352,7 @@ class Updater:
                     return
             if not self.matching_environment(self.local_health()):
                 return
-            self.state["highest"] = version
-            self.state["pending"] = {"id": job_id, "previous": str(previous)}
-            self.save()
-            try:
-                set_current(self.link, candidate)
-                self.restart()
-                if not self.healthy(version):
-                    raise OSError("Candidate did not pass its service health checks.")
-            except (OSError, subprocess.SubprocessError) as exc:
-                print(f"Rolling back: {exc}", flush=True)
-                self.rollback()
-            else:
-                self.state["previous"] = str(previous)
-                self.complete(job_id, "installed", "Installed and verified locally.")
+            self.activate(candidate, previous, version, job_id)
 
 
 def main():
