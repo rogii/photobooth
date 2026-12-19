@@ -97,6 +97,16 @@ def device_update_controls(connection, kind):
     return {agent["device_id"]: agent for agent in agents}
 
 
+def booth_available_release(connection, booth_id):
+    return connection.execute(
+        """SELECT r.version AS sequence, COALESCE(r.semver, r.version::text) AS label
+           FROM device_update_agents a
+           JOIN device_releases r ON r.kind = a.kind AND r.version > GREATEST(a.installed_version, a.highest_version)
+           WHERE a.booth_id = %s AND a.revoked_at IS NULL AND r.deleted_at IS NULL
+           ORDER BY r.version DESC LIMIT 1""", (booth_id,),
+    ).fetchone()
+
+
 def register_device_updates(app, database, authenticated_booth, authenticated_tv, is_admin, check_csrf, audit_action):
     @app.cli.command("publish-device-release")
     @click.argument("bundle", type=click.Path(exists=True, dir_okay=False, path_type=Path))

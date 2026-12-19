@@ -217,9 +217,17 @@ class DeviceReleaseManagementTests(unittest.TestCase):
         self.assertIn(b"Booth 1.3.0", admin.get("/admin/device-updates").data)
         booth_settings = admin.get(f"/admin/booths/{booth_id}").data
         self.assertIn(b'value="3">1.3.0', booth_settings)
+        snapshot = {"revision": "a" * 64, "settings": {}, "choices": {}, "limits": {}, "system": {}}
+        checkin = updater.put("/api/booth/admin", headers=headers("booth", replacement),
+                              json={"snapshot": snapshot, "check_for_update": True})
+        self.assertEqual(checkin.json, {"command": None, "available_update": {"sequence": 3, "label": "1.3.0"}})
+        self.assertIsNone(poll("booth", 1, token=replacement).json["job"])
         requested = request_latest("booth", 1, replacement).json["job"]
         self.assertEqual(requested["version"], 3)
         self.assertEqual(request_latest("booth", 1, replacement).json["job"], requested)
         outcome = {"id": requested["id"], "state": "installed", "detail": "Healthy"}
         self.assertEqual(poll("booth", 3, outcome, token=replacement).status_code, 200)
         self.assertIn(b"Installed release 1.3.0", admin.get(f"/admin/booths/{booth_id}").data)
+        checkin = updater.put("/api/booth/admin", headers=headers("booth", replacement),
+                              json={"snapshot": snapshot, "check_for_update": True})
+        self.assertEqual(checkin.json, {"command": None, "available_update": None})

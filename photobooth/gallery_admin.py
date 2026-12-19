@@ -43,12 +43,14 @@ def read_record(path):
 
 
 class GalleryAdmin:
-    def __init__(self, booth, data, choices, service_id, *, device_data=None):
+    def __init__(self, booth, data, choices, service_id, *, device_data=None, updates_home=None):
         self.booth = booth
         self.choices = choices
         self.result_path = data / ".gallery-admin-result.json"
         self.counter_path = (device_data if device_data is not None else data) / ".boot-captures.json"
         self.started_at = time.monotonic()
+        self.update_origin = read_record(updates_home / "config.json").get("origin") if updates_home else None
+        self.update_hint = None
         try:
             self.boot_id = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
         except OSError:
@@ -188,9 +190,28 @@ class GalleryAdmin:
             if ack.get("state") == "running":
                 ack.update(state="failed", message="The booth restarted before confirming this change.")
         payload = {"snapshot": self.snapshot(), "ack": ack}
+        origin = urllib.parse.urlsplit(endpoint)
+        if self.update_origin == f"{origin.scheme}://{origin.netloc}":
+            payload["check_for_update"] = True
         response = self.booth.gallery_request(f"{api}/admin", token, payload=payload)
-        if response.get("command") and self.booth.gallery_target() == target:
+        if self.booth.gallery_target() != target:
+            return
+        available = response.get("available_update") if payload.get("check_for_update") else None
+        if (isinstance(available, dict) and type(available.get("sequence")) is int
+                and isinstance(available.get("label"), str) and 0 < len(available["label"]) <= 128):
+            self.update_hint = (target, time.monotonic(), available["sequence"], available["label"])
+        else:
+            self.update_hint = None
+        if response.get("command"):
             self.process(response["command"], target_key, latest)
+
+    def available_release(self, installed):
+        hint = self.update_hint
+        if hint:
+            target, checked_at, sequence, label = hint
+            if sequence > installed and time.monotonic() - checked_at < 20 and self.booth.gallery_target() == target:
+                return label
+        return None
 
     def worker(self):
         wakeup = self.booth.gallery_status_wakeup
