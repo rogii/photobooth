@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Jonas Brehmer
+
 """Confirmed, short-lived power requests for paired Raspberry Pi displays."""
 
 import re

@@ -1,3 +1,5 @@
+<!-- Copyright (C) 2026 Jonas Brehmer -->
+
 # TV Display
 
 ## Purpose

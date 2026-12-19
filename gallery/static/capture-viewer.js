@@ -1,3 +1,5 @@
+// Copyright (C) 2026 Jonas Brehmer
+
 const viewer = document.querySelector("[data-capture-viewer]");
 const captureMessages = JSON.parse(viewer.dataset.messages);
 const grid = document.querySelector("[data-capture-grid]");

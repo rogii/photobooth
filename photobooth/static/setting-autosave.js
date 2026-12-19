@@ -1,3 +1,5 @@
+// Copyright (C) 2026 Jonas Brehmer
+
 function setupSettingAutosave(form, write) {
   const fields = new Map();
   let queue = Promise.resolve();

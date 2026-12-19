@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Jonas Brehmer
+
 """Report Raspberry Pi status to the Gallery paired with this kiosk."""
 
 from contextlib import closing

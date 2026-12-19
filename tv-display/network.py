@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Jonas Brehmer
+
 """Manage the TV's Wi-Fi and expose a restricted local control socket."""
 
 from concurrent.futures import ThreadPoolExecutor

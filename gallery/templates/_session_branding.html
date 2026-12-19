@@ -1,3 +1,5 @@
+{# Copyright (C) 2026 Jonas Brehmer -#}
+
 {% macro session_title(event, event_logos) -%}
   <span class="session-title">
     {% for logo_url in event_logos.get(event.id, []) %}

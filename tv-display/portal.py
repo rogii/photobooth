@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Jonas Brehmer
+
 """Serve the kiosk's local status page and the hotspot setup form."""
 
 from base64 import b64encode

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Jonas Brehmer
+
 """Build a signed device bundle from a committed revision."""
 
 import argparse

@@ -1,3 +1,5 @@
+// Copyright (C) 2026 Jonas Brehmer
+
 #include <bluefruit.h>
 #include <FreeRTOS.h>
 #include <task.h>

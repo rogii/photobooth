@@ -1,3 +1,5 @@
+// Copyright (C) 2026 Jonas Brehmer
+
 const boothLanguage = document.documentElement.lang;
 const boothCatalog = JSON.parse(document.getElementById("booth-catalog").textContent);
 const boothMessages = boothCatalog.messages || {};

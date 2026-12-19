@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Jonas Brehmer
+
 """Pair and authorize browser TV displays independently of Gallery accounts."""
 
 import ipaddress

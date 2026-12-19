@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Jonas Brehmer */
+
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--page); color: var(--text); font: 16px system-ui, sans-serif; }
 .wrap { width: min(100%, 1000px); margin: 0 auto; padding: clamp(14px, 4vw, 36px); }

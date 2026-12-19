@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Jonas Brehmer
+
 """Synchronize Gallery previews and serve playback over loopback."""
 
 from contextlib import contextmanager

@@ -1,3 +1,5 @@
+<!-- Copyright (C) 2026 Jonas Brehmer -->
+
 # Raspberry Pi Photobooth
 
 The photobooth is the camera-connected client in the Photobooth Gallery system. It is designed to run on Raspberry Pi with Raspberry Pi OS Desktop and has been successfully tested on a Raspberry Pi 5. The app uses Flask, Chromium in kiosk mode, gPhoto2 for the camera, and GPIO for the flash. The web interface can also be tried in demo mode on a regular computer.

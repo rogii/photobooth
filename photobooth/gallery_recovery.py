@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Jonas Brehmer
+
 """Persist closed-session holds and recovery requests across kiosk restarts."""
 
 import hashlib

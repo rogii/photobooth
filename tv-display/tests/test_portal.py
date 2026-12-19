@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Jonas Brehmer
+
 from base64 import b64decode
 from contextlib import ExitStack
 from http.client import HTTPConnection

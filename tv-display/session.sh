@@ -1,4 +1,6 @@
 #!/bin/sh
+# Copyright (C) 2026 Jonas Brehmer
+
 set -eu
 
 if [ -z "${XDG_RUNTIME_DIR:-}" ]; then

@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Jonas Brehmer
+
 """Read and update the TV's Gallery address."""
 
 import json

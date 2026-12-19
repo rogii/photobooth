@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Jonas Brehmer
+
 """Choose slides from the synchronized playback library."""
 
 from collections import defaultdict

@@ -1,3 +1,5 @@
+<!-- Copyright (C) 2026 Jonas Brehmer -->
+
 # Remote device updates
 
 Gallery admins queue a release in each booth or TV's settings. The device polls

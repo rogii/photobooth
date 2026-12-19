@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Jonas Brehmer
+
 from contextlib import contextmanager
 from copy import deepcopy
 from email.message import Message

@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Jonas Brehmer
+
 from contextlib import closing
 from pathlib import Path
 import sqlite3

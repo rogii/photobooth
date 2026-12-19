@@ -1,3 +1,5 @@
+// Copyright (C) 2026 Jonas Brehmer
+
 function watchDashboard(dashboard) {
   const statuses = new Map(Array.from(dashboard.querySelectorAll("[data-stat]"), (node) => [node.dataset.stat, node]));
   const dateFormat = new Intl.DateTimeFormat(document.documentElement.lang, {

@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Jonas Brehmer
+
 """Live status and confirmed administration commands for registered booths."""
 
 import base64

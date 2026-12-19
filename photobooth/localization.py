@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Jonas Brehmer
+
 """Shared message catalogs for the booth templates and browser."""
 
 import json

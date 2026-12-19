@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Jonas Brehmer
+
 """Verify that Gallery language catalogs contain the same messages and format fields."""
 
 import ast

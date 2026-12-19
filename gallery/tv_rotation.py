@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Jonas Brehmer
+
 """Persistent weighted TV rotation and commit-ordered Live arrivals."""
 
 import random

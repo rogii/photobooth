@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Jonas Brehmer
+
 import subprocess
 import tempfile
 import unittest

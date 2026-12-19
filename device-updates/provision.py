@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Jonas Brehmer
+
 """Use the signed device release to provision a Raspberry Pi."""
 
 import argparse

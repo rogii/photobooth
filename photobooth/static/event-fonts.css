@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Jonas Brehmer */
+
 [data-font="system"] .event-name { font-family: system-ui, sans-serif; }
 [data-font="serif"] .event-name { font-family: Georgia, "DejaVu Serif", serif; }
 [data-font="mono"] .event-name { font-family: "DejaVu Sans Mono", monospace; }
