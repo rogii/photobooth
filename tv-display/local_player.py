@@ -14,7 +14,7 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 from local_rotation import Rotation
-from settings import GALLERY_CHECK_INTERVAL
+from settings import GALLERY_CHECK_INTERVAL, RELEASE_LABEL, RELEASE_VERSION
 
 MAX_ASSET = 8 * 1024**2
 MAX_MANIFEST = 32 * 1024**2
@@ -153,6 +153,7 @@ class LocalPlayer:
         self.active = False
         self.current = None
         self.power = None
+        self.update_offer = (None, 0)
         self.status_at = 0
         self.online = False
         self.retry_at = time.monotonic()
@@ -237,6 +238,7 @@ class LocalPlayer:
             self.available.clear()
             self.used_bytes = 0
             self.current = self.power = None
+            self.update_offer = (None, 0)
             self.status_at = 0
             self.rotation = Rotation({})
             self.history = {}
@@ -323,7 +325,10 @@ class LocalPlayer:
                 self.history = history
             self.current = payload.get("current")
             self.status_at = time.monotonic()
-            return {**state, "power": self.power, "sync_delay_ms": None if self.online else
+            offer, checked_at = self.update_offer
+            available = offer if self.online and time.monotonic() - checked_at < 20 else None
+            return {**state, "power": self.power, "release": {"installed": RELEASE_LABEL, "available": available},
+                    "sync_delay_ms": None if self.online else
                     max(0, round((self.retry_at - time.monotonic()) * 1000))}
 
     def report(self):
@@ -331,14 +336,23 @@ class LocalPlayer:
             delay = 2
             if self.online and self.status_at and time.monotonic() - self.status_at <= 10:
                 try:
-                    with self.request("POST", "/tv/local-status", {"current": self.current}) as response:
+                    with self.request("POST", "/tv/local-status", {"current": self.current, "release_status": True}) as response:
                         if response.status == 200:
-                            self.power = json.loads(response.read(4096)).get("power")
+                            data = json.loads(response.read(4096))
+                            self.power = data.get("power")
+                            release = data.get("release")
+                            offer = release.get("available") if isinstance(release, dict) else None
+                            if (not isinstance(offer, dict) or type(offer.get("sequence")) is not int
+                                    or offer["sequence"] <= RELEASE_VERSION):
+                                offer = None
+                            self.update_offer = (offer, time.monotonic())
                         else:
                             self.power = None
+                            self.update_offer = (None, 0)
                             delay = GALLERY_CHECK_INTERVAL
                 except (OSError, ValueError, http.client.HTTPException):
                     self.power = None
+                    self.update_offer = (None, 0)
                     delay = GALLERY_CHECK_INTERVAL
             self.stopped.wait(delay)
 

@@ -2,6 +2,7 @@
 
 from flask import abort, jsonify, render_template, request, url_for
 
+from device_updates import device_release_status
 from tv_power import authorized_report, offer_power, report_digest
 from tv_rotation import PHOTO_ELIGIBLE, eligible_photo
 
@@ -92,7 +93,8 @@ def register_tv_sync(app, database, json_request, optional_uuid, event_qr_revisi
     @app.post("/tv/local-status")
     def tv_local_status():
         request.max_content_length = 1024
-        current = optional_uuid(json_request().get("current"))
+        payload = json_request()
+        current = optional_uuid(payload.get("current"))
         digest = report_digest()
         connection = database()
         with connection.transaction():
@@ -101,4 +103,5 @@ def register_tv_sync(app, database, json_request, optional_uuid, event_qr_revisi
                 abort(401)
             photo = eligible_photo(connection, display["id"], current)
             update_player_status(connection, display["id"], photo["id"] if photo else None)
-            return jsonify(power=offer_power(connection, display["id"], digest))
+            release = device_release_status(connection, "tv", display["id"]) if payload.get("release_status") is True else None
+            return jsonify(power=offer_power(connection, display["id"], digest), release=release)

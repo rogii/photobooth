@@ -1,6 +1,7 @@
 {
   "language": "Svenska",
   "messages": {
+    "Update available": "Uppdatering tillgänglig",
     "Unknown": "Okänd",
     "Actions": "Åtgärder",
     "Also permanently delete this session from its booths": "Radera även sessionen permanent från dess fotobås",

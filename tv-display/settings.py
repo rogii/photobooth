@@ -1,5 +1,6 @@
 """Read and update the TV's Gallery address."""
 
+import json
 from pathlib import Path
 import tempfile
 from urllib.parse import urlsplit
@@ -9,6 +10,10 @@ LEGACY_CONFIG = Path("/etc/photobooth-tv/gallery-url")
 URL_ERROR = "Enter an HTTPS Gallery address, such as https://gallery.example.com."
 MAX_URL_LENGTH = 512
 GALLERY_CHECK_INTERVAL = 30
+RELEASE_FILE = Path(__file__).resolve().with_name("release.json")
+RELEASE = json.loads(RELEASE_FILE.read_text()) if RELEASE_FILE.exists() else {}
+RELEASE_VERSION = RELEASE.get("version", 0)
+RELEASE_LABEL = RELEASE.get("semver") or (str(RELEASE_VERSION) if RELEASE_VERSION else None)
 
 
 def gallery_urls(value):

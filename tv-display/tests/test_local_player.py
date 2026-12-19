@@ -104,6 +104,21 @@ class LocalPlayerTests(unittest.TestCase):
             returned = player.state({"current": "3", "live": True, "advance": True})
             self.assertEqual(returned["photo_id"], regular["photo_id"])
 
+    def test_cached_playback_keeps_its_version_when_gallery_is_unreachable(self):
+        with tempfile.TemporaryDirectory() as directory, patch("local_player.RELEASE_LABEL", "1.0.1"):
+            player = self.player(Path(directory))
+            self.load(player, library(photo(1)))
+            offer = {"sequence": 4, "label": "1.1.0"}
+            player.update_offer = (offer, 100)
+            player.online = True
+            with patch("local_player.time.monotonic", return_value=101):
+                self.assertEqual(player.state({})["release"], {"installed": "1.0.1", "available": offer})
+                player.online = False
+                self.assertEqual(player.state({})["release"], {"installed": "1.0.1", "available": None})
+            player.online = True
+            with patch("local_player.time.monotonic", return_value=121):
+                self.assertIsNone(player.state({})["release"]["available"])
+
     def test_loopback_server_serves_the_cached_page_and_state(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(LocalPlayer, "sync"), patch.object(LocalPlayer, "report"):
             player = LocalPlayer(Mock(digest="digest"), Path(directory))

@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from cryptography.fernet import Fernet, InvalidToken
 from flask import abort, jsonify, redirect, render_template, request, url_for
 from psycopg.types.json import Jsonb
-from device_updates import booth_available_release, device_update_controls
+from device_updates import device_release_status, device_update_controls
 from localization import translate
 
 ONLINE_FOR = timedelta(seconds=30)
@@ -297,7 +297,7 @@ def register_booth_admin(app, database, authenticated_booth, is_admin, check_csr
             expire_commands(connection, booth_id)
             response = {"command": None}
             if data.get("check_for_update") is True:
-                response["available_update"] = booth_available_release(connection, booth_id)
+                response["available_update"] = device_release_status(connection, "booth", booth_id)["available"]
             queued = connection.execute(
                 """
                 UPDATE booth_admin_commands SET state = 'delivered'
