@@ -1,22 +1,22 @@
 {% extends "base.html" %}
-{% block title %}Device updates · Photobooth Gallery{% endblock %}
+{% block title %}{{ gallery_t("Device updates") }} · Photobooth Gallery{% endblock %}
 {% block content %}
-<h1>Device updates</h1>
+<h1>{{ gallery_t("Device updates") }}</h1>
 <section class="admin-section">
-  <h2>Published releases</h2>
+  <h2>{{ gallery_t("Published releases") }}</h2>
   {% if releases %}
     <table class="device-release-list">
       <thead>
-        <tr><th scope="col">Release</th><th scope="col">Commit</th><th scope="col">Released</th><th scope="col">Clients running</th><th scope="col">Actions</th></tr>
+        <tr><th scope="col">{{ gallery_t("Release") }}</th><th scope="col">{{ gallery_t("Commit") }}</th><th scope="col">{{ gallery_t("Released") }}</th><th scope="col">{{ gallery_t("Clients running") }}</th><th scope="col">{{ gallery_t("Actions") }}</th></tr>
       </thead>
       <tbody>
         {% for release in releases %}
-          {% set label = ('TV' if release.kind == 'tv' else 'Booth') ~ ' ' ~ (release.semver or release.version) %}
+          {% set label = gallery_t("TV {version}" if release.kind == "tv" else "Booth {version}", version=release.semver or release.version) %}
           <tr>
             <th scope="row">{{ label }}</th>
             <td>
               {% if release.release_url %}
-                <a href="{{ release.release_url }}" aria-label="GitHub release for {{ label }}"><code>{{ release.revision[:12] }}</code></a>
+                <a href="{{ release.release_url }}" aria-label="{{ gallery_t('GitHub release for {release}', release=label) }}"><code>{{ release.revision[:12] }}</code></a>
               {% else %}
                 <code>{{ release.revision[:12] }}</code>
               {% endif %}
@@ -25,15 +25,15 @@
               {% if release.released_at %}
                 <time datetime="{{ release.released_at.isoformat() }}">{{ release.released_at.strftime('%Y-%m-%d %H:%M %Z') }}</time>
               {% else %}
-                Not recorded
+                {{ gallery_t("Not recorded") }}
               {% endif %}
             </td>
             <td>{{ usage.get((release.kind, release.version), 0) }}</td>
             <td>
               {% if (release.kind, release.version) in usage %}
-                In use
+                {{ gallery_t("In use") }}
               {% else %}
-                <a href="{{ url_for('delete_device_release', kind=release.kind, version=release.version) }}" aria-label="Delete {{ label }}">Delete</a>
+                <a href="{{ url_for('delete_device_release', kind=release.kind, version=release.version) }}" aria-label="{{ gallery_t('Delete {release}', release=label) }}">{{ gallery_t("Delete") }}</a>
               {% endif %}
             </td>
           </tr>
@@ -41,7 +41,7 @@
       </tbody>
     </table>
   {% else %}
-    <p>No releases published.</p>
+    <p>{{ gallery_t("No releases published.") }}</p>
   {% endif %}
 </section>
 {% endblock %}

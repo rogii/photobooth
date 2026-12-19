@@ -2448,17 +2448,18 @@ def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
 
     @web.post("/api/local-admin/software-update")
     def local_admin_software_update():
+        language = service.config["language"]
         if request.headers.get("Origin") != request.host_url.rstrip("/") or not request.is_json:
-            return jsonify(error="Open Software updates from the booth’s local admin page."), 403
+            return jsonify(error=translate(language, "Open Software updates from the booth’s local admin page.")), 403
         if update_home is None or not (update_home / "local-update-supported").is_file():
-            return jsonify(error="The booth update service needs to be set up first."), 503
+            return jsonify(error=translate(language, "The booth update service needs to be set up first.")), 503
         status = update_status()
         if status.get("phase") in active_update_phases or status.get("phase") == "requested":
             return jsonify(status), 202
         try:
             (update_home / "local-update-request").touch()
         except OSError:
-            return jsonify(error="Could not request an update. Try again."), 503
+            return jsonify(error=translate(language, "Could not request an update. Try again.")), 503
         return jsonify(phase="requested"), 202
 
     @web.get("/device-update-health")

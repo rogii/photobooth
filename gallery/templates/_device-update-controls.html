@@ -1,22 +1,29 @@
-<h3>Software updates</h3>
+<h3>{{ gallery_t("Software updates") }}</h3>
 {% if updater %}
-  <p>Installed release {{ updater.installed_semver or updater.installed_version or '—' }} · Last check-in {{ updater.last_seen or 'pending' }}</p>
+  <p>{{ gallery_t("Installed release {version}", version=updater.installed_semver or updater.installed_version or '—') }} · {{ gallery_t("Last check-in {time}", time=updater.last_seen.strftime('%Y-%m-%d %H:%M %Z') if updater.last_seen else gallery_t("Awaiting check-in")) }}</p>
   {% if updater.job_state %}
-    <p>Release {{ updater.requested_semver or updater.requested_version }} · {{ {'rolled_back': 'Rolled back', 'delivered': 'Preparing or installing'}.get(updater.job_state, updater.job_state|capitalize) }}{% if updater.detail %} · {{ updater.detail }}{% endif %}</p>
+    {% set states = {
+      'queued': gallery_t("Queued"),
+      'delivered': gallery_t("Preparing or installing"),
+      'installed': gallery_t("Installed"),
+      'rolled_back': gallery_t("Rolled back"),
+      'failed': gallery_t("Failed")
+    } %}
+    <p>{{ gallery_t("Release {version}", version=updater.requested_semver or updater.requested_version) }} · {{ states.get(updater.job_state, gallery_t("Unknown")) }}{% if updater.detail %} · {{ gallery_t(updater.detail) }}{% endif %}</p>
   {% endif %}
   {% if updater.available and updater.job_state not in ['queued', 'delivered'] %}
     <form method="post" action="{{ url_for('manage_device_update', agent_id=updater.id) }}">
       <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-      <label>Release
+      <label>{{ gallery_t("Release") }}
         <select name="version" required>
           {% for release in updater.available %}
             <option value="{{ release.version }}">{{ release.semver or release.version }} · {{ release.revision[:12] }}</option>
           {% endfor %}
         </select>
       </label>
-      <button type="submit">Queue update</button>
+      <button type="submit">{{ gallery_t("Queue update") }}</button>
     </form>
   {% endif %}
 {% else %}
-  <p>Waiting for the device updater to connect.</p>
+  <p>{{ gallery_t("Waiting for the device updater to connect.") }}</p>
 {% endif %}
