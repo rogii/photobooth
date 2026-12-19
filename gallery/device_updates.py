@@ -6,7 +6,7 @@ import io
 import json
 import secrets
 from pathlib import Path
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 from zipfile import BadZipFile, ZipFile
 
 import click
@@ -48,6 +48,22 @@ def store_release(connection, release, bundle, signature):
     ).fetchone() is not None
 
 
+def used_device_releases(connection):
+    rows = connection.execute(
+        """WITH active_agents AS (
+               SELECT a.id, a.kind, a.installed_version FROM device_update_agents a
+               LEFT JOIN booths b ON b.id = a.booth_id
+               LEFT JOIN tv_displays t ON t.id = a.tv_id
+               WHERE a.revoked_at IS NULL AND b.revoked_at IS NULL AND t.revoked_at IS NULL
+           )
+           SELECT kind, installed_version AS version FROM active_agents WHERE installed_version > 0
+           UNION
+           SELECT j.kind, j.version FROM device_update_jobs j
+           JOIN active_agents a ON a.id = j.agent_id WHERE j.state IN ('queued', 'delivered')""",
+    )
+    return {(row["kind"], row["version"]) for row in rows}
+
+
 def register_device_updates(app, database, is_admin, is_owner, check_csrf, audit_action):
     @app.cli.command("publish-device-release")
     @click.argument("bundle", type=click.Path(exists=True, dir_okay=False, path_type=Path))
@@ -85,13 +101,53 @@ def register_device_updates(app, database, is_admin, is_owner, check_csrf, audit
                ORDER BY d.kind, name""",
         ).fetchall()
         releases = connection.execute(
-            "SELECT kind, version, revision FROM device_releases ORDER BY version DESC",
+            """SELECT kind, version, revision, added_at FROM device_releases
+               WHERE deleted_at IS NULL ORDER BY version DESC, kind""",
         ).fetchall()
         targets = {
             "booth": connection.execute("SELECT id, name FROM booths WHERE revoked_at IS NULL ORDER BY name").fetchall(),
             "tv": connection.execute("SELECT id, name FROM tv_displays WHERE revoked_at IS NULL ORDER BY name").fetchall(),
         } if is_owner() else {}
-        return render_template("device-updates.html", devices=devices, releases=releases, targets=targets)
+        return render_template(
+            "device-updates.html", devices=devices, releases=releases, targets=targets,
+            used_releases=used_device_releases(connection),
+        )
+
+    @app.route("/admin/device-updates/releases/<kind>/<int:version>/delete", methods=["GET", "POST"])
+    def delete_device_release(kind, version):
+        if not is_admin():
+            abort(403)
+        if kind not in KINDS or not 1 <= version < 2**31:
+            abort(404)
+        deleting = request.method == "POST"
+        if deleting:
+            check_csrf()
+            if request.form.get("confirm") != "1":
+                abort(400)
+        connection = database()
+        with connection.transaction():
+            # The queue takes a shared lock on this same row before creating a job.
+            release = connection.execute(
+                """SELECT kind, version, revision, added_at FROM device_releases
+                   WHERE kind = %s AND version = %s AND deleted_at IS NULL"""
+                + (" FOR UPDATE" if deleting else ""),
+                (kind, version),
+            ).fetchone()
+            if not release:
+                abort(404)
+            in_use = (kind, version) in used_device_releases(connection)
+            if deleting and not in_use:
+                connection.execute(
+                    """UPDATE device_releases SET deleted_at = now(), bundle = NULL, signature = NULL
+                       WHERE kind = %s AND version = %s""",
+                    (kind, version),
+                )
+                resource = uuid5(NAMESPACE_URL, f"urn:photobooth:device-release:{kind}:{version}")
+                audit_action(connection, resource, "device_release_deleted",
+                             detail=f"{kind} release {version} ({release['revision']})")
+        if deleting and not in_use:
+            return redirect(url_for("device_updates"), 303)
+        return render_template("device-release-delete.html", release=release, in_use=in_use), 409 if in_use else 200
 
     @app.post("/admin/device-updates/enroll/<kind>")
     def enroll_update_device(kind):
@@ -148,8 +204,11 @@ def register_device_updates(app, database, is_admin, is_owner, check_csrf, audit
             else:
                 version = request.form.get("version", type=int)
                 if (version is None or not 1 <= version < 2**31 or version <= agent["highest_version"]
-                        or not connection.execute("SELECT 1 FROM device_releases WHERE kind = %s AND version = %s",
-                                                  (agent["kind"], version)).fetchone()):
+                        or not connection.execute(
+                            """SELECT 1 FROM device_releases
+                               WHERE kind = %s AND version = %s AND deleted_at IS NULL FOR SHARE""",
+                            (agent["kind"], version),
+                        ).fetchone()):
                     abort(400)
                 job = connection.execute(
                     """INSERT INTO device_update_jobs (agent_id, kind, version)
@@ -223,7 +282,8 @@ def register_device_updates(app, database, is_admin, is_owner, check_csrf, audit
             release = connection.execute(
                 """SELECT r.bundle, r.signature FROM device_update_jobs j JOIN device_releases r
                    ON (r.kind, r.version) = (j.kind, j.version)
-                   WHERE j.id = %s AND j.agent_id = %s AND j.state = 'delivered'""",
+                   WHERE j.id = %s AND j.agent_id = %s AND j.state = 'delivered'
+                     AND r.deleted_at IS NULL""",
                 (job_id, agent["id"]),
             ).fetchone()
         if not release:

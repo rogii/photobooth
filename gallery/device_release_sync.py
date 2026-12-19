@@ -62,6 +62,7 @@ class GitHubReleases:
 
 
 def sync_device_releases(connection, source, channel, key, report):
+    # Keep deleted version records in this set so sync cannot restore their bundles.
     existing = {
         (row["kind"], row["version"])
         for row in connection.execute("SELECT kind, version FROM device_releases")

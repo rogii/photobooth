@@ -332,3 +332,7 @@ body:has(.slideshow.is-fullscreen) { overflow: hidden; }
 .account-link {
   overflow-wrap: anywhere;
 }
+
+.device-release-list { width: 100%; border-collapse: collapse; }
+.device-release-list th, .device-release-list td { padding: .5rem; text-align: left; }
+.device-release-list tbody tr { border-top: 1px solid #44474c; }

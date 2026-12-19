@@ -35,16 +35,41 @@
 {% else %}
   <p>No devices are enrolled for updates.</p>
 {% endfor %}
-{% if releases %}
-  <section class="admin-section">
-    <h2>Published releases</h2>
-    <ul>
-      {% for release in releases %}
-        <li>{{ 'TV' if release.kind == 'tv' else 'Booth' }} {{ release.version }} · {{ release.revision[:12] }}</li>
-      {% endfor %}
-    </ul>
-  </section>
-{% endif %}
+<section class="admin-section">
+  <h2>Published releases</h2>
+  {% if releases %}
+    <table class="device-release-list">
+      <thead>
+        <tr><th scope="col">Release</th><th scope="col">Commit</th><th scope="col">Added to Gallery</th><th scope="col">Actions</th></tr>
+      </thead>
+      <tbody>
+        {% for release in releases %}
+          {% set label = ('TV' if release.kind == 'tv' else 'Booth') ~ ' ' ~ release.version %}
+          <tr>
+            <th scope="row">{{ label }}</th>
+            <td><code>{{ release.revision[:12] }}</code></td>
+            <td>
+              {% if release.added_at %}
+                <time datetime="{{ release.added_at.isoformat() }}">{{ release.added_at.strftime('%Y-%m-%d %H:%M %Z') }}</time>
+              {% else %}
+                Not recorded
+              {% endif %}
+            </td>
+            <td>
+              {% if (release.kind, release.version) in used_releases %}
+                In use
+              {% else %}
+                <a href="{{ url_for('delete_device_release', kind=release.kind, version=release.version) }}" aria-label="Delete {{ label }}">Delete</a>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>No releases published.</p>
+  {% endif %}
+</section>
 {% for kind, choices in targets.items() if choices %}
   <section class="admin-section">
     <h2>Enroll {{ 'a TV' if kind == 'tv' else 'a booth' }}</h2>

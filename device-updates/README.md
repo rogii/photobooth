@@ -124,6 +124,15 @@ one test device. Check the installed version and outcome before advancing the
 rollout. An owner can revoke or replace a credential in the same page. Re-run
 local setup to install a replacement credential using the original pinned key.
 
+## Remove old releases
+
+**Gallery Admin → Device updates** shows when each release was added to Gallery.
+Earlier releases may have no recorded timestamp. Use **Delete** next to a
+release to remove its stored bundle and signature from Gallery. Releases
+installed on enrolled devices or queued for install remain available. Gallery
+retains update history and remembers deleted versions so later GitHub syncs
+skip them.
+
 ## Activation and recovery
 
 The updater verifies the whole bundle before unpacking it. Booth activation

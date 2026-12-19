@@ -497,6 +497,26 @@ CREATE TABLE IF NOT EXISTS device_releases (
     PRIMARY KEY (kind, version)
 );
 
+-- Set the default separately so earlier releases retain an unknown addition time.
+ALTER TABLE device_releases ADD COLUMN IF NOT EXISTS added_at timestamptz;
+ALTER TABLE device_releases ALTER COLUMN added_at SET DEFAULT now();
+ALTER TABLE device_releases ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
+ALTER TABLE device_releases ALTER COLUMN bundle DROP NOT NULL;
+ALTER TABLE device_releases ALTER COLUMN signature DROP NOT NULL;
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conrelid = 'device_releases'::regclass
+            AND conname = 'device_releases_archive_integrity'
+    ) THEN
+        ALTER TABLE device_releases ADD CONSTRAINT device_releases_archive_integrity CHECK (
+            (deleted_at IS NULL AND bundle IS NOT NULL AND signature IS NOT NULL)
+            OR (deleted_at IS NOT NULL AND bundle IS NULL AND signature IS NULL)
+        );
+    END IF;
+END
+$$;
+
 CREATE TABLE IF NOT EXISTS device_update_agents (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     kind text NOT NULL CHECK (kind IN ('tv', 'booth')),
