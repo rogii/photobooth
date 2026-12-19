@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="/static/capture-layouts.css">
   <link rel="stylesheet" href="/static/event-fonts.css">
   <link rel="stylesheet" href="/static/pin-dialog.css">
+  {% if software_update_progress %}<link rel="stylesheet" href="/static/update-progress.css">{% endif %}
 </head>
 <body>
   <main id="screen" class="idle">
@@ -131,5 +132,12 @@
   <script src="/static/appearance.js" defer></script>
   <script src="/static/pin-keypad.js" defer></script>
   <script src="/static/kiosk.js" defer></script>
+  {% if software_update_progress %}
+  <aside class="device-update-toast" data-update-progress hidden aria-label="{{ t('Software update') }}">
+    <span data-update-message role="status"></span>
+    <progress data-update-meter hidden aria-label="{{ t('Software update progress') }}"></progress>
+  </aside>
+  <script src="/static/update-progress.js" defer></script>
+  {% endif %}
 </body>
 </html>

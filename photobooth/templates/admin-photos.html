@@ -101,6 +101,20 @@
       </label>
     </form>
     {% include "_gallery-environment.html" %}
+    <section aria-labelledby="software-updates-title">
+      <h3 id="software-updates-title">{{ t("Software updates") }}</h3>
+      {% if software_updates %}
+      {% if installed_release %}<p>{{ t("Installed release") }} {{ installed_release }}</p>{% endif %}
+      <button id="install-booth-update" class="secondary" type="button">{{ t("Install latest update") }}</button>
+      <p>{{ t("The booth restarts if an update is available.") }}</p>
+      <div data-update-progress hidden>
+        <p data-update-message role="status"></p>
+        <progress data-update-meter hidden aria-label="{{ t('Software update progress') }}"></progress>
+      </div>
+      {% else %}
+      <p>{{ t("The booth update service needs to be set up first.") }}</p>
+      {% endif %}
+    </section>
   </dialog>
   <dialog id="system-confirmation" class="card system-confirmation" aria-labelledby="system-confirmation-title" aria-describedby="system-confirmation-description">
     <h2 id="system-confirmation-title"></h2>
@@ -160,5 +174,6 @@
   {% endif %}
   <script src="/static/appearance.js" defer></script>
   <script src="/static/local-admin.js" defer></script>
+  {% if local and software_updates %}<script src="/static/update-progress.js" defer></script>{% endif %}
 </body>
 </html>

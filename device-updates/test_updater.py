@@ -78,14 +78,29 @@ class UpdaterTests(unittest.TestCase):
               patch.object(self.updater, "local_health", return_value={"origin": self.origin, "capture_guard": True}),
               patch.object(self.updater, "stage", return_value=self.candidate),
               patch.object(self.updater, "healthy", side_effect=[False, True]),
-              patch.object(self.updater, "restart") as restart):
+              patch.object(self.updater, "restart") as restart,
+              patch.object(self.updater, "progress", wraps=self.updater.progress) as progress):
             self.updater.run()
         self.assertEqual(restart.call_count, 2)
+        self.assertEqual([call.args[0] for call in progress.call_args_list],
+                         ["restarting", "rolling_back", "rolled_back"])
         self.assertEqual(self.updater.link.resolve(), self.previous)
         state = json.loads(self.updater.state_file.read_text())
         self.assertEqual(state["highest"], 1)
         self.assertEqual(state["result"]["state"], "rolled_back")
         self.assertNotIn("pending", state)
+
+    def test_local_request_is_sent_once(self):
+        marker = self.home / "local-update-request"
+        marker.touch()
+        with (patch("updater.Gallery.request", return_value={"job": None, "up_to_date": True}) as request,
+              patch.object(self.updater, "local_health", return_value={"origin": self.origin, "capture_guard": True})):
+            self.updater.run()
+            self.assertTrue(request.call_args.kwargs["payload"]["request_latest"])
+            self.assertFalse(marker.exists())
+            self.assertEqual(json.loads((self.home / "progress.json").read_text())["phase"], "up_to_date")
+            self.updater.run()
+            self.assertNotIn("request_latest", request.call_args.kwargs["payload"])
 
     def test_rollback_health_allows_a_booth_environment_switch(self):
         write_json(self.updater.state_file, {

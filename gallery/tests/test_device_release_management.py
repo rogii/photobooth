@@ -162,6 +162,13 @@ class DeviceReleaseManagementTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertIsNone(response.json["job"])
 
+        def request_latest(kind, version=0, token=None):
+            return updater.post("/api/device-updates", headers=headers(kind, token),
+                                json={"installed": version, "highest": version, "request_latest": True})
+
+        self.assertEqual(request_latest("tv").status_code, 403)
+        self.assertEqual(request_latest("booth", token="wrong").status_code, 401)
+
         agents = {
             row["kind"]: row for row in connection.execute("SELECT id, kind, token_hash FROM device_update_agents")
         }
@@ -201,3 +208,9 @@ class DeviceReleaseManagementTests(unittest.TestCase):
         connection.execute("UPDATE tv_displays SET revoked_at = now() WHERE id = %s", (tv_id,))
         self.assertEqual(poll("tv", 1).status_code, 401)
         self.assertEqual(release_usage(connection), {("booth", 1): 1})
+        self.assertEqual(request_latest("booth", 1, replacement).json, {"job": None, "up_to_date": True})
+        for version in (2, 3):
+            store_release(connection, {"kind": "booth", "version": version, "revision": "c" * 40}, b"zip", b"sig")
+        requested = request_latest("booth", 1, replacement).json["job"]
+        self.assertEqual(requested["version"], 3)
+        self.assertEqual(request_latest("booth", 1, replacement).json["job"], requested)

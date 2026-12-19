@@ -11,12 +11,12 @@ import time
 from urllib.request import Request, urlopen
 
 from local_player import LocalPlayer
-from portal import KIOSK_HEALTH, LOCAL_URL, RELEASE_VERSION
+from portal import KIOSK_HEALTH, LOCAL_URL, RELEASE_VERSION, update_progress
 from settings import GALLERY_CHECK_INTERVAL, gallery_urls, read_gallery_urls
 from telemetry import Reporter, hdmi_available
 
 PROBE_TIMEOUT = 3
-PROBE_INTERVAL = 5
+PROBE_INTERVAL = 2
 RESTART_DELAY = 2
 BROWSER_CONFIG = Path("/etc/photobooth-tv/browser")
 
@@ -72,7 +72,7 @@ def update_local_health(ready):
         pass
 
 
-def watch_browser(process, urls, *, local, portal_open=True, player=None, cached=False):
+def watch_browser(process, urls, *, local, portal_open=True, player=None, cached=False, updating=False):
     missed_checks = 0
     next_check = 0
     while True:
@@ -80,6 +80,10 @@ def watch_browser(process, urls, *, local, portal_open=True, player=None, cached
             status = process.wait(timeout=PROBE_INTERVAL)
         except subprocess.TimeoutExpired:
             update_local_health(True)
+            if bool(update_progress()) != updating:
+                return True
+            if updating:
+                continue
             if read_gallery_urls() != urls:
                 return
             if player and player.ready != cached:
@@ -153,20 +157,31 @@ def run_kiosk(browser, profile):
                 time.sleep(PROBE_INTERVAL)
                 continue
             waiting_for_hdmi = False
+            updating = bool(update_progress())
             cached = bool(player and player.ready)
-            local = not cached and (not urls or not gallery_ready(urls[1]))
+            local = not updating and not cached and (not urls or not gallery_ready(urls[1]))
             portal_open = True
             if local:
                 print("Showing the local network status page.", flush=True)
                 portal_open = bool(fetch_json(LOCAL_URL + "status").get("mode"))
-            player_url = player.player_url if cached else LOCAL_URL if local else reporter.player_url
+            if updating:
+                player_url = LOCAL_URL + "software-update"
+            else:
+                player_url = player.player_url if cached else LOCAL_URL if local else reporter.player_url
             process = subprocess.Popen(browser_command(browser, player_url, profile))
+            switched = False
             try:
-                watch_browser(process, urls, local=local, portal_open=portal_open, player=player, cached=cached)
+                switched = watch_browser(
+                    process, urls, local=local, portal_open=portal_open, player=player, cached=cached, updating=updating,
+                )
             finally:
-                update_local_health(False)
+                # Switching to or from progress is expected during an update.
+                # Keep the existing heartbeat while the replacement browser starts.
+                if not switched:
+                    update_local_health(False)
                 close_browser(process)
-            time.sleep(RESTART_DELAY)
+            if not switched:
+                time.sleep(RESTART_DELAY)
     finally:
         update_local_health(False)
         if player:

@@ -2416,6 +2416,47 @@ def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
 
     release_file = BASE / "release.json"
     release_version = json.loads(release_file.read_text())["version"] if release_file.exists() else 0
+    update_home = Path(UPDATE_LOCK).parent if UPDATE_LOCK else None
+    active_update_phases = {"waiting", "downloading", "verifying", "installing", "restarting", "rolling_back", "retrying"}
+
+    def update_status():
+        if update_home is None:
+            return {}
+        path = update_home / "progress.json"
+        progress = {}
+        try:
+            age = time.time() - path.stat().st_mtime
+            data = json.loads(path.read_text())
+            if age < (390 if data["phase"] in active_update_phases else 20):
+                progress = data
+        except (OSError, KeyError, TypeError, ValueError):
+            pass
+        if progress.get("phase") not in active_update_phases:
+            try:
+                if time.time() - (update_home / "local-update-request").stat().st_mtime < 120:
+                    return {"phase": "requested"}
+            except OSError:
+                pass
+        return progress
+
+    @web.get("/api/device-update-progress")
+    def device_update_progress():
+        return jsonify(update_status()), 200, {"Cache-Control": "no-store"}
+
+    @web.post("/api/local-admin/software-update")
+    def local_admin_software_update():
+        if request.headers.get("Origin") != request.host_url.rstrip("/") or not request.is_json:
+            return jsonify(error="Open Software updates from the booth’s local admin page."), 403
+        if update_home is None or not (update_home / "local-update-supported").is_file():
+            return jsonify(error="The booth update service needs to be set up first."), 503
+        status = update_status()
+        if status.get("phase") in active_update_phases or status.get("phase") == "requested":
+            return jsonify(status), 202
+        try:
+            (update_home / "local-update-request").touch()
+        except OSError:
+            return jsonify(error="Could not request an update. Try again."), 503
+        return jsonify(phase="requested"), 202
 
     @web.get("/device-update-health")
     def device_update_health():
@@ -2463,6 +2504,7 @@ def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
         regular_admin.add("admin_gallery_environment")
         local_admin.add("local_admin_recovery_page")
         local_admin.add("local_admin_gallery_environment")
+        local_admin.add("local_admin_software_update")
         local_admin.update({"local_admin_bluetooth_remote", "local_admin_layout", "local_admin_capture_ratio", "local_admin_language"})
         if request.endpoint in regular_admin and int(request.environ.get("SERVER_PORT", 0)) != admin_port:
             return jsonify({"error": f"Open the admin interface on port {admin_port}"}), 404
@@ -2488,7 +2530,7 @@ def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
     def index():
         if int(request.environ.get("SERVER_PORT", 0)) == admin_port:
             return render_template("admin.html")
-        return render_template("kiosk.html")
+        return render_template("kiosk.html", software_update_progress=update_home is not None)
 
     @web.get("/admin")
     def admin():
@@ -2499,6 +2541,8 @@ def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
         return render_template(
             "admin-photos.html", local=True, capture_aspect_ratios=CAPTURE_ASPECT_RATIOS,
             capture_aspect_ratio=service.config["capture_aspect_ratio"],
+            software_updates=update_home is not None and (update_home / "local-update-supported").is_file(),
+            installed_release=release_version,
         )
 
     @web.route("/admin/recovery", methods=["GET", "POST"], endpoint="admin_recovery_page")
