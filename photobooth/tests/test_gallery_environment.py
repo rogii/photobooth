@@ -75,3 +75,16 @@ class GalleryEnvironmentTests(unittest.TestCase):
             response = client.post(remote, json={**settings, "pin": "2468"}, base_url="http://localhost:8081")
         self.assertTrue(response.get_json()["restarting"])
         timer.return_value.start.assert_called_once()
+
+    def test_available_release_is_newer_current_and_for_the_active_gallery(self):
+        admin = app.GalleryAdmin(self.booth, self.data, {}, "test")
+        endpoint = self.booth.gallery_target()
+        admin.update_hint = (endpoint, 100, 4, "1.1.0")
+        with patch("gallery_admin.time.monotonic", return_value=101):
+            self.assertEqual(admin.available_release(3), "1.1.0")
+            self.assertIsNone(admin.available_release(4))
+            self.booth.config["upload_token"] = "another-device"
+            self.assertIsNone(admin.available_release(3))
+        self.booth.config["upload_token"] = endpoint[1]
+        with patch("gallery_admin.time.monotonic", return_value=121):
+            self.assertIsNone(admin.available_release(3))

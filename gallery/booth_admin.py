@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from cryptography.fernet import Fernet, InvalidToken
 from flask import abort, jsonify, redirect, render_template, request, url_for
 from psycopg.types.json import Jsonb
-from device_updates import device_update_controls
+from device_updates import booth_available_release, device_update_controls
 from localization import translate
 
 ONLINE_FOR = timedelta(seconds=30)
@@ -295,6 +295,9 @@ def register_booth_admin(app, database, authenticated_booth, is_admin, check_csr
             )
             receive_ack(connection, booth_id, data.get("ack"))
             expire_commands(connection, booth_id)
+            response = {"command": None}
+            if data.get("check_for_update") is True:
+                response["available_update"] = booth_available_release(connection, booth_id)
             queued = connection.execute(
                 """
                 UPDATE booth_admin_commands SET state = 'delivered'
@@ -303,7 +306,7 @@ def register_booth_admin(app, database, authenticated_booth, is_admin, check_csr
                 """, (booth_id,),
             ).fetchone()
             if not queued:
-                return jsonify(command=None)
+                return jsonify(response)
             try:
                 payload = json.loads(cipher.decrypt(queued["payload"]))
             except InvalidToken:
@@ -311,8 +314,9 @@ def register_booth_admin(app, database, authenticated_booth, is_admin, check_csr
                     "UPDATE booth_admin_commands SET state = 'expired', payload = NULL WHERE booth_id = %s",
                     (booth_id,),
                 )
-                return jsonify(command=None)
-        return jsonify(command={"id": queued["id"], "action": queued["action"], "payload": payload})
+                return jsonify(response)
+            response["command"] = {"id": queued["id"], "action": queued["action"], "payload": payload}
+        return jsonify(response)
 
     @app.route("/admin/booths/<uuid:booth_id>", methods=["GET", "POST"])
     def manage_booth(booth_id):

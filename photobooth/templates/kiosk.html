@@ -1,3 +1,9 @@
+{% macro booth_version(id="") -%}
+  <small{% if id %} id="{{ id }}"{% endif %} class="booth-version">
+    <span>{{ t("Booth {version}").format(version=installed_release) if installed_release else t("Booth source build") }}</span>
+    <span class="booth-version-update" data-update-available role="img" aria-label="{{ t("Update available") }}" hidden>↑</span>
+  </small>
+{%- endmacro %}
 <!doctype html>
 <html lang="{{ language }}" class="hide-scrollbars">
 <head>
@@ -46,7 +52,7 @@
         <span class="footer-divider"></span>
         <div id="selfie-stat" class="event-stat selfie-stat hidden" aria-live="polite"><strong id="selfie-status"></strong><span>{{ t("BLUETOOTH REMOTE") }}</span></div>
         <span id="selfie-divider" class="footer-divider hidden"></span>
-        <div id="admin-access" class="event-stat internet-stat" role="button" tabindex="0" aria-label="{{ t("Hold to open the local admin panel") }}"><i id="internet-indicator"></i><strong id="internet-status">{{ t("CHECKING") }}</strong><span id="network-detail">{{ t("INTERNET") }}</span></div>
+        <div id="admin-access" class="event-stat internet-stat" role="button" tabindex="0" aria-label="{{ t("Hold to open the local admin panel") }}" aria-describedby="booth-version"><i id="internet-indicator"></i><strong id="internet-status">{{ t("CHECKING") }}</strong><span id="network-detail">{{ t("INTERNET") }}</span>{{ booth_version("booth-version") }}</div>
       </div>
     </footer>
     <div id="session-dialog" class="session-picker hidden" role="dialog" aria-modal="true">
@@ -73,6 +79,7 @@
           </div>
         </section>
         <div id="picker-error" role="status"></div>
+        {{ booth_version() }}
       </div>
     </div>
     <dialog id="kiosk-wifi-dialog" aria-label="{{ t("Wi-Fi setup") }}">
@@ -133,9 +140,9 @@
   <script src="/static/pin-keypad.js" defer></script>
   <script src="/static/kiosk.js" defer></script>
   {% if software_update_progress %}
-  <aside class="device-update-toast" data-update-progress hidden aria-label="{{ t('Software update') }}">
+  <aside class="device-update-toast" data-update-progress hidden aria-label="{{ t("Software update") }}">
     <span data-update-message role="status"></span>
-    <progress data-update-meter hidden aria-label="{{ t('Software update progress') }}"></progress>
+    <progress data-update-meter hidden aria-label="{{ t("Software update progress") }}"></progress>
   </aside>
   <script src="/static/update-progress.js" defer></script>
   {% endif %}

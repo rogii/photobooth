@@ -264,7 +264,8 @@ class PhotoboothService:
             "event_font": EVENT_FONTS,
             "capture_aspect_ratio": {ratio: ratio for ratio in CAPTURE_ASPECT_RATIOS},
             "accent_color": {color: color.title() for color in ACCENT_COLORS},
-        }, SERVER_INSTANCE_ID, device_data=DEVICE_DATA)
+        }, SERVER_INSTANCE_ID, device_data=DEVICE_DATA,
+            updates_home=Path(UPDATE_LOCK).parent if UPDATE_LOCK else None)
         self.bluetooth_remote = BluetoothRemote(
             DEVICE_DATA / ".selfie-button", self.stop_event, self.set_selfie_connection,
             self.capture_from_remote, lambda: self.config["selfie_long_press_seconds"],
@@ -2417,6 +2418,7 @@ def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
     release_file = BASE / "release.json"
     release = json.loads(release_file.read_text()) if release_file.exists() else {}
     release_version = release.get("version", 0)
+    release_label = release.get("semver") or release_version
     update_home = Path(UPDATE_LOCK).parent if UPDATE_LOCK else None
     active_update_phases = {"waiting", "downloading", "verifying", "installing", "restarting", "rolling_back", "retrying"}
 
@@ -2446,17 +2448,18 @@ def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
 
     @web.post("/api/local-admin/software-update")
     def local_admin_software_update():
+        language = service.config["language"]
         if request.headers.get("Origin") != request.host_url.rstrip("/") or not request.is_json:
-            return jsonify(error="Open Software updates from the booth’s local admin page."), 403
+            return jsonify(error=translate(language, "Open Software updates from the booth’s local admin page.")), 403
         if update_home is None or not (update_home / "local-update-supported").is_file():
-            return jsonify(error="The booth update service needs to be set up first."), 503
+            return jsonify(error=translate(language, "The booth update service needs to be set up first.")), 503
         status = update_status()
         if status.get("phase") in active_update_phases or status.get("phase") == "requested":
             return jsonify(status), 202
         try:
             (update_home / "local-update-request").touch()
         except OSError:
-            return jsonify(error="Could not request an update. Try again."), 503
+            return jsonify(error=translate(language, "Could not request an update. Try again.")), 503
         return jsonify(phase="requested"), 202
 
     @web.get("/device-update-health")
@@ -2531,7 +2534,9 @@ def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
     def index():
         if int(request.environ.get("SERVER_PORT", 0)) == admin_port:
             return render_template("admin.html")
-        return render_template("kiosk.html", software_update_progress=update_home is not None)
+        return render_template(
+            "kiosk.html", software_update_progress=update_home is not None, installed_release=release_label,
+        )
 
     @web.get("/admin")
     def admin():
@@ -2543,7 +2548,7 @@ def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
             "admin-photos.html", local=True, capture_aspect_ratios=CAPTURE_ASPECT_RATIOS,
             capture_aspect_ratio=service.config["capture_aspect_ratio"],
             software_updates=update_home is not None and (update_home / "local-update-supported").is_file(),
-            installed_release=release.get("semver") or release_version,
+            installed_release=release_label,
         )
 
     @web.route("/admin/recovery", methods=["GET", "POST"], endpoint="admin_recovery_page")
@@ -3028,6 +3033,7 @@ def create_app(service, admin_port=ADMIN_PORT, kiosk_port=8080):
         state = service.state()
         public = {key: state[key] for key in ("session", "busy", "status", "countdown", "prepare_elapsed", "prepare_estimate", "photo_number", "photo_total", "recent_photo", "recent_photo_version", "result_duration_seconds", "result_remaining_seconds", "phase", "photo_wall_version", "photo_wall_columns", "capture_layout", "event_font", "active_footer_logo", "capture_count", "queued_uploads", "gallery_upload_configured", "sessions", "locked_session", "host_info", "camera_available", "camera_error", "selfie_button_status")}
         public["gallery_events"] = state["gallery_events"]
+        public["available_update"] = service.gallery_admin.available_release(release_version)
         public["gallery_environment"] = state["gallery_environment"]
         public["gallery_session_closed"] = state["gallery_session_closed"]
         public["gallery_held_uploads"] = state["gallery_held_uploads"]

@@ -1,6 +1,8 @@
 # Photobooth repository instructions
 
-Write and maintain all repository content in English, including documentation, comments, and user-facing text.
+Write source text, documentation, and comments in English. Keep translated text in the language catalogs.
+
+Route all user-facing text through the component's existing translation helpers, including dynamic statuses, errors, and accessibility labels. Update the supported language catalogs with the change and run the localization checks for the affected components.
 
 ## Session startup
 

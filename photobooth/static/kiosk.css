@@ -223,6 +223,30 @@
 .event-footer { grid-row: 2; }
 .event-stats { gap: clamp(6px, 1.5vw, 20px); }
 #network-detail { max-width: 22ch; overflow-wrap: anywhere; }
+.booth-version {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .3em .45em;
+  margin-top: .2em;
+}
+.booth-version span {
+  color: inherit;
+  font: 600 11px/1.35 system-ui, sans-serif;
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+}
+.booth-version .booth-version-update:not([hidden]) {
+  display: inline-grid;
+  place-items: center;
+  width: 1.2em;
+  height: 1.2em;
+  border-radius: .25em;
+  background: #ffdf91;
+  color: #302108;
+  font: 800 14px/1 system-ui, sans-serif;
+}
+.picker-card > .booth-version { margin-top: .75rem; }
 @media (max-width: 800px) {
   .event-footer { padding: 8px 12px; gap: 8px; flex-wrap: wrap; }
   .event-stats { flex: 0 1 auto; flex-wrap: wrap; }

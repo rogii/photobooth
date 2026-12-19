@@ -5,20 +5,20 @@
   const meter = panel.querySelector("[data-update-meter]");
   const button = document.querySelector("#install-booth-update");
   const labels = {
-    requested: "Waiting to check for updates…",
-    downloading: "Downloading software update…",
-    verifying: "Verifying software update…",
-    installing: "Installing software update…",
-    waiting: "Waiting for the current capture to finish…",
-    restarting: "Restarting the booth…",
-    rolling_back: "Restoring the previous release…",
-    retrying: "Download interrupted. Waiting to retry…",
-    installed: "Software update complete.",
-    rolled_back: "The previous release was restored.",
-    failed: "The update could not be installed.",
-    up_to_date: "No newer eligible release is available.",
-    unavailable: "Could not check for an update. Try again.",
-    pin_required: "Reopen Local Admin with your PIN to request an update.",
+    requested: t("Waiting to check for updates…"),
+    downloading: t("Downloading software update…"),
+    verifying: t("Verifying software update…"),
+    installing: t("Installing software update…"),
+    waiting: t("Waiting for the current capture to finish…"),
+    restarting: t("Restarting the booth…"),
+    rolling_back: t("Restoring the previous release…"),
+    retrying: t("Download interrupted. Waiting to retry…"),
+    installed: t("Software update complete."),
+    rolled_back: t("The previous release was restored."),
+    failed: t("The update could not be installed."),
+    up_to_date: t("No newer eligible release is available."),
+    unavailable: t("Could not check for an update. Try again."),
+    pin_required: t("Reopen Local Admin with your PIN to request an update."),
   };
   const busy = new Set([
     "requested", "downloading", "verifying", "installing", "waiting", "restarting", "rolling_back", "retrying",
@@ -33,7 +33,7 @@
     if (!phase && Date.now() < keepResultUntil) return;
     if (button) button.disabled = submitting || active;
     panel.hidden = !Object.hasOwn(labels, phase);
-    const text = panel.hidden ? "" : t(labels[phase]);
+    const text = panel.hidden ? "" : labels[phase];
     if (message.textContent !== text) message.textContent = text;
     meter.hidden = !active;
     if (phase === "downloading" && Number.isInteger(percent)) {

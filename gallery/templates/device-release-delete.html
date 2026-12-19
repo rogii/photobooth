@@ -1,18 +1,18 @@
 {% extends "base.html" %}
-{% block title %}Delete device release · Photobooth Gallery{% endblock %}
+{% block title %}{{ gallery_t("Delete device release") }} · Photobooth Gallery{% endblock %}
 {% block content %}
-  {% set label = ('TV' if release.kind == 'tv' else 'Booth') ~ ' ' ~ (release.semver or release.version) %}
-  <h1>Delete {{ label }}</h1>
-  <p>Commit <code>{{ release.revision[:12] }}</code></p>
+  {% set label = gallery_t("TV {version}" if release.kind == "tv" else "Booth {version}", version=release.semver or release.version) %}
+  <h1>{{ gallery_t("Delete {release}", release=label) }}</h1>
+  <p>{{ gallery_t("Commit") }} <code>{{ release.revision[:12] }}</code></p>
   {% if in_use %}
-    <p role="alert">This release is installed or queued on an enrolled device.</p>
-    <a href="{{ url_for('device_updates') }}">Back to device updates</a>
+    <p role="alert">{{ gallery_t("This release is installed or queued on an enrolled device.") }}</p>
+    <a href="{{ url_for('device_updates') }}">{{ gallery_t("Back to device updates") }}</a>
   {% else %}
-    <p>This permanently removes the bundle from Gallery and prevents GitHub sync from importing this version again. Update history is kept.</p>
+    <p>{{ gallery_t("This permanently removes the bundle from Gallery and prevents GitHub sync from importing this version again. Update history is kept.") }}</p>
     <form method="post">
       <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-      <a href="{{ url_for('device_updates') }}">Cancel</a>
-      <button type="submit" name="confirm" value="1">Permanently delete release</button>
+      <a href="{{ url_for('device_updates') }}">{{ gallery_t("Cancel") }}</a>
+      <button type="submit" name="confirm" value="1">{{ gallery_t("Permanently delete release") }}</button>
     </form>
   {% endif %}
 {% endblock %}
