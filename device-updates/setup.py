@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Enroll the updater on an existing Raspberry Pi booth or TV installation."""
+"""Install the updater on a Raspberry Pi booth or TV."""
 
 import argparse
 import fcntl
-import getpass
 import os
 from pathlib import Path
 import re
@@ -44,6 +43,7 @@ def main():
     parser.add_argument("origin")
     parser.add_argument("public_key", type=Path)
     parser.add_argument("--booth-app", type=Path, help="Existing booth application directory.")
+    parser.add_argument("--defer-start", action="store_true", help="Enable services for the next boot.")
     args = parser.parse_args()
     booth = args.kind == "booth"
     if (os.geteuid() == 0) == booth or booth != (args.booth_app is not None):
@@ -75,21 +75,18 @@ def main():
     key_path = home / "release-key.pem"
     if key_path.exists() and key_path.read_bytes() != public_key:
         parser.error("The existing release key differs. Preserve the current key when re-enrolling.")
-    token = getpass.getpass("Gallery update credential: ").strip()
-    if not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
-        parser.error("Invalid Gallery update credential.")
     home.mkdir(parents=True, exist_ok=True)
     home.chmod(0o700 if booth else 0o755)
     with (home / "update.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        install(args, origin, token, home, units, baseline, services, ctl, public_key)
+        install(args, origin, home, units, baseline, services, ctl, public_key)
 
 
-def install(args, origin, token, home, units, baseline, services, ctl, public_key):
+def install(args, origin, home, units, baseline, services, ctl, public_key):
     booth = args.kind == "booth"
     key_path = home / "release-key.pem"
     write_json(home / "config.json", {
-        "kind": args.kind, "origin": origin, "token": token, "baseline": str(baseline), "port": 8080 if booth else 8780,
+        "kind": args.kind, "origin": origin, "baseline": str(baseline), "port": 8080 if booth else 8780,
     })
     key_path.write_bytes(public_key)
     shutil.copyfile(Path(__file__).with_name("updater.py"), home / "updater.py")
@@ -124,8 +121,10 @@ ExecStart=/usr/bin/python3 {home}/updater.py {home}
 """)
     write_unit(units / "photobooth-device-update.timer", TIMER)
     subprocess.run([*ctl, "daemon-reload"], check=True)
-    subprocess.run([*ctl, "restart", *services], check=True)
-    subprocess.run([*ctl, "enable", "--now", "photobooth-device-update.timer"], check=True)
+    if not args.defer_start:
+        subprocess.run([*ctl, "restart", *services], check=True)
+    enable = ["enable"] if args.defer_start else ["enable", "--now"]
+    subprocess.run([*ctl, *enable, "photobooth-device-update.timer"], check=True)
 
 
 if __name__ == "__main__":

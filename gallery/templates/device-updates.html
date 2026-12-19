@@ -2,45 +2,12 @@
 {% block title %}Device updates · Photobooth Gallery{% endblock %}
 {% block content %}
 <h1>Device updates</h1>
-{% for device in devices %}
-  <section class="admin-section">
-    <h2>{{ device.name }} <small>{{ 'TV' if device.kind == 'tv' else 'Booth' }}</small></h2>
-    <p>Installed release {{ device.installed_version or '—' }} · Last check-in {{ device.last_seen or 'pending' }}</p>
-    {% if device.job_state %}
-      <p>Release {{ device.requested_version }} · {{ {'rolled_back': 'Rolled back', 'delivered': 'Preparing or installing'}.get(device.job_state, device.job_state|capitalize) }}{% if device.detail %} · {{ device.detail }}{% endif %}</p>
-    {% endif %}
-    {% if device.job_state not in ['queued', 'delivered'] %}
-      {% set available = releases|selectattr('kind', 'equalto', device.kind)|selectattr('version', 'greaterthan', device.highest_version)|list %}
-      {% if available %}
-        <form method="post" action="{{ url_for('manage_device_update', agent_id=device.id) }}">
-          <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-          <label>Release
-            <select name="version" required>
-              {% for release in available %}
-                <option value="{{ release.version }}">{{ release.version }} · {{ release.revision[:12] }}</option>
-              {% endfor %}
-            </select>
-          </label>
-          <button type="submit">Queue update</button>
-        </form>
-      {% endif %}
-    {% endif %}
-    {% if is_owner() %}
-      <form method="post" action="{{ url_for('manage_device_update', agent_id=device.id) }}">
-        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-        <button type="submit" class="quiet" name="action" value="revoke">Revoke update credential</button>
-      </form>
-    {% endif %}
-  </section>
-{% else %}
-  <p>No devices are enrolled for updates.</p>
-{% endfor %}
 <section class="admin-section">
   <h2>Published releases</h2>
   {% if releases %}
     <table class="device-release-list">
       <thead>
-        <tr><th scope="col">Release</th><th scope="col">Commit</th><th scope="col">Released</th><th scope="col">Actions</th></tr>
+        <tr><th scope="col">Release</th><th scope="col">Commit</th><th scope="col">Released</th><th scope="col">Clients running</th><th scope="col">Actions</th></tr>
       </thead>
       <tbody>
         {% for release in releases %}
@@ -61,8 +28,9 @@
                 Not recorded
               {% endif %}
             </td>
+            <td>{{ usage.get((release.kind, release.version), 0) }}</td>
             <td>
-              {% if (release.kind, release.version) in used_releases %}
+              {% if (release.kind, release.version) in usage %}
                 In use
               {% else %}
                 <a href="{{ url_for('delete_device_release', kind=release.kind, version=release.version) }}" aria-label="Delete {{ label }}">Delete</a>
@@ -76,21 +44,4 @@
     <p>No releases published.</p>
   {% endif %}
 </section>
-{% for kind, choices in targets.items() if choices %}
-  <section class="admin-section">
-    <h2>Enroll {{ 'a TV' if kind == 'tv' else 'a booth' }}</h2>
-    <form method="post" action="{{ url_for('enroll_update_device', kind=kind) }}">
-      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-      <label>Device
-        <select name="target" required>
-          {% for target in choices %}
-            <option value="{{ target.id }}">{{ target.name }}</option>
-          {% endfor %}
-        </select>
-      </label>
-      <button type="submit">Issue update credential</button>
-    </form>
-    <p>Issuing a new credential revokes the previous update credential for that device.</p>
-  </section>
-{% endfor %}
 {% endblock %}

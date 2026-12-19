@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from cryptography.fernet import Fernet, InvalidToken
 from flask import abort, jsonify, redirect, render_template, request, url_for
 from psycopg.types.json import Jsonb
+from device_updates import device_update_controls
 from localization import translate
 
 ONLINE_FOR = timedelta(seconds=30)
@@ -351,6 +352,7 @@ def register_booth_admin(app, database, authenticated_booth, is_admin, check_csr
             "booth-admin.html", booth=booth, connection=connection_status(booth), snapshot=snapshot,
             stats=display_stats(snapshot.get("system", {})), command=command_status(booth_id),
             settings=SETTINGS, actions=ACTIONS, controls=controls_signature(snapshot), error=error,
+            updater=device_update_controls(connection, "booth").get(booth_id) if not booth["revoked_at"] else None,
         ), 409 if error else 200
 
     @app.get("/admin/booths/<uuid:booth_id>/status")

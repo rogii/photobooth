@@ -532,6 +532,7 @@ CREATE TABLE IF NOT EXISTS device_update_agents (
     CHECK ((kind = 'booth' AND booth_id IS NOT NULL AND tv_id IS NULL)
         OR (kind = 'tv' AND tv_id IS NOT NULL AND booth_id IS NULL))
 );
+ALTER TABLE device_update_agents ALTER COLUMN token_hash DROP NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS device_update_active_booth ON device_update_agents (booth_id) WHERE revoked_at IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS device_update_active_tv ON device_update_agents (tv_id) WHERE revoked_at IS NULL;
 

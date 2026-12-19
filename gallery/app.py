@@ -42,6 +42,7 @@ from owner_auth import (
 )
 from recovery import capture_route, register_recovery
 from tv_display import register_tv_display
+from tv_power import authenticated_reporter
 from tv_rotation import live_uploads, publish_upload, upload_head
 
 PAGE_SIZE = 48
@@ -1519,7 +1520,7 @@ def create_app():
     register_capture_media(app, database, authenticated_booth, event_record, is_admin, check_csrf, audit_action,
                            render_capture)
     register_backup(app, database, is_owner, check_csrf)
-    register_device_updates(app, database, is_admin, is_owner, check_csrf, audit_action)
+    register_device_updates(app, database, authenticated_booth, authenticated_reporter, is_admin, check_csrf, audit_action)
     register_device_release_sync(app, database)
     register_booth_admin(app, database, authenticated_booth, is_admin, check_csrf)
     register_owner_commands(app, database)

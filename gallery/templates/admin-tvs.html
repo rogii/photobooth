@@ -33,7 +33,7 @@
   <p data-status-unavailable role="status" hidden>{{ gallery_t("Live updates are temporarily unavailable.") }}</p>
   {% for display in displays %}
     {% set status = display.status %}
-    <section class="event" data-tv="{{ display.id }}">
+    <section class="event" id="tv-{{ display.id }}" data-tv="{{ display.id }}">
       <h2>{{ display.name }}</h2>
       <p>{{ gallery_t("TV player") }} <strong data-state>{{ status.state }}</strong>
         <span data-player-contact{% if not status.last_seen %} hidden{% endif %}> · {{ gallery_t("Last contact") }}
@@ -76,6 +76,9 @@
                   data-confirm="{{ gallery_t('Shut down this TV? You will need to turn its power back on locally.') }}"{% if not status.power.enabled %} disabled{% endif %}>{{ gallery_t("Shut down TV") }}</button>
           <p data-power-message role="status"{% if not status.power.message %} hidden{% endif %}>{{ status.power.message }}</p>
         </form>
+        {% with updater=updaters.get(display.id) %}
+          <section>{% include "_device-update-controls.html" %}</section>
+        {% endwith %}
         <form action="{{ url_for('update_tv', display_id=display.id) }}" method="post" class="event-editor">
           <input type="hidden" name="csrf" value="{{ csrf_token() }}">
           <label for="tv-name-{{ display.id }}">{{ gallery_t("Display name") }}</label>

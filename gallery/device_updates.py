@@ -4,9 +4,8 @@ import base64
 import hashlib
 import io
 import json
-import secrets
 from pathlib import Path
-from uuid import NAMESPACE_URL, UUID, uuid5
+from uuid import NAMESPACE_URL, uuid5
 from zipfile import BadZipFile, ZipFile
 
 import click
@@ -48,23 +47,50 @@ def store_release(connection, release, bundle, signature, *, released_at=None, r
     ).fetchone() is not None
 
 
-def used_device_releases(connection):
+def release_usage(connection):
     rows = connection.execute(
         """WITH active_agents AS (
                SELECT a.id, a.kind, a.installed_version FROM device_update_agents a
                LEFT JOIN booths b ON b.id = a.booth_id
                LEFT JOIN tv_displays t ON t.id = a.tv_id
                WHERE a.revoked_at IS NULL AND b.revoked_at IS NULL AND t.revoked_at IS NULL
+           ), usage_rows AS (
+               SELECT kind, installed_version AS version, true AS installed FROM active_agents
+               WHERE installed_version > 0
+               UNION ALL
+               SELECT j.kind, j.version, false AS installed FROM device_update_jobs j
+               JOIN active_agents a ON a.id = j.agent_id WHERE j.state IN ('queued', 'delivered')
            )
-           SELECT kind, installed_version AS version FROM active_agents WHERE installed_version > 0
-           UNION
-           SELECT j.kind, j.version FROM device_update_jobs j
-           JOIN active_agents a ON a.id = j.agent_id WHERE j.state IN ('queued', 'delivered')""",
+           SELECT kind, version, count(*) FILTER (WHERE installed) AS clients
+           FROM usage_rows GROUP BY kind, version""",
     )
-    return {(row["kind"], row["version"]) for row in rows}
+    return {(row["kind"], row["version"]): row["clients"] for row in rows}
 
 
-def register_device_updates(app, database, is_admin, is_owner, check_csrf, audit_action):
+def device_update_controls(connection, kind):
+    agents = connection.execute(
+        """SELECT a.id, COALESCE(a.booth_id, a.tv_id) AS device_id, a.installed_version,
+                  a.highest_version, a.last_seen, j.version AS requested_version,
+                  j.state AS job_state, j.detail
+           FROM device_update_agents a
+           LEFT JOIN LATERAL (
+               SELECT version, state, detail FROM device_update_jobs WHERE agent_id = a.id
+               ORDER BY created_at DESC LIMIT 1
+           ) j ON TRUE
+           WHERE a.kind = %s AND a.revoked_at IS NULL""", (kind,),
+    ).fetchall()
+    if not agents:
+        return {}
+    releases = connection.execute(
+        """SELECT version, revision FROM device_releases
+           WHERE kind = %s AND deleted_at IS NULL ORDER BY version DESC""", (kind,),
+    ).fetchall()
+    for agent in agents:
+        agent["available"] = [release for release in releases if release["version"] > agent["highest_version"]]
+    return {agent["device_id"]: agent for agent in agents}
+
+
+def register_device_updates(app, database, authenticated_booth, authenticated_tv, is_admin, check_csrf, audit_action):
     @app.cli.command("publish-device-release")
     @click.argument("bundle", type=click.Path(exists=True, dir_okay=False, path_type=Path))
     @click.argument("signature", type=click.Path(exists=True, dir_okay=False, path_type=Path))
@@ -86,32 +112,11 @@ def register_device_updates(app, database, is_admin, is_owner, check_csrf, audit
         if not is_admin():
             abort(403)
         connection = database()
-        devices = connection.execute(
-            """SELECT d.*, COALESCE(b.name, t.name) AS name, j.version AS requested_version,
-                      j.state AS job_state, j.detail
-               FROM device_update_agents d
-               LEFT JOIN booths b ON b.id = d.booth_id
-               LEFT JOIN tv_displays t ON t.id = d.tv_id
-               LEFT JOIN LATERAL (
-                 SELECT version, state, detail FROM device_update_jobs WHERE agent_id = d.id
-                 ORDER BY created_at DESC LIMIT 1
-               ) j ON TRUE
-               WHERE d.revoked_at IS NULL AND (b.id IS NULL OR b.revoked_at IS NULL)
-                 AND (t.id IS NULL OR t.revoked_at IS NULL)
-               ORDER BY d.kind, name""",
-        ).fetchall()
         releases = connection.execute(
             """SELECT kind, version, revision, released_at, release_url FROM device_releases
                WHERE deleted_at IS NULL ORDER BY version DESC, kind""",
         ).fetchall()
-        targets = {
-            "booth": connection.execute("SELECT id, name FROM booths WHERE revoked_at IS NULL ORDER BY name").fetchall(),
-            "tv": connection.execute("SELECT id, name FROM tv_displays WHERE revoked_at IS NULL ORDER BY name").fetchall(),
-        } if is_owner() else {}
-        return render_template(
-            "device-updates.html", devices=devices, releases=releases, targets=targets,
-            used_releases=used_device_releases(connection),
-        )
+        return render_template("device-updates.html", releases=releases, usage=release_usage(connection))
 
     @app.route("/admin/device-updates/releases/<kind>/<int:version>/delete", methods=["GET", "POST"])
     def delete_device_release(kind, version):
@@ -135,7 +140,7 @@ def register_device_updates(app, database, is_admin, is_owner, check_csrf, audit
             ).fetchone()
             if not release:
                 abort(404)
-            in_use = (kind, version) in used_device_releases(connection)
+            in_use = (kind, version) in release_usage(connection)
             if deleting and not in_use:
                 connection.execute(
                     """UPDATE device_releases SET deleted_at = now(), bundle = NULL, signature = NULL
@@ -149,41 +154,6 @@ def register_device_updates(app, database, is_admin, is_owner, check_csrf, audit
             return redirect(url_for("device_updates"), 303)
         return render_template("device-release-delete.html", release=release, in_use=in_use), 409 if in_use else 200
 
-    @app.post("/admin/device-updates/enroll/<kind>")
-    def enroll_update_device(kind):
-        if not is_owner():
-            abort(403)
-        check_csrf()
-        target = request.form.get("target", "", type=str)
-        try:
-            target = UUID(target)
-        except ValueError:
-            abort(400)
-        connection = database()
-        token = secrets.token_urlsafe(32)
-        with connection.transaction():
-            if kind == "booth":
-                table, field = "booths", "booth_id"
-            elif kind == "tv":
-                table, field = "tv_displays", "tv_id"
-            else:
-                abort(404)
-            target_row = connection.execute(
-                f"SELECT name FROM {table} WHERE id = %s AND revoked_at IS NULL FOR UPDATE", (target,),
-            ).fetchone()
-            if not target_row:
-                abort(404)
-            connection.execute(
-                f"UPDATE device_update_agents SET revoked_at = now() WHERE {field} = %s AND revoked_at IS NULL",
-                (target,),
-            )
-            agent = connection.execute(
-                f"INSERT INTO device_update_agents (kind, {field}, token_hash) VALUES (%s, %s, %s) RETURNING id",
-                (kind, target, token_hash(token)),
-            ).fetchone()
-            audit_action(connection, agent["id"], "device_update_enrolled", detail=f"{kind} {target}")
-        return render_template("device-update-credential.html", token=token, name=target_row["name"])
-
     @app.post("/admin/device-updates/<uuid:agent_id>")
     def manage_device_update(agent_id):
         if not is_admin():
@@ -192,47 +162,69 @@ def register_device_updates(app, database, is_admin, is_owner, check_csrf, audit
         connection = database()
         with connection.transaction():
             agent = connection.execute(
-                "SELECT * FROM device_update_agents WHERE id = %s AND revoked_at IS NULL FOR UPDATE", (agent_id,),
+                """SELECT d.* FROM device_update_agents d
+                   LEFT JOIN booths b ON b.id = d.booth_id LEFT JOIN tv_displays t ON t.id = d.tv_id
+                   WHERE d.id = %s AND d.revoked_at IS NULL AND b.revoked_at IS NULL AND t.revoked_at IS NULL
+                   FOR UPDATE OF d""", (agent_id,),
             ).fetchone()
             if not agent:
                 abort(404)
-            if request.form.get("action") == "revoke":
-                if not is_owner():
-                    abort(403)
-                connection.execute("UPDATE device_update_agents SET revoked_at = now() WHERE id = %s", (agent_id,))
-                audit_action(connection, agent_id, "device_update_revoked")
-            else:
-                version = request.form.get("version", type=int)
-                if (version is None or not 1 <= version < 2**31 or version <= agent["highest_version"]
-                        or not connection.execute(
-                            """SELECT 1 FROM device_releases
-                               WHERE kind = %s AND version = %s AND deleted_at IS NULL FOR SHARE""",
-                            (agent["kind"], version),
-                        ).fetchone()):
-                    abort(400)
-                job = connection.execute(
-                    """INSERT INTO device_update_jobs (agent_id, kind, version)
-                       VALUES (%s, %s, %s) ON CONFLICT DO NOTHING RETURNING id""",
-                    (agent_id, agent["kind"], version),
-                ).fetchone()
-                if not job:
-                    abort(409)
-                audit_action(connection, job["id"], "device_update_queued", detail=f"Release {version} for {agent_id}")
-        return redirect(url_for("device_updates"), 303)
+            version = request.form.get("version", type=int)
+            if (version is None or not 1 <= version < 2**31 or version <= agent["highest_version"]
+                    or not connection.execute(
+                        """SELECT 1 FROM device_releases
+                           WHERE kind = %s AND version = %s AND deleted_at IS NULL FOR SHARE""",
+                        (agent["kind"], version),
+                    ).fetchone()):
+                abort(400)
+            job = connection.execute(
+                """INSERT INTO device_update_jobs (agent_id, kind, version)
+                   VALUES (%s, %s, %s) ON CONFLICT DO NOTHING RETURNING id""",
+                (agent_id, agent["kind"], version),
+            ).fetchone()
+            if not job:
+                abort(409)
+            audit_action(connection, job["id"], "device_update_queued", detail=f"Release {version} for {agent_id}")
+        if agent["kind"] == "booth":
+            return redirect(url_for("manage_booth", booth_id=agent["booth_id"], _anchor="software-updates"), 303)
+        return redirect(url_for("admin_tvs", _anchor=f"tv-{agent['tv_id']}"), 303)
 
-    def authenticate(connection):
+    def authenticate(connection, *, register=False):
         if app.config["SESSION_COOKIE_SECURE"] and not request.is_secure:
             abort(403)
-        token = request.headers.get("Authorization", "").removeprefix("Bearer ")
-        if len(token) != 43 or not request.headers.get("Authorization", "").startswith("Bearer "):
+        kind = request.headers.get("X-Photobooth-Device")
+        if kind == "booth":
+            target = authenticated_booth(connection, lock=True)
+            column = "booth_id"
+        elif kind == "tv":
+            target = authenticated_tv(connection)
+            column = "tv_id"
+        elif kind is None:
+            # Previously installed updaters keep their existing credentials.
+            header = request.headers.get("Authorization", "")
+            token = header.removeprefix("Bearer ")
+            if len(token) != 43 or not header.startswith("Bearer "):
+                abort(401)
+            agent = connection.execute(
+                """SELECT d.* FROM device_update_agents d
+                   LEFT JOIN booths b ON b.id = d.booth_id LEFT JOIN tv_displays t ON t.id = d.tv_id
+                   WHERE d.token_hash = %s AND d.revoked_at IS NULL AND b.revoked_at IS NULL AND t.revoked_at IS NULL
+                   FOR UPDATE OF d""", (token_hash(token),),
+            ).fetchone()
+            if not agent:
+                abort(401)
+            return agent
+        else:
             abort(401)
+
+        if register:
+            connection.execute(
+                f"""INSERT INTO device_update_agents (kind, {column}) VALUES (%s, %s)
+                    ON CONFLICT ({column}) WHERE revoked_at IS NULL DO NOTHING""", (kind, target),
+            )
         agent = connection.execute(
-            """SELECT d.* FROM device_update_agents d
-               LEFT JOIN booths b ON b.id = d.booth_id LEFT JOIN tv_displays t ON t.id = d.tv_id
-               WHERE d.token_hash = %s AND d.revoked_at IS NULL
-                 AND (b.id IS NULL OR b.revoked_at IS NULL) AND (t.id IS NULL OR t.revoked_at IS NULL)
-               FOR UPDATE OF d""",
-            (token_hash(token),),
+            f"""SELECT * FROM device_update_agents WHERE {column} = %s AND revoked_at IS NULL
+                FOR UPDATE""", (target,),
         ).fetchone()
         if not agent:
             abort(401)
@@ -249,7 +241,7 @@ def register_device_updates(app, database, is_admin, is_owner, check_csrf, audit
             abort(400)
         connection = database()
         with connection.transaction():
-            agent = authenticate(connection)
+            agent = authenticate(connection, register=True)
             connection.execute(
                 """UPDATE device_update_agents SET last_seen = now(), installed_version = %s,
                    highest_version = GREATEST(highest_version, %s) WHERE id = %s""",

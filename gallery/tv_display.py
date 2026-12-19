@@ -12,6 +12,7 @@ from psycopg.types.json import Jsonb
 
 from booth_admin import disk_space, format_duration
 from localization import translate
+from device_updates import device_update_controls
 from owner_auth import session_digest
 from tv_power import admin_power_status, authorized_report, claim_digest, offer_power, register_tv_power, report_digest
 from tv_rotation import advance_playback, candidates, eligible_photo, estimated_shares, visible_grid_ids
@@ -516,7 +517,10 @@ def register_tv_display(app, database, is_admin, check_csrf, login_allowed, audi
         for display in displays:
             display["assignments"] = assignments(connection, display["id"])
             display["status"] = admin_status(display)
-        return render_template("admin-tvs.html", displays=displays, events=events, approved=request.args.get("approved") == "1")
+        return render_template(
+            "admin-tvs.html", displays=displays, events=events, approved=request.args.get("approved") == "1",
+            updaters=device_update_controls(connection, "tv"),
+        )
 
     @app.get("/admin/tvs/status")
     def admin_tv_status():

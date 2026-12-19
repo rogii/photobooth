@@ -38,6 +38,29 @@ class UpdaterTests(unittest.TestCase):
         self.assertEqual(profile.read_text(), "new profile")
         self.assertFalse(profile.is_symlink())
 
+    def test_booth_uses_the_credential_for_its_pinned_origin(self):
+        self.updater.config.pop("token")
+        self.updater.config["baseline"] = str(self.previous)
+        settings = {"upload_url": self.origin + "/api/uploads", "upload_token": "paired-booth"}
+        write_json(self.previous / "config.json", settings)
+        self.assertEqual(self.updater.gallery().headers, {
+            "Authorization": "Bearer paired-booth", "X-Photobooth-Device": "booth",
+        })
+        settings.update(gallery_environment="dev", gallery_dev_token="paired-dev-booth")
+        write_json(self.previous / "config.json", settings)
+        self.assertIsNone(self.updater.gallery())
+        self.updater.config["origin"] = "https://fotodev.partition.se"
+        self.assertEqual(self.updater.gallery().headers["Authorization"], "Bearer paired-dev-booth")
+
+    def test_tv_reads_the_paired_reporter_credential_as_the_kiosk_user(self):
+        self.updater.config.pop("token")
+        self.updater.kind = "tv"
+        with patch("updater.subprocess.run", return_value=CompletedProcess([], 0, stdout=b"r" * 43)) as run:
+            self.assertEqual(self.updater.gallery().headers, {
+                "Authorization": "Bearer " + "r" * 43, "X-Photobooth-Device": "tv",
+            })
+        self.assertEqual(run.call_args.args[0][:4], ["/usr/sbin/runuser", "-u", "photobooth-tv", "--"])
+
     def test_waits_for_capture_before_switching_release(self):
         with (self.home / "capture.lock").open("a") as capture:
             fcntl.flock(capture, fcntl.LOCK_SH)

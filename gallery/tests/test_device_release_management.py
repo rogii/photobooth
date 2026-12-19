@@ -1,5 +1,7 @@
 from datetime import datetime, timezone
+import hashlib
 import os
+import re
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -12,12 +14,12 @@ from psycopg.rows import dict_row
 from werkzeug.security import generate_password_hash
 
 from device_release_sync import sync_device_releases
-from device_updates import store_release
+from device_updates import release_usage, store_release, token_hash
 
 
 @unittest.skipUnless(os.getenv("GALLERY_TEST_DATABASE_URL"), "Requires a PostgreSQL test database")
 class DeviceReleaseManagementTests(unittest.TestCase):
-    def test_delete_keeps_history_and_prevents_reimport(self):
+    def setUp(self):
         from app import create_app
 
         schema_name = "device_release_test_" + uuid4().hex
@@ -45,6 +47,20 @@ class DeviceReleaseManagementTests(unittest.TestCase):
             "INSERT INTO gallery_accounts (id, username, password_hash, role) VALUES (%s, 'testadmin', %s, 'admin')",
             (uuid4(), generate_password_hash("test-admin-password", method="pbkdf2:sha256:1")),
         )
+        admin = app.test_client()
+        admin.get("/admin")
+        with admin.session_transaction() as browser_session:
+            csrf = browser_session["csrf"]
+        self.assertEqual(admin.post("/admin", data={
+            "csrf": csrf, "username": "testadmin", "password": "test-admin-password",
+        }).status_code, 302)
+        admin.get("/admin")
+        with admin.session_transaction() as browser_session:
+            self.csrf = browser_session["csrf"]
+        self.app, self.admin, self.connection = app, admin, connection
+
+    def test_delete_keeps_history_and_prevents_reimport(self):
+        app, admin, connection, csrf = self.app, self.admin, self.connection, self.csrf
         booth_id, agent_id = uuid4(), uuid4()
         connection.execute("INSERT INTO booths (id, name, token_hash) VALUES (%s, 'Test booth', %s)", (booth_id, b"booth"))
         connection.execute(
@@ -65,21 +81,12 @@ class DeviceReleaseManagementTests(unittest.TestCase):
         base = "/admin/device-updates"
         release_path = f"{base}/releases/booth/3/delete"
         self.assertEqual(app.test_client().get(release_path).status_code, 403)
-        admin = app.test_client()
-        admin.get("/admin")
-        with admin.session_transaction() as browser_session:
-            csrf = browser_session["csrf"]
-        self.assertEqual(admin.post("/admin", data={
-            "csrf": csrf, "username": "testadmin", "password": "test-admin-password",
-        }).status_code, 302)
         page = admin.get(base).get_data(as_text=True)
         self.assertIn("Released", page)
         self.assertIn(f'href="{release_url}" aria-label="GitHub release for Booth 3"', page)
         self.assertIn("<time datetime=", page)
         self.assertIn("Not recorded", page)
         self.assertIn("aria-label=\"Delete Booth 3\"", page)
-        with admin.session_transaction() as browser_session:
-            csrf = browser_session["csrf"]
         self.assertEqual(admin.post(f"{base}/{agent_id}", data={"version": 2, "csrf": csrf}).status_code, 303)
         for version in (1, 2):
             self.assertEqual(admin.post(f"{base}/releases/booth/{version}/delete", data={
@@ -114,3 +121,83 @@ class DeviceReleaseManagementTests(unittest.TestCase):
         source.download.assert_not_called()
         self.assertFalse(store_release(connection, {"kind": "booth", "version": 3, "revision": "a" * 40},
                                        b"zip", b"sig"))
+
+
+    def test_normal_enrollment_queues_updates_from_device_settings(self):
+        app, admin, connection, csrf = self.app, self.admin, self.connection, self.csrf
+        name = "Test booth"
+        response = admin.post("/admin/booths", data={"action": "add", "name": name, "csrf": csrf})
+        self.assertEqual(response.status_code, 200)
+        booth_token = re.search(rb"<code>([A-Za-z0-9_-]{43})</code>", response.data)[1].decode()
+        booth_id = connection.execute("SELECT id FROM booths WHERE name = %s", (name,)).fetchone()["id"]
+
+        player = app.test_client()
+        pairing = player.post("/tv/pair", json={})
+        self.assertEqual(pairing.status_code, 201)
+        self.assertEqual(admin.post("/admin/tvs", data={
+            "code": pairing.json["code"], "name": "Test TV", "csrf": csrf,
+        }).status_code, 303)
+        self.assertEqual(player.post("/tv/pair", json={}).json["state"], "paired")
+        tv_id = connection.execute("SELECT id FROM tv_displays").fetchone()["id"]
+        reporter_token = "r" * 43
+        kinds = {"booth": booth_token, "tv": reporter_token}
+        updater = app.test_client()
+
+        def headers(kind, token=None):
+            return {"Authorization": f"Bearer {token or kinds[kind]}", "X-Photobooth-Device": kind}
+
+        def poll(kind, version=0, result=None, token=None):
+            return updater.post("/api/device-updates", headers=headers(kind, token),
+                                json={"installed": version, "highest": version, "result": result})
+
+        self.assertEqual(poll("tv").status_code, 401)
+        self.assertEqual(poll("booth", token="wrong").status_code, 401)
+        self.assertEqual(poll("tv", token=booth_token).status_code, 401)
+        claim = {"device": hashlib.sha256(reporter_token.encode()).hexdigest()}
+        self.assertEqual(player.post("/tv/device-link", json=claim, base_url="https://localhost").status_code, 204)
+        for kind in kinds:
+            store_release(connection, {"kind": kind, "version": 1, "revision": "b" * 40}, b"zip", b"sig")
+            for _ in range(2):
+                response = poll(kind)
+                self.assertEqual(response.status_code, 200)
+                self.assertIsNone(response.json["job"])
+
+        agents = {
+            row["kind"]: row for row in connection.execute("SELECT id, kind, token_hash FROM device_update_agents")
+        }
+        self.assertEqual(len(agents), 2)
+        self.assertTrue(all(agent["token_hash"] is None for agent in agents.values()))
+        self.assertIn(b"Queue update", admin.get(f"/admin/booths/{booth_id}").data)
+        self.assertIn(b"Queue update", admin.get("/admin/tvs").data)
+        inventory = admin.get("/admin/device-updates").data
+        self.assertIn(b"Clients running", inventory)
+        self.assertNotIn(b"Queue update", inventory)
+        self.assertNotIn(b"Issue update credential", inventory)
+
+        for kind, other_kind in (("booth", "tv"), ("tv", "booth")):
+            response = admin.post(f"/admin/device-updates/{agents[kind]['id']}", data={"version": 1, "csrf": csrf})
+            self.assertEqual(response.status_code, 303)
+            target = f"/admin/booths/{booth_id}#software-updates" if kind == "booth" else f"/admin/tvs#tv-{tv_id}"
+            self.assertEqual(response.location, target)
+            job = poll(kind).json["job"]
+            bundle_path = f"/api/device-updates/{job['id']}/bundle"
+            self.assertEqual(updater.get(bundle_path, headers=headers(other_kind)).status_code, 404)
+            self.assertEqual(updater.get(bundle_path, headers=headers(kind)).data, b"zip")
+            outcome = {"id": job["id"], "state": "installed", "detail": "Healthy"}
+            self.assertEqual(poll(kind, 1, outcome).status_code, 200)
+        self.assertEqual(release_usage(connection), {("booth", 1): 1, ("tv", 1): 1})
+
+        legacy_token = "l" * 43
+        connection.execute("UPDATE device_update_agents SET token_hash = %s WHERE booth_id = %s",
+                           (token_hash(legacy_token), booth_id))
+        self.assertEqual(updater.post("/api/device-updates", headers={"Authorization": f"Bearer {legacy_token}"},
+                                      json={"installed": 1, "highest": 1}).status_code, 200)
+        self.assertEqual(poll("booth", 1).status_code, 200)
+        self.assertEqual(release_usage(connection), {("booth", 1): 1, ("tv", 1): 1})
+        rotated = admin.post("/admin/booths", data={"action": "rotate", "name": name, "csrf": csrf})
+        replacement = re.search(rb"<code>([A-Za-z0-9_-]{43})</code>", rotated.data)[1].decode()
+        self.assertEqual(poll("booth", 1).status_code, 401)
+        self.assertEqual(poll("booth", 1, token=replacement).status_code, 200)
+        connection.execute("UPDATE tv_displays SET revoked_at = now() WHERE id = %s", (tv_id,))
+        self.assertEqual(poll("tv", 1).status_code, 401)
+        self.assertEqual(release_usage(connection), {("booth", 1): 1})
